@@ -37,7 +37,7 @@ use fquarry_ledger::forecast_registry::{
     exact_binomial_cutoff, forecast_tape_genesis_prev, import_day1_tape_into_cas,
     load_external_witness_trust_config, outcome_request, read_bd048_tape_dir,
     register_gate_fcst_03_dot_monitor, resolve_against_snapshot, score_brier_exact,
-    score_crps_exact,
+    score_crps_exact, summarize_discrete_forecast,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
@@ -2597,6 +2597,25 @@ fn crps_resolves_pinned_distributions_and_replays_each_frozen_vintage() {
                 .unwrap()
                 .is_none()
         );
+        let head_before_outcome = store.head().clone();
+        let before_outcome = store.committed_summary(&snapshot.opportunity).unwrap();
+        let committed = before_outcome.as_ref().unwrap();
+        assert_eq!(
+            (
+                committed.forecast.lowest_scaled.0,
+                committed.forecast.median_scaled.0,
+                committed.forecast.highest_scaled.0,
+            ),
+            (0, 0, 2)
+        );
+        assert_eq!(committed.baseline.median_scaled.0, 2);
+        assert_eq!(store.head(), &head_before_outcome);
+        assert!(
+            store
+                .committed_summary("not.in.the.roster")
+                .unwrap()
+                .is_none()
+        );
         let receipt = store
             .resolve_against_snapshot(&snapshot, &artifact, &trust, false)
             .unwrap();
@@ -2670,6 +2689,11 @@ fn crps_resolves_pinned_distributions_and_replays_each_frozen_vintage() {
             store.discrete_calibration(&snapshot.opportunity).unwrap(),
             Some(calibration)
         );
+        // The commitment reads the same before and after its outcome: F(0) is 1/2 exactly, so the median is 0.
+        assert_eq!(
+            reopened.committed_summary(&snapshot.opportunity).unwrap(),
+            before_outcome
+        );
         let verified =
             ForecastTapeStore::import_or_verify(&root, &tape, &trust, &cut, false, None).unwrap();
         assert_eq!(verified.head(), store.head());
@@ -2727,6 +2751,44 @@ fn discrete_calibration_has_exact_quantile_ties_coverage_and_pit_bounds() {
         diagnostic,
         diagnose_discrete_forecast(&coalesced, 35, "RL-AGG-03").unwrap()
     );
+}
+
+#[test]
+fn forecast_summary_takes_the_lower_value_at_an_exact_tie() {
+    // Masses 1/10, 3/20, 1/4, 1/4 and 1/4 at 10, 20, 30, 40 and 50, the first of them split and out of order.
+    // F = 1/10, 1/4, 1/2, 3/4, 1. So Q(.5)=30, Q(.25)=20, Q(.75)=40, Q(.1)=10, Q(.9)=50, Q(.025)=10, Q(.975)=50;
+    // the first four are exact ties.
+    let forecast = discrete_forecast(&[
+        (50, 1, 4),
+        (10, 1, 20),
+        (30, 1, 4),
+        (20, 3, 20),
+        (10, 1, 20),
+        (40, 1, 4),
+    ]);
+    let summary = summarize_discrete_forecast(&forecast, "RL-AGG-03").unwrap();
+    assert_eq!(summary.distinct_values, 5);
+    assert_eq!(
+        (
+            summary.lowest_scaled.0,
+            summary.median_scaled.0,
+            summary.highest_scaled.0
+        ),
+        (10, 30, 50)
+    );
+    for (range, (num, den, lower, upper)) in
+        summary
+            .central_ranges
+            .iter()
+            .zip([(1, 2, 20, 40), (4, 5, 10, 50), (19, 20, 10, 50)])
+    {
+        assert_eq!(
+            range.nominal_coverage,
+            ExactRatio::new_canonical(num, den).unwrap()
+        );
+        assert_eq!((range.lower_scaled.0, range.upper_scaled.0), (lower, upper));
+    }
+    assert!(summarize_discrete_forecast(&discrete_forecast(&[]), "RL-AGG-03").is_err());
 }
 
 #[test]

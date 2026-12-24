@@ -147,6 +147,17 @@ external roster or witness, and supplied build metadata does not establish build
 Without an authenticated checkpoint the verifier can report only local historical replay.
 Neither route issues a milestone gate `Pass` for this slice.
 
+## Reading a frozen forecast (BD-020)
+
+`forecast show` reads the committed forecast and its frozen baseline out of the verified store:
+the number of distinct values, the lowest, the median, the highest and the central 50 %, 80 %
+and 95 % ranges, as exact integers in the row's `publisher_unit`. The median and the ends of a
+range are values of the distribution: the smallest whose cumulative probability reaches the
+level, so at an exact tie the lower one. Before `forecast audit` or `forecast register` has
+checked the witnesses, without a registration, or under a scoring rule without a distribution,
+`forecast` is null and `forecast_absent_because` says why. The numbers are a public monitor
+forecast; they claim no operating skill.
+
 ## Forecast scoring (BD-020)
 
 **DESIGN — plan §11.4–11.5, INV-FCST-2/3:** `forecast score` reports descriptive

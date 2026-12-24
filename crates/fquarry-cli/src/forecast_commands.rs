@@ -448,11 +448,37 @@ fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
                 state.roster.synthetic,
             ));
         };
+        let summary = match store.committed_summary(opp) {
+            Ok(summary) => summary,
+            Err(e) => {
+                let synthetic = state.roster.synthetic;
+                return Ok(render_registry_error(
+                    command,
+                    e,
+                    WorldRef::Reality,
+                    synthetic,
+                ));
+            }
+        };
+        let absent_because = match &summary {
+            Some(_) => None,
+            None if state.registrations.contains_key(opp) => {
+                Some("the scoring rule of this row has no distribution to summarize")
+            }
+            None => Some("no witnessed forecast is registered for this row"),
+        };
         env.data = Some(json!({
             "schema": "fquarry.forecast-show.v1",
             "roster_digest": state.roster_digest,
             "journal_head": store.head().head_digest,
             "opportunity": row,
+            "forecast": summary.map(|pair| json!({
+                "unit": row.publisher_unit,
+                "quantile_rule": "InverseCdfEqualTailed",
+                "committed": pair.forecast,
+                "baseline": pair.baseline,
+            })),
+            "forecast_absent_because": absent_because,
             "registration": state.registrations.get(opp),
             "disposition": state.dispositions.get(opp),
             "receipt": state.receipts.get(opp),
@@ -472,6 +498,8 @@ fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
         "schema": "fquarry.forecast-show.v1",
         "roster_digest": digest,
         "opportunity": row,
+        "forecast": null,
+        "forecast_absent_because": "the witnesses of this tape have not been checked yet; `fquarry forecast audit --tape-dir DIR --witness-config FILE` checks them",
         "witness_editable_by_agent": false,
         "outcome_editable_by_agent": false,
     }));

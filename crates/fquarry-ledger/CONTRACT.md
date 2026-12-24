@@ -902,6 +902,14 @@ of continuous uniformity. Pending, unresolved and non-CRPS representations have 
 diagnostic. Descriptive calibration confers no effective-information, qualification or
 operating-skill claim.
 
+`ForecastTapeStore::committed_summary` says what a finite-discrete CRPS registration committed to,
+with or without an outcome: the number of distinct values, the lowest, the median, the highest and
+the central 50%, 80% and 95% ranges of the forecast and of its frozen baseline. Both are read again
+from their pinned CAS streams, and the values are exact integers in the row's scaled unit. The same
+`Q(p)` applies: the median is `Q(1/2)`, and where the cumulative probability reaches a level exactly,
+the lower value is taken, never a mean of two. A row without a registration, or under another scoring
+rule, has no summary. A summary is the forecast as it was committed, with no claim that it is good.
+
 Other rule names can still be captured and imported under the existing point-stream representation;
 an eligible resolution with an unsupported rule is withheld with FQUARRY-REF-223 (exit 4) before
 appending a receipt. No score is substituted for an unspecified `crps` or `brier` rule or another

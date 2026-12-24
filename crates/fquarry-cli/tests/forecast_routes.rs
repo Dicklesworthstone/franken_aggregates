@@ -779,7 +779,7 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
     assert_eq!(due.data.as_ref().unwrap()["due_count"], 1);
 
     // 2. forecast show -> exit 0
-    let show = invoke(&[
+    let show_args = [
         "forecast",
         "show",
         "--opportunity",
@@ -787,12 +787,21 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         "--tape-dir",
         &tape,
         "--json",
-    ]);
+    ];
+    let show = invoke(&show_args);
     assert_eq!(show.exit.as_u8(), 0, "{show:?}");
     assert_eq!(
         show.data.as_ref().unwrap()["witness_editable_by_agent"],
         false
     );
+    // No forecast is read out before the witnesses are checked, and an absolute-error row has no distribution.
+    let no_numbers = |shown: &Envelope<Value>, because: &str| {
+        let data = shown.data.as_ref().unwrap();
+        assert!(data["forecast"].is_null(), "{data}");
+        let reason = data["forecast_absent_because"].as_str().unwrap();
+        assert!(reason.contains(because), "{reason}");
+    };
+    no_numbers(&show, "forecast audit --tape-dir DIR --witness-config FILE");
 
     // 3. forecast register (positive on multi-opportunity BD-048 tape with distinct baselines + external trust config)
     let reg = invoke(&[
@@ -817,6 +826,7 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
     );
     // Now from the tape's journal: the same rows in the same shape.
     assert_eq!(listed(&invoke(&unknown)), without_journal);
+    no_numbers(&invoke(&show_args), "scoring rule");
 
     let pending_score = invoke(&[
         "forecast",
@@ -1348,6 +1358,56 @@ fn exact_crps_scores_survive_replay_and_keep_distinct_loss_units() {
         assert_eq!(pending.data.as_ref().unwrap()["scored_count"], 0);
         assert!(pending.data.as_ref().unwrap()["crps_score_totals"].is_null());
         assert!(pending.data.as_ref().unwrap()["interval_calibration"].is_null());
+
+        // The same X read out: F(0) = 1/2, so the lower middle value 0 is the median, and every central range is 0..2.
+        let shown = invoke(&[
+            "forecast",
+            "show",
+            "--opportunity",
+            "opp.bls.cli.1",
+            "--tape-dir",
+            &tape,
+            "--json",
+        ]);
+        assert_eq!(shown.exit.as_u8(), 0, "{other_rule}: {shown:?}");
+        let shown = shown.data.as_ref().unwrap();
+        assert!(shown["forecast_absent_because"].is_null());
+        let forecast = &shown["forecast"];
+        assert_eq!(forecast["unit"], shown["opportunity"]["publisher_unit"]);
+        let range = |num: &str, den: &str, lower: &str| {
+            serde_json::json!({
+                "nominal_coverage": {"num": num, "den": den},
+                "lower_scaled": lower,
+                "upper_scaled": "2",
+            })
+        };
+        let ranges = |lower: &str| {
+            serde_json::json!([
+                range("1", "2", lower),
+                range("4", "5", lower),
+                range("19", "20", lower)
+            ])
+        };
+        assert_eq!(
+            forecast["committed"],
+            serde_json::json!({
+                "distinct_values": 2,
+                "lowest_scaled": "0",
+                "median_scaled": "0",
+                "highest_scaled": "2",
+                "central_ranges": ranges("0"),
+            })
+        );
+        assert_eq!(
+            forecast["baseline"],
+            serde_json::json!({
+                "distinct_values": 1,
+                "lowest_scaled": "2",
+                "median_scaled": "2",
+                "highest_scaled": "2",
+                "central_ranges": ranges("2"),
+            })
+        );
 
         for (index, snapshot) in [&fx.snap_p1_path, &fx.snap_rl04_path].iter().enumerate() {
             let snapshot = snapshot.to_string_lossy().into_owned();

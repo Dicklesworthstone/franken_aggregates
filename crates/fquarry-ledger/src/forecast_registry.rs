@@ -703,6 +703,36 @@ pub struct PairedDiscreteCalibration {
     pub baseline: DiscreteCalibrationDiagnostic,
 }
 
+/// One equal-tailed central range of a committed distribution, with the endpoints of
+/// [`DiscreteIntervalDiagnostic`]. It needs no outcome.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscreteCentralRange {
+    pub nominal_coverage: ExactRatio,
+    pub lower_scaled: ExactI128,
+    pub upper_scaled: ExactI128,
+}
+
+/// What a committed discrete distribution says, in the scaled unit of its row. The median is Q(1/2)
+/// under Q(p) = min{x: F(x) >= p}: where F reaches 1/2 exactly, the lower of the two middle values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscreteForecastSummary {
+    pub distinct_values: u32,
+    pub lowest_scaled: ExactI128,
+    pub median_scaled: ExactI128,
+    pub highest_scaled: ExactI128,
+    pub central_ranges: [DiscreteCentralRange; 3],
+}
+
+/// The committed forecast and its frozen baseline, side by side.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairedForecastSummary {
+    pub forecast: DiscreteForecastSummary,
+    pub baseline: DiscreteForecastSummary,
+}
+
 fn interval_arithmetic_error(lane: &str) -> ForecastRegistryError {
     ForecastRegistryError::chronology_or_roster(
         "discrete interval diagnostics exceed the checked exact ratio or u128 score range",
@@ -730,15 +760,49 @@ fn discrete_quantile(
     ))
 }
 
+fn central_range(
+    forecast: &DiscreteForecast,
+    nominal_percent: i128,
+    lane: &str,
+) -> Result<DiscreteCentralRange, ForecastRegistryError> {
+    let ratio = |num, den| CheckedRatio::new(num, den).map_err(|_| interval_arithmetic_error(lane));
+    let quantile = |num| discrete_quantile(forecast, ratio(num, 200)?, lane).map(ExactI128);
+    Ok(DiscreteCentralRange {
+        nominal_coverage: ratio(nominal_percent, 100)?.into_wire(),
+        lower_scaled: quantile(100 - nominal_percent)?,
+        upper_scaled: quantile(100 + nominal_percent)?,
+    })
+}
+
+/// Summarize a distribution that has no outcome yet. All comparisons are exact.
+pub fn summarize_discrete_forecast(
+    forecast: &DiscreteForecast,
+    lane: &str,
+) -> Result<DiscreteForecastSummary, ForecastRegistryError> {
+    let forecast = validate_discrete_forecast(forecast, lane)?;
+    let half = CheckedRatio::new(1, 2).map_err(|_| interval_arithmetic_error(lane))?;
+    Ok(DiscreteForecastSummary {
+        distinct_values: u32::try_from(forecast.atoms.len())
+            .map_err(|_| interval_arithmetic_error(lane))?,
+        lowest_scaled: forecast.atoms[0].value_scaled,
+        median_scaled: ExactI128(discrete_quantile(&forecast, half, lane)?),
+        highest_scaled: forecast.atoms[forecast.atoms.len() - 1].value_scaled,
+        central_ranges: [
+            central_range(&forecast, 50, lane)?,
+            central_range(&forecast, 80, lane)?,
+            central_range(&forecast, 95, lane)?,
+        ],
+    })
+}
+
 fn central_interval_diagnostic(
     forecast: &DiscreteForecast,
     actual: i128,
     nominal_percent: i128,
     lane: &str,
 ) -> Result<DiscreteIntervalDiagnostic, ForecastRegistryError> {
-    let ratio = |num, den| CheckedRatio::new(num, den).map_err(|_| interval_arithmetic_error(lane));
-    let lower = discrete_quantile(forecast, ratio(100 - nominal_percent, 200)?, lane)?;
-    let upper = discrete_quantile(forecast, ratio(100 + nominal_percent, 200)?, lane)?;
+    let range = central_range(forecast, nominal_percent, lane)?;
+    let (lower, upper) = (range.lower_scaled.0, range.upper_scaled.0);
     let width = upper.abs_diff(lower);
     let outside_distance = if actual < lower {
         lower.abs_diff(actual)
@@ -755,9 +819,9 @@ fn central_interval_diagnostic(
         .and_then(|penalty| width.checked_add(penalty))
         .ok_or_else(|| interval_arithmetic_error(lane))?;
     Ok(DiscreteIntervalDiagnostic {
-        nominal_coverage: ratio(nominal_percent, 100)?.into_wire(),
-        lower_scaled: ExactI128(lower),
-        upper_scaled: ExactI128(upper),
+        nominal_coverage: range.nominal_coverage,
+        lower_scaled: range.lower_scaled,
+        upper_scaled: range.upper_scaled,
         covered: lower <= actual && actual <= upper,
         width_scaled: ExactU128(width),
         interval_score_scaled: ExactU128(score),
@@ -4320,6 +4384,37 @@ impl ForecastTapeStore {
 
     pub fn head(&self) -> &ForecastTapeHead {
         &self.head
+    }
+
+    /// Summarize what a registration committed to: the forecast and its frozen baseline, both read
+    /// again from their pinned CAS streams. A row without a registration and a row under another
+    /// scoring rule have no summary. Reading appends no frame and spends no look.
+    pub fn committed_summary(
+        &self,
+        opportunity: &str,
+    ) -> Result<Option<PairedForecastSummary>, ForecastRegistryError> {
+        let Some(registration) = self.state.registrations.get(opportunity) else {
+            return Ok(None);
+        };
+        let row = self.state.roster.row_by_id(opportunity).ok_or_else(|| {
+            ForecastRegistryError::chronology_or_roster(
+                "registered opportunity is absent from the frozen roster",
+                &registration.lane,
+            )
+        })?;
+        if row.scoring_baseline.scoring_rule != CRPS_DISCRETE_EXACT_RULE {
+            return Ok(None);
+        }
+        let [forecast, baseline] =
+            committed_prediction_bytes(&self.cas, &self.state, registration)?;
+        let summary = |bytes: &[u8], role| {
+            decode_committed_discrete_distribution(bytes, role, &row.lane)
+                .and_then(|distribution| summarize_discrete_forecast(&distribution, &row.lane))
+        };
+        Ok(Some(PairedForecastSummary {
+            forecast: summary(&forecast, StreamRole::Distribution)?,
+            baseline: summary(&baseline, StreamRole::Baseline)?,
+        }))
     }
 
     /// Read fixed discrete calibration diagnostics at this verified store snapshot.
