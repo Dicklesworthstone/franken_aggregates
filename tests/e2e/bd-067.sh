@@ -2,11 +2,13 @@
 # BD-067, GATE-SCOPE-01: the M0 scope of one commit, judged by the verifier. tests/e2e/lib/battery.sh runs it and
 # describes the variables that choose the programs, the commit and the OS users.
 #
-# Its log holds, in this order, the 18 steps that the bead registers (crates/xtask/tests/fixtures/bd067_roster.json):
+# Its log holds, in this order, the 18 steps that the bead registers, and BD-002's d2 (both are in
+# crates/xtask/tests/fixtures/bd067_roster.json):
 #   pins                  records the cut: the build manifest, with its source-tree digest, and the registered stage
 #   tree-check            the exact M0 scope of that commit's export
 #   p1, n1 to n12         the frozen controls of plan §36.7
 #   d1                    one receipt in the slots of GATE-PLANT-01 and GATE-TALLY-01: GATE-TALLY-01 is omitted
+#   d2                    one changed word in the generated command table of the `fquarry` program: it has drifted
 #   bundle, verify
 # It also holds same-cut (tree-check measured the manifest that pins recorded) and, at the end, four altered bundles.
 #
