@@ -11,8 +11,8 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "e7e44113a686ce8bc3a58305d6a33ac1e37de64a1148d828137d416b369ebc95",
-        "mutated_controls": "cf5cc19408044f4785cfc82d0cde5d0efb2b7aea5adce7c186a5e173d2c82ced"
+        "expected_roster": "c34693ee5acc63e7ee0a8786cfa21f2002beaa8d0aabcde6b37c8ea8ce7cb01d",
+        "mutated_controls": "74eb128118ec4035958909e6ef077195bba2895892294d21ab2031aed7130d4f"
       }
     },
     "expected_roster": {
@@ -104,6 +104,13 @@
           ]
         },
         {
+          "step": "neg-nowcast-in-strict-segment",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
           "step": "neg-no-trust-file",
           "world": "Replay",
           "required_detail_fields": [
@@ -168,6 +175,13 @@
         },
         {
           "step": "neg-gap-filled-later",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dot-monitor",
           "world": "Replay",
           "required_detail_fields": [
             "cut"
@@ -249,6 +263,12 @@
         "expected_exit_code": 8
       },
       {
+        "step": "neg-nowcast-in-strict-segment",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
+      },
+      {
         "step": "neg-no-trust-file",
         "expected_cut": "cut.m0.gate_fcst_01.v1",
         "expected_world": "Replay",
@@ -307,9 +327,15 @@
         "expected_cut": "cut.m0.gate_fcst_01.v1",
         "expected_world": "Replay",
         "expected_exit_code": 8
+      },
+      {
+        "step": "dot-monitor",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
       }
     ],
-    "terminal_position": "22",
+    "terminal_position": "24",
     "comparison_rule": {
       "kind": "exact_digest"
     },
@@ -335,7 +361,7 @@
     "expected_outputs": [
       {
         "name": "provisioned-tape",
-        "digest": "85bb3429073585d9c13fe13535378a4128e9d3e1a770ab79950bf98280e9c999"
+        "digest": "31a2fb1b1cb44b73d6e7da5b0ed5cca0d1ddfdaecfbc2f413409fbbdd8cab174"
       },
       {
         "name": "p1-resolved",
@@ -382,6 +408,10 @@
         "digest": "7ca3c596d1bd2185416ce7c42c3bcc3ab569d00eaeee5f3c85349592d03ae8b0"
       },
       {
+        "name": "neg-nowcast-in-strict-segment",
+        "digest": "f7a95ff09ddf966482ae3855708abafe8f159ee86fafe11b64690bae1273c4e5"
+      },
+      {
         "name": "neg-no-trust-file",
         "digest": "f7ba3a3f3aa67b243da94ea02ac1376419a357929c222eb999f75fe88e975e36"
       },
@@ -420,6 +450,10 @@
       {
         "name": "neg-gap-filled-later",
         "digest": "04748784eb73fb294c8de040641cdd199d5354da83e37b66780d0e0d61a29e60"
+      },
+      {
+        "name": "dot-monitor",
+        "digest": "59091dfa72931f45e492b75ecded8595274493500c041787cd334775dde959df"
       }
     ],
     "require_custody": true,

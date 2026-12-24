@@ -4226,6 +4226,11 @@ def bitcoin_time(proof):
     return sorted(int.from_bytes(header[68:72], "little") for header in headers[1:12])[5]
 
 
+def fcst_segment(given, tape, row) -> str:
+    """The segment that the commitment to a roster row names."""
+    return tape.get("segment", given["commitment"]["segments"][row["lead_class"]])
+
+
 def fcst_tape(given, tape, inputs=None):
     """The rows of a tape's roster, its digest, and the digest of each forecast's commitment (§11.4)."""
     dates = {"intake_deadline_ns": tape["intake_deadline"],
@@ -4237,8 +4242,9 @@ def fcst_tape(given, tape, inputs=None):
         return {"role": role, "byte_len": len(text.encode()), "blake3": blake3(text.encode())}
 
     return roster["rows"], digest, [blake3(jcs({
-        **{key: says[key] for key in ("schema", "author", "segment", "model", "valid_at")},
+        **{key: says[key] for key in ("schema", "author", "model", "valid_at")},
         **{key: row[key] for key in ("opportunity", "lane", "lead_class", "resolver")},
+        "segment": fcst_segment(given, tape, row),
         "roster_digest": digest,
         "unit": row["publisher_unit"],
         "target_vintage": row["outcome_vintage"],
@@ -4266,7 +4272,10 @@ def fcst_import(given, case, tape, proven):
         return 308, "the time proof is not for manifest 2"
     if change == "earlier-time":
         return 308, "the stated upper bound differs"
+    lead_class = {}  # of each segment
     for row in rows:
+        if lead_class.setdefault(fcst_segment(given, tape, row), row["lead_class"]) != row["lead_class"]:
+            return 222, "a nowcast needs a segment of its own"
         if proven >= int(row["intake_deadline_ns"]):
             return 308, "late intake (N1)"
         if proven >= int(row["earliest_disclosure_lower_bound_ns"]):
@@ -4275,6 +4284,19 @@ def fcst_import(given, case, tape, proven):
         if proven < int(tape["known_until"]):
             return 222, "future ancestor (N7)"
     return None
+
+
+def fcst_monitor(given) -> str:
+    """What the monitor of the DOT lane has to say (GATE-FCST-03)."""
+    audited, target, months, panel = (given[key] for key in ("audited_items", "target_items", "months", "panel"))
+    rho, p_bad = Fraction(given["rho"]), Fraction(given["p_bad"])
+    monthly = next(m for m in count(1) if months * m / (1 + (m - 1) * rho) >= target)
+    cutoffs = [next(a for a in count() if num_at_most(panel, a + 1, p_bad) > Fraction(1, 20 * j * (j + 1)))
+               for j in (1, 2)]
+    assert audited < target  # Otherwise the claim is not Pending any more, and a promotion has another answer.
+    return (f"skill claim Pending: {audited} of {target} effective items audited, at least {monthly} a month for {months} "
+            f"months needed; promotion FQUARRY-REF-223, score without a witness FQUARRY-REF-308; "
+            f"a panel of {panel} passes with at most {cutoffs[0]}, then {cutoffs[1]}")
 
 
 def fcst_01(load, _digest):
@@ -4369,7 +4391,8 @@ def fcst_01(load, _digest):
         "oracles": [],
         "fixtures": ["cases"],
         "sources": sources,
-        "steps": [external_step(cut, "provisioned-tape", tape), *map(step, given["cases"])],
+        "steps": [external_step(cut, "provisioned-tape", tape), *map(step, given["cases"]),
+                  external_step(cut, "dot-monitor", fcst_monitor(given["monitor"]))],
     }
 
 
@@ -4621,6 +4644,273 @@ def data_01(load, _digest):
         "oracles": [],
         "fixtures": ["cases"],
         "sources": {"source-rights": "registries/sources.toml"},
+        "steps": list(map(step, given["cases"])),
+    }
+
+
+# gate-data-03-readers: what the rows that its fixture makes up say, read here without the builder of the files.
+def reader_counts(rows, tons, excluded=0, withheld=0):
+    return {"rows": rows, "excluded": excluded, "quarantined": 0, "dropped": 0, "tons": str(tons), "withheld": withheld}
+
+
+def reader_text(header, lines):
+    """MSHA's rows. Only the outer quotes of a cell are its own, and the last cell holds the tons."""
+    cells = [cell for line in lines for cell in line.split("|")]
+    file = "".join(f"{line}\r\n" for line in [header, *lines]).encode("latin-1")
+    return reader_counts(len(lines), sum(int(line.split("|")[-1]) for line in lines)) | {"quoting": {
+        "cells_with_inner_quotes": sum('"' in cell[1:-1] for cell in cells if cell.startswith('"')),
+        "rejoined_sha256": hashlib.sha256(file).hexdigest(),
+    }}
+
+
+def reader_sheet(rows):
+    """One table under each row of headings, each ended by a formula with the total that it printed."""
+    tables, sums = [], []
+    for number, row in sorted((int(number), row) for number, row in rows.items()):
+        match row:
+            case ["Company", *_]:
+                tables.append({"header_row": number, "data_rows": 0})
+                sums.append(0)
+            case [_, _, {"sum": added, "printed": printed}]:
+                tables[-1] |= {"row_sum": str(sums[-1]), "subtotal": {
+                    "row": number, "printed": str(printed), "difference": str(sums[-1] - printed),
+                    "formula_rows": added}}
+            case [_, _, int(tons)]:
+                tables[-1]["data_rows"] += 1
+                sums[-1] += tons
+    return reader_counts(sum(table["data_rows"] for table in tables), sum(sums)) | {"tables": tables}
+
+
+def reader_columns(names, rows):
+    """How many cells of each column hold something, are withheld (`W`) or have no figure (`-`)."""
+    return [{"column": name, "printed": len(cells) - cells.count("W") - cells.count("-"),
+             "withheld": cells.count("W"), "no_figure": cells.count("-")} for name, cells in zip(names, zip(*rows))]
+
+
+def reader_page(page, extractor):
+    """A page of figures whose last column adds up each row and whose last row adds up each column. With a withheld
+    figure on the page no line shows a difference, and a line that holds one is not added up."""
+    names = ["MINERAL", "FIRST", "SECOND", "THIRD", "TONS"]
+    figures = [[None if cell == "W" else int(cell.replace(",", "")) for cell in cells] for _, *cells in page]
+    withheld = sum(row.count(None) for row in figures)
+    total = page[-1][0] == "Total"
+    body = page[:-1] if total else page
+    lines, wrong = [], []
+    if total:
+        added = [({"row": number}, row) for number, row in enumerate(figures, 1)]
+        added += [({"column": name}, list(cells)) for name, cells in zip(names[1:], zip(*figures))]
+        for place, (*cells, printed) in added:
+            line = {"line": place, "printed_total": str(printed)}
+            if None in cells:
+                lines.append(line | {"verdict": "suppressed_in_margin"})
+                continue
+            difference = sum(cells) - printed
+            wrong += [place] if difference else []
+            lines.append(line | {"verdict": "mismatch" if difference else "match", "allowance": "0"}
+                         | ({} if withheld else {"difference": str(difference)}))
+    margins = {"evidence": "no_margin_evidence" if not total else "partial" if withheld else "crossed", "lines": lines}
+    if wrong:
+        [row, column] = wrong
+        return {"refused_margins": margins | {"suspect": row | column}}
+    return reader_counts(len(body), sum(row[-1] for row in figures[:len(body)]), int(total), withheld) | {
+        "extractor": extractor, "rows_per_page": [len(page)], "words_left_out": 0,
+        "columns": reader_columns(names, body), "margins": margins}
+
+
+def reader_catalog(pages, extractor):
+    """Pages of ratings. The names stay behind, with the word `Pit` below each. Nothing here is a mass."""
+    rows = [row for page in pages for row in page]
+    return reader_counts(len(rows), 0) | {
+        "extractor": extractor, "rows_per_page": list(map(len, pages)),
+        "words_left_out": sum(len(name.split()) + 1 for name, *_ in rows),
+        "columns": reader_columns(["PRODUCER_CODE", "MATERIAL_CODE", "RSLA"], [cells for _, *cells in rows]),
+        "margins": {"evidence": "no_margin_evidence", "lines": []}}
+
+
+def reader_moves(room, start, end):
+    """The most that can go from `start` to `end`, where `room` limits each (from, to). `None` is no limit."""
+    moved = 0
+    while True:
+        before, queue = {start: None}, [start]
+        for at in queue:
+            for (left, right), limit in room.items():
+                if left == at and right not in before and limit != 0:
+                    before[right] = at
+                    queue.append(right)
+        if end not in before:
+            return moved
+        way, at = [], end
+        while before[at] is not None:
+            way.append((before[at], at))
+            at = before[at]
+        # Every way passes a cell that only falls to zero, so one of its limits is a number.
+        step = min(room[each] for each in way if room[each] is not None)
+        for left, right in way:
+            if room[left, right] is not None:
+                room[left, right] -= step
+            if room.get((right, left), 0) is not None:
+                room[right, left] = room.get((right, left), 0) + step
+        moved += step
+
+
+def reader_exposure(values, withheld):
+    """What the totals and the printed cells say about each withheld one. A withheld cell falls only if others of its
+    row rise, others of their columns fall, and so on until one of its own column rises. To rise, it goes the other
+    way round."""
+    found = {"exact": [], "narrow": [], "wide": 0}
+    for row, column in withheld:
+        others = [each for each in withheld if each != [row, column]]
+        value = values[row][column]
+        start, end = ("row", row), ("column", column)
+        falls = {side: limit for r, c in others for side, limit in
+                 (((("row", r), ("column", c)), None), ((("column", c), ("row", r)), values[r][c]))}
+        rises = {side: limit for r, c in others for side, limit in
+                 (((("row", r), ("column", c)), values[r][c]), ((("column", c), ("row", r)), None))}
+        low, high = value - min(value, reader_moves(falls, start, end)), value + reader_moves(rises, start, end)
+        if low == high:
+            found["exact"].append([row, column])
+        elif low * 5 >= high * 4:
+            found["narrow"].append([row, column])
+        else:
+            found["wide"] += 1
+    return found
+
+
+def reader_claim(pages, words):
+    """One claim over a captured table: its value, its unit, what it counts, and what it left out."""
+    claim, _capture, place, _period = words.split()
+    source = next(source for source in pages if claim.startswith(f"{source}."))
+    if source == "msha.mines":
+        header, *rows = [line.split("|") for line in pages[source]]
+        mines = [dict(zip(header, row)) for row in rows]
+        used = [mine for mine in mines if mine["CURRENT_MINE_STATUS"] in ("Active", "Intermittent")
+                and mine["PRIMARY_CANVASS"] in ("Stone", "SandAndGravel") and place in ("US", mine["STATE"])]
+        codes = [mine["PRIMARY_SIC_CD"] for mine in used]
+        return {"value": len({mine["MINE_ID"] for mine in used}), "unit": "count", "counted": "mine_id",
+                "excluded": len(mines) - len(used), "by": {code: str(codes.count(code)) for code in codes}}
+    _header, *rows = pages[source]
+    if claim.endswith(".permits"):
+        return {"value": len({row[1] for row in rows}), "unit": "count", "counted": "permit", "excluded": 0, "by": None}
+    return {"value": sum(row[-1] for row in rows), "unit": "source_ton_unverified", "counted": None, "excluded": 0,
+            "by": None}
+
+
+def data_03_readers(load, _digest):
+    """How the shipped programs read, check, keep and refuse the files of BD-019.04, .05, .06, .07 and .09. The rows are
+    made up, so this is no exit of GATE-DATA-03. No second program implements these rules: no oracle."""
+    given = load("cases")
+    cut, made = "cut.m0.gate_data_03_readers.v1", given["made"]
+    pages = made["pages"]
+    pin = tomllib.loads((REPO / "registries/dialects.toml").read_text())["pdf_extractor"]
+    extractor = {name: pin[name] for name in ("version", "program_sha256", "library_sha256")}
+    # §38.8. The first ten are the Week-1 mirror, of whose group `net.ntad_usace` MVC-0 takes two sources, and the last
+    # holds the three sources that Week 1 does not capture.
+    groups = ["msha.core", "usgs.mis_ts", "pa.dep_im", "va.dmm_prod", "ok.dom_prod", "txdot.rsqc", "dot.lettings",
+              "bls.eia_macro", "sec.edgar_agg", "doj_ftc.cis", "mvc0.non_week1"]
+    members = {row["source_id"] for row in tomllib.loads((REPO / "registries/sources.toml").read_text())["sources"]
+               if row["display_group"] in groups or row["source_id"] in ("tceq.apo", "nc.deq_dot")}
+    kept, adopted = set(), set()
+
+    def adoption(source):
+        """An adoption writes its record, the file, its rows and its terms, as far as the store does not have them."""
+        files = {("record", source), ("file", source), ("rows", source), ("terms", pages["terms"])}
+        new = files - kept
+        kept.update(files)
+        adopted.add(source)
+        return {"source": source, "origin": "SyntheticFixture", "files_written": len(new),
+                "rows": len(pages[source]) - 1, "excluded": 0, "quarantined": 0, "dropped": 0}
+
+    def claims(query):
+        each = [reader_claim(pages, words) for words in query["claims"]]
+        found = {"values": [str(claim["value"]) for claim in each], "units": [claim["unit"] for claim in each],
+                 "counted": [claim["counted"] for claim in each], "excluded": [claim["excluded"] for claim in each],
+                 "by": [claim["by"] for claim in each], "synthetic": [True] * len(each)}
+        if query.get("operation") == "ratio":
+            ratio = Fraction(each[0]["value"], each[1]["value"])
+            found["result"] = {"num": str(ratio.numerator), "den": str(ratio.denominator)}
+        return {name: value for name, value in found.items() if value != [None] * len(each)}
+
+    def says(case):
+        """What the answer shows besides the reason of a refusal."""
+        name, content = case["name"], case.get("made", {})
+        words = case.get("words", "").split()
+        source = words[words.index("--source") + 1] if "--source" in words else None
+        shows = case.get("shows") or given["asks"][case["ask"]]["shows"]
+        if "values" in content:
+            found = reader_exposure(content["values"], content["withheld"])
+            assert bool(found["exact"] or found["narrow"]) == ("refused" in case), name
+            hidden = {str(content["values"][row][column]) for row, column in content["withheld"]}
+            assert hidden == set(case["hidden"]), name
+            return found
+        if "page" in content and "heading" not in content:
+            found = reader_page(content["page"], extractor)
+            assert ("refused_margins" in found) == ("refused" in case), name
+            for _, *cells, total in content["page"]:
+                if "W" in cells:
+                    figures = [int(cell.replace(",", "")) for cell in [total, *cells] if cell != "W"]
+                    away = figures[0] - sum(figures[1:])
+                    assert case["hidden"] == [str(away), f"{away:,}"], name
+            return found
+        if name == "unavailable":
+            return {"source": source, "status": "Unavailable", "http": 503}
+        if "refused" in case:
+            return {}
+        match content:
+            case {"catalog": catalog}:
+                return reader_catalog(catalog, extractor)
+            case {"rows": dict(rows)}:
+                return reader_sheet(made["counties"] | rows)
+            case {"rows": rows}:
+                return reader_text(made["mine_header"], rows)
+            case {"json": text} if name == "flow-sheet":
+                # What the crusher takes is the feed and the return, and the return is not less than nothing.
+                [[_, _, most], _], [_, feed, _] = (json.loads(text)[key] for key in ("hidden", "balance"))
+                return {"ranges": [[feed, most], [0, most - feed]]}
+            case {"json": text} if name == "meters":
+                # Two nodes with an unmetered flow between them balance only together. A meter is checked if it stands
+                # between two nodes that are still apart.
+                net = json.loads(text)
+                joined = list(range(net["nodes"]))
+                for left, right in net["hidden"]:
+                    joined = [joined[left] if each == joined[right] else each for each in joined]
+                return {"checkable": [joined[left] != joined[right] for left, right in net["measured"]]}
+        match shows:
+            case "capture":
+                return {"source": source, "status": "Live", "http": 200,
+                        "terms": hashlib.sha256(pages["terms"].encode()).hexdigest()}
+            case "adopt":
+                return adoption(source)
+            case "stage":
+                return {"staged": sorted(adopted), "missing": sorted(members - adopted), "not_in_corpus": [],
+                        "synthetic": True}
+            case "build":
+                return {"sources": len(adopted), "synthetic": True}
+            case "claims":
+                return claims(case["query"])
+        raise AssertionError(name)
+
+    def step(case):
+        code, *reason = case.get("refused", [None])
+        found = says(case) | {"reason": word for word in reason}
+        return external_step(cut, case["name"], jcs(found).decode(), code, world="Sim")
+
+    return {
+        "gate": "GATE-DATA-03",
+        "scope": "bd-019-readers-gate-data-03-m0",
+        "roster_id": "bd-019.readers.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-data-03-readers-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"dialects": "registries/dialects.toml", "file-builder": "tests/e2e/lib/reader_files.py",
+                    "mirror-roster": "registries/m0_week1_mirror.toml", "source-registry": "registries/sources.toml"},
+        # `evidence` names the made-up files. The builds are those of the shipped programs. The build manifest measures
+        # only the closure of `fquarry`: that the two programs of `ingest/` come from this commit is what their build
+        # records say, while their digests are measured.
+        "runner_inputs": ["evidence", "fquarry-build", "fquarry-ingest-build", "fquarry-mirror-build",
+                          "range-audit-build"],
+        "provenance": {"evidence": "protocol_control"},
         "steps": list(map(step, given["cases"])),
     }
 
@@ -6052,7 +6342,7 @@ INT_SLICES = {"001": slice_public_claim, "002": slice_parcel, "003": slice_corre
               "004": slice_decision_card, "005": slice_paired_trial}
 
 GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
-         "gate-data-01": data_01, "gate-dep-01": dep_01,
+         "gate-data-01": data_01, "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
          "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01, "gate-geo-04": geo_04,
          "gate-gym-03": gym_03, "gate-haul-01": haul_01,
          "gate-ledger-03": ledger_03, "gate-lic-01": lic_01,
@@ -6083,7 +6373,9 @@ def stage_file(gate):
         "input_provenance": {
             name: provenance.get(name, "protocol_control")
             for name in [*gate["fixtures"], *gate.get("sources", {}), *(["oracle"] if oracles else [])]
-        } | dict.fromkeys(gate.get("runner_inputs", []), "pinned_empirical"),  # battery.sh measures these on the runner
+        } | {  # battery.sh measures these on the runner
+            name: provenance.get(name, "pinned_empirical") for name in gate.get("runner_inputs", [])
+        },
         "registration": {
             "gate": gate["gate"],
             "scope": gate["scope"],

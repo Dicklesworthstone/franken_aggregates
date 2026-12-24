@@ -1,0 +1,606 @@
+# The readers behind GATE-DATA-03 (BD-019.04, .05, .06, .07 and .09), on files that this fixture makes up.
+#
+# This is not the exit of GATE-DATA-03, which BD-019.03 produces: it shows how the shipped programs read, check, keep
+# and refuse files of these forms, and nothing about the real corpus. Every row, name and figure here is invented.
+#
+# `made` holds the contents of the files. tests/e2e/lib/reader_files.py writes them, with their digests in
+# inputs.json, and the case program refuses a file with another digest.
+#
+# Derivation. No answer is written here except what a refusal is called, and none was read from a run of the product.
+# derive_stages.py works them out from the rows below, with its own reading of them:
+# - counts, sums, subtotals, margins and claims by adding up;
+# - what a table gives away by moving figures between withheld cells while every row and column keeps its total. A
+#   cell that cannot move is exact. One that stays at or above four fifths of its highest value is narrow
+#   (CONTRACT.md of `fquarry-core`, "Range audit"), and any other is wide;
+# - the sources of MVC-0 from the table of §38.8, and the pinned PDF extractor from registries/dialects.toml.
+#
+# A case runs one command: the words of its `ask`, or its own. `%` is the folder of the run, `&` the folder with the
+# programs, `{}` the case's name or its `file`, and `<` puts in the content of the file that follows.
+# - `shows` names the places of the answer that make up what the case found. `*` stands for every element of a list,
+#   or for the keys of an object. A place that the answer does not have, or that holds only nulls, is left out.
+# - `read`: the answer must give, at that place, the digest of that file.
+# - `needs`: cases that must have run before, in the same folder. `same`: [place, earlier case, place], equal in both.
+# - `query`: a query of stored claims, each with the capture it comes from, its place and its period.
+# - `damage`: a copy of a folder in which one byte of the file with that digest is another one.
+# - `other_pin`: copies of `fquarry` and `fquarry-ingest` whose pinned digest of the extractor has another first
+#   digit. To them the host's extractor is a wrong one.
+# - `hidden`: numbers that neither the answer nor the error text may hold. Each is above the highest process id, 2^22,
+#   which an answer also holds. `leaves_no`: no such file may exist after.
+# - `refused`: the code, and what the refusal calls its reason.
+
+[shows.quarantine]
+rows = "/data/report/rows_accepted"
+excluded = "/data/report/rows_excluded"
+quarantined = "/data/report/rows_quarantined"
+dropped = "/data/report/rows_dropped"
+tons = "/data/accepted_tons_sum"
+withheld = "/data/suppressed_cells_count"
+quoting = "/data/ingest_worker/unescaped_quoting"
+tables = "/data/ingest_worker/workbook/repeated_tables/tables"
+extractor = "/data/ingest_worker/pdf_table/extractor"
+rows_per_page = "/data/ingest_worker/pdf_table/rows_per_page"
+words_left_out = "/data/ingest_worker/pdf_table/words_not_extracted"
+columns = "/data/ingest_worker/pdf_table/columns"
+margins = "/data/ingest_worker/pdf_table/margins"
+refused_margins = "/data/pdf_table_margins"
+reason = "/refusal/reason"
+
+[shows.capture]
+source = "/receipt/source_id"
+status = "/endpoint_status"
+http = "/receipt/http_status"
+terms = "/receipt/outcome/Live/terms_sha256"
+
+[shows.adopt]
+source = "/record/request/source_id"
+origin = "/record/origin"
+files_written = "/files_written"
+rows = "/record/summary/report/rows_accepted"
+excluded = "/record/summary/report/rows_excluded"
+quarantined = "/record/summary/report/rows_quarantined"
+dropped = "/record/summary/report/rows_dropped"
+reason = "/reason"
+
+[shows.stage]
+staged = "/staged/*"
+missing = "/missing"
+not_in_corpus = "/not_in_corpus"
+synthetic = "/synthetic"
+
+[shows.build]
+sources = "/data/source_count"
+synthetic = "/data/synthetic"
+reason = "/refusal/reason"
+
+[shows.claims]
+values = "/data/claims/*/value"
+units = "/data/claims/*/unit"
+counted = "/data/claims/*/counted"
+excluded = "/data/claims/*/method/rows_excluded"
+by = "/data/claims/*/method/by"
+synthetic = "/data/claims/*/source/synthetic"
+result = "/data/result"
+reason = "/refusal/reason"
+
+[shows.audit]
+exact = "/exact"
+narrow = "/narrow"
+wide = "/wide"
+ranges = "/ranges"
+checkable = "/checkable"
+reason = "/error"
+
+[asks.msha]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --worker-bin &/fquarry-ingest --dialect msha_pipe_zip_v1
+  --source msha.mines --emit-report --check-pii --json"""
+read = ["{}.txt", "/data/content_digest"]
+
+[asks.permits]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.xlsx --workbook-table %/counties.json --worker-bin &/fquarry-ingest
+  --dialect pa_dep_im_xlsx_v1 --source pa.dep_im --emit-report --check-pii --json"""
+read = ["{}.xlsx", "/data/content_digest"]
+
+[asks.oklahoma]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.pdf --pdf-table %/totals.json --worker-bin &/fquarry-ingest
+  --dialect ok_dom_pdf_v1 --source ok.dom --emit-report --check-pii --json"""
+read = ["{}.pdf", "/data/content_digest"]
+
+[asks.claims]
+shows = "claims"
+words = "fquarry claim show --input %/{}.query.json --json"
+
+[made]
+mine_header = "MINE_ID|CURRENT_MINE_NAME|DIRECTIONS_TO_MINE|PRODUCTION_TONS"
+
+# The sheet of `permits`, by row. A formula adds up column C from its first to its last row.
+[made.counties]
+1 = ["Invented County One"]
+2 = ["Company", "Permit", "Production"]
+3 = ["Invented Pit", "P1", 100]
+4 = ["Invented Quarry", "P2", 200]
+5 = ["", 2, { sum = [3, 4], printed = 300 }]
+7 = ["Invented County Two"]
+8 = ["Company", "Permit", "Production"]
+9 = ["Invented Bank", "P3", 400]
+10 = ["", 1, { sum = [9, 9], printed = 400 }]
+
+# The files that a server on 127.0.0.1 gives out, each under the name of its source.
+[made.pages]
+terms = "Invented terms"
+# Two of the five are stone or gravel mines at work in Pennsylvania, and three in all.
+"msha.mines" = [
+  "MINE_ID|CURRENT_MINE_NAME|CURRENT_MINE_STATUS|STATE|PRIMARY_CANVASS|PRIMARY_SIC_CD",
+  '3600001|"Invented "North" Quarry"|Active|PA|Stone|142200',
+  '3600002|"Invented Grün Pit"|Intermittent|PA|SandAndGravel|144200',
+  '4400003|"Invented South Quarry"|Active|VA|Stone|142200',
+  '4400004|"Invented Old Quarry"|Abandoned|VA|Stone|142200',
+  '3600005|"Invented Mine"|Active|PA|Coal(Bituminous)|122200',
+]
+"pa.dep_im" = [["Company", "Permit", "Production"], ["Invented Pit", "P1", 100], ["Invented Quarry", "P2", 200]]
+"va.dmm" = [
+  ["COMPANY NAME", "PERMIT", "TYPE", "TONNAGE"],
+  ["Invented Stone", "V1", "Crushed Stone", 500],
+  ["Invented Gravel", "V2", "Sand & Gravel", 250],
+]
+
+# What the commands are told about each layout. `like` is another one without its totals.
+[made.selections.counties]
+sheet = "2025"
+header_row = 2
+first_data_row = 3
+last_data_row = 10
+columns = [
+  { column = "A", expected_header = "Company", output_header = "OPERATOR_NAME" },
+  { column = "B", expected_header = "Permit", output_header = "PERMIT_ID" },
+  { column = "C", expected_header = "Production", output_header = "PRODUCTION_TONS" },
+]
+[made.selections.counties.repeated_tables]
+first_row = 1
+key_column = "PERMIT_ID"
+total_column = "PRODUCTION_TONS"
+title_column = "COUNTY"
+subtotal_required = true
+
+[made.selections.pa]
+sheet = "2025"
+header_row = 1
+first_data_row = 2
+last_data_row = 3
+columns = [
+  { column = "A", expected_header = "Company", output_header = "OPERATOR_NAME" },
+  { column = "B", expected_header = "Permit", output_header = "PERMIT_ID" },
+  { column = "C", expected_header = "Production", output_header = "PRODUCTION_TONS" },
+]
+
+[made.selections.va]
+sheet = "2025"
+header_row = 1
+first_data_row = 2
+last_data_row = 3
+columns = [
+  { column = "A", expected_header = "COMPANY NAME", output_header = "COMPANY" },
+  { column = "B", expected_header = "PERMIT", output_header = "PERMIT_NO" },
+  { column = "C", expected_header = "TYPE", output_header = "COMMODITY" },
+  { column = "D", expected_header = "TONNAGE", output_header = "SOURCE_TONS" },
+]
+
+[made.selections.totals]
+first_page = 1
+last_page = 1
+heading = "Invented tonnage"
+header_end = "Mineral First"
+ends = ["* All figures"]
+row_column = "TONS"
+row_tolerance = 400
+columns = [
+  { left = 0, right = 19000, content = "label", output_header = "MINERAL" },
+  { left = 19000, right = 25000, content = "integer", output_header = "FIRST" },
+  { left = 25000, right = 31000, content = "integer", output_header = "SECOND" },
+  { left = 31000, right = 37000, content = "integer", output_header = "THIRD" },
+  { left = 37000, right = 43000, content = "integer", output_header = "TONS" },
+]
+[made.selections.totals.totals]
+row = { addends = ["FIRST", "SECOND", "THIRD"], total = "TONS" }
+column = { label = "Total", columns = ["FIRST", "SECOND", "THIRD", "TONS"] }
+rounding = "exact"
+
+[made.selections.no-totals]
+like = "totals"
+
+[made.selections.catalog]
+first_page = 1
+last_page = 2
+heading = "Table {n}. Invented ratings"
+first_number = 1
+header_end = "Pit Producer"
+ends = ["* means"]
+row_column = "PRODUCER_CODE"
+row_tolerance = 400
+no_figure = ["-"]
+flag = "*"
+columns = [
+  { left = 0, right = 19000, content = "not_extracted" },
+  { left = 19000, right = 25000, content = "code", output_header = "PRODUCER_CODE" },
+  { left = 25000, right = 31000, content = "code", output_header = "MATERIAL_CODE" },
+  { left = 31000, right = 37000, content = "integer", output_header = "RSLA" },
+]
+
+# BD-019.04: MSHA does not escape the quotes inside a cell.
+
+[[cases]]
+name = "accept-bare-quote"
+ask = "msha"
+made.rows = [
+  '"0100001"|"Synthetic Pit"|"North on I-59"|25',
+  '"0100002"|"José "Big" Pit"|"I-59 "Exit""|17',
+]
+
+[[cases]]
+name = "keep-doubled"
+ask = "msha"
+made.rows = ['"0100001"|"a""b"|""|7']
+
+[[cases]]
+name = "extra-delimiter"
+ask = "msha"
+made.rows = ['"0100001"|"Synthetic Pit"|"North on I-59"|25', '"0100002"|"Pit"|"I-59 | Exit 7"|17']
+refused = ["FQUARRY-REF-261", "unexpected_delimiter_count"]
+
+[[cases]]
+name = "missing-delimiter"
+ask = "msha"
+made.rows = ['"0100001"|"Synthetic Pit"|"North on I-59"|25', '"0100002"|"Pit"|17']
+refused = ["FQUARRY-REF-261", "unexpected_delimiter_count"]
+
+[[cases]]
+name = "unclosed"
+ask = "msha"
+made.rows = ['"0100001"|"Synthetic Pit"|"North on I-59"|25', '"0100002"|"Pit|"I-59"|17']
+refused = ["FQUARRY-REF-261", "unterminated_quoted_field"]
+
+# Only MSHA's own dialect reads such quotes. Everywhere else RFC 4180 holds.
+[[cases]]
+name = "rfc4180-unchanged"
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --worker-bin &/fquarry-ingest --dialect pa_dep_im_xlsx_v1
+  --source pa.dep_im --emit-report --check-pii --json"""
+made.text = "PERMIT_ID,TONS,NOTES\nP1,25,\"I-59 \"Exit\"\"\n"
+refused = ["FQUARRY-REF-261", "characters_after_closing_quote"]
+
+# BD-019.05: one table per county, each with a printed subtotal. `made.rows` replaces or adds rows of the sheet.
+
+[[cases]]
+name = "two-tables"
+ask = "permits"
+made.rows = {}
+
+# The formula leaves out the last permit, so the printed figure is 200 short.
+[[cases]]
+name = "subtotal-mismatch"
+ask = "permits"
+made.rows = { 5 = ["", 2, { sum = [3, 3], printed = 100 }] }
+
+[[cases]]
+name = "header-drift"
+ask = "permits"
+made.rows = { 8 = ["Company", "Permit", "Productions"] }
+refused = ["FQUARRY-REF-261", "xlsx_header_identity_mismatch"]
+
+[[cases]]
+name = "orphan-row"
+ask = "permits"
+made.rows = { 6 = ["Invented Stray", "P4", 5] }
+refused = ["FQUARRY-REF-261", "xlsx_row_outside_table"]
+
+# "Total" in a company's name does not make its row a total.
+[[cases]]
+name = "operator-named-total"
+ask = "permits"
+made.rows = { 4 = ["Total Recycling Corp", "P2", 200] }
+
+# BD-019.06: tables on the pages of a PDF, read by the pinned extractor and checked against their printed totals.
+
+# A catalog of two pages, with names on two lines, codes, a mark of the project and a cell without a figure.
+[[cases]]
+name = "extract"
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.pdf --pdf-table %/catalog.json --worker-bin &/fquarry-ingest
+  --dialect txdot_rsqc_pdf_v1 --source txdot.crsqc --emit-report --check-pii --json"""
+read = ["{}.pdf", "/data/content_digest"]
+made.catalog = [
+  [["Invented North", "0012345", "018,019", "31 *"], ["Invented South", "012345", "018", "7"]],
+  [["Invented West", "0012346", "041", "-"]],
+]
+
+[[cases]]
+name = "margins-ok"
+ask = "oklahoma"
+made.page = [
+  ["Invented stone", "1", "2", "3", "6"],
+  ["Invented sand", "4", "5", "6", "15"],
+  ["Invented clay", "7", "8", "9", "24"],
+  ["Total", "12", "15", "18", "45"],
+]
+
+# The second figure of sand is 6 and not 5. Its row and its column both miss their totals by one.
+[[cases]]
+name = "one-cell-error"
+ask = "oklahoma"
+made.page = [
+  ["Invented stone", "1", "2", "3", "6"],
+  ["Invented sand", "4", "6", "6", "15"],
+  ["Invented clay", "7", "8", "9", "24"],
+  ["Total", "12", "15", "18", "45"],
+]
+refused = ["FQUARRY-REF-261", "pdf_totals_mismatch"]
+
+[[cases]]
+name = "no-margins"
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.pdf --pdf-table %/no-totals.json --worker-bin &/fquarry-ingest
+  --dialect ok_dom_pdf_v1 --source ok.dom --emit-report --check-pii --json"""
+read = ["{}.pdf", "/data/content_digest"]
+made.page = [
+  ["Invented stone", "1", "2", "3", "6"],
+  ["Invented sand", "4", "5", "6", "15"],
+  ["Invented clay", "7", "8", "9", "24"],
+]
+
+# 15,328,039 less 4,091,003 and 6,133,007 is 5,104,029, which the page withholds.
+[[cases]]
+name = "withheld"
+ask = "oklahoma"
+hidden = ["5104029", "5,104,029"]
+made.page = [
+  ["Invented stone", "1,037,011", "2,053,013", "3,079,019", "6,169,043"],
+  ["Invented sand", "4,091,003", "W", "6,133,007", "15,328,039"],
+  ["Invented clay", "7,151,021", "8,167,033", "9,187,037", "24,505,091"],
+  ["Total", "12,279,035", "15,324,075", "18,399,063", "46,002,173"],
+]
+
+[[cases]]
+name = "no-heading"
+ask = "oklahoma"
+made.heading = "Another table"
+made.page = [["Invented stone", "1", "2", "3", "6"], ["Total", "1", "2", "3", "6"]]
+refused = ["FQUARRY-REF-261", "pdf_heading_not_found_once"]
+
+[[cases]]
+name = "wrong-digest"
+ask = "oklahoma"
+file = "margins-ok"
+other_pin = true
+refused = ["FQUARRY-REF-232", "pdf_extractor_digest_mismatch"]
+
+# BD-019.07: from a capture to a claim. The mirror takes its files from a server on this computer.
+
+[[cases]]
+name = "capture"
+shows = "capture"
+words = """fquarry-mirror fetch --manifest %/manifest.toml --source msha.mines --config %/config.toml
+  --mirror-dir %/mirror"""
+read = ["msha.mines", "/receipt/outcome/Live/content_sha256"]
+
+[[cases]]
+name = "capture-pa"
+shows = "capture"
+words = """fquarry-mirror fetch --manifest %/manifest.toml --source pa.dep_im --config %/config.toml
+  --mirror-dir %/mirror"""
+read = ["pa.dep_im", "/receipt/outcome/Live/content_sha256"]
+
+[[cases]]
+name = "capture-va"
+shows = "capture"
+words = """fquarry-mirror fetch --manifest %/manifest.toml --source va.dmm --config %/config.toml
+  --mirror-dir %/mirror"""
+read = ["va.dmm", "/receipt/outcome/Live/content_sha256"]
+
+[[cases]]
+name = "adopt"
+shows = "adopt"
+words = "fquarry-ingest adopt --mirror-dir %/mirror --store %/store --source msha.mines"
+needs = ["capture"]
+read = ["msha.mines", "/record/request/content_sha256"]
+same = [["/record/receipt_sha256", "capture", "/receipt_id"]]
+
+[[cases]]
+name = "adopt-again"
+shows = "adopt"
+words = "fquarry-ingest adopt --mirror-dir %/mirror --store %/store --source msha.mines"
+needs = ["adopt"]
+same = [["/record", "adopt", "/record"]]
+
+[[cases]]
+name = "adopt-pa"
+shows = "adopt"
+words = """fquarry-ingest adopt --mirror-dir %/mirror --store %/store --source pa.dep_im
+  --workbook-table-json <%/pa.json"""
+needs = ["capture-pa", "adopt"]
+read = ["pa.dep_im", "/record/request/content_sha256"]
+same = [["/record/receipt_sha256", "capture-pa", "/receipt_id"]]
+
+[[cases]]
+name = "adopt-va"
+shows = "adopt"
+words = """fquarry-ingest adopt --mirror-dir %/mirror --store %/store --source va.dmm
+  --workbook-table-json <%/va.json"""
+needs = ["capture-va", "adopt"]
+read = ["va.dmm", "/record/request/content_sha256"]
+same = [["/record/receipt_sha256", "capture-va", "/receipt_id"]]
+
+[[cases]]
+name = "stage"
+shows = "stage"
+words = "fquarry-ingest stage --store %/store --out %/stage"
+needs = ["adopt", "adopt-pa", "adopt-va"]
+same = [
+  ["/staged/msha.mines", "capture", "/receipt_id"],
+  ["/staged/pa.dep_im", "capture-pa", "/receipt_id"],
+  ["/staged/va.dmm", "capture-va", "/receipt_id"],
+]
+
+# `corpus build` finds the folder `stage` beside the file that it writes.
+[[cases]]
+name = "corpus-build"
+shows = "build"
+words = "fquarry corpus build --tier mvc-0 --out %/mvc0.json --json"
+needs = ["stage"]
+
+# A capture from this computer is an invented file, and the real corpus must not take it.
+[[cases]]
+name = "real-only"
+shows = "build"
+words = "fquarry corpus build --tier mvc-0 --real-only --out %/mvc0-real.json --json"
+needs = ["stage"]
+leaves_no = "mvc0-real.json"
+refused = ["FQUARRY-REF-259", "synthetic_or_non_real_in_real_only_build"]
+
+[[cases]]
+name = "claim-show"
+ask = "claims"
+needs = ["adopt"]
+query = { operation = "ratio", claims = [
+  "msha.mines.stone_sand_gravel capture PA -",
+  "msha.mines.stone_sand_gravel capture US -",
+] }
+same = [["/data/claims/1/source/content_sha256", "adopt", "/record/request/content_sha256"]]
+
+[[cases]]
+name = "claim-pa"
+ask = "claims"
+needs = ["adopt-pa", "adopt-va"]
+query = { claims = [
+  "pa.dep_im.permits capture-pa PA 2025",
+  "pa.dep_im.production capture-pa PA 2025",
+  "va.dmm.permits capture-va VA 2025",
+  "va.dmm.production capture-va VA 2025",
+] }
+
+# Mines are not permits.
+[[cases]]
+name = "mixed-kinds"
+ask = "claims"
+needs = ["adopt", "adopt-pa"]
+query = { operation = "compare", claims = [
+  "msha.mines.stone_sand_gravel capture PA -",
+  "pa.dep_im.permits capture-pa PA 2025",
+] }
+refused = ["FQUARRY-REF-101", "FQUARRY-REF-101"]
+
+[[cases]]
+name = "tamper"
+shows = "adopt"
+words = "fquarry-ingest adopt --mirror-dir %/tampered --store %/refused-store --source msha.mines"
+needs = ["adopt"]
+damage = { copy = "mirror", to = "tampered", digest = ["adopt", "/record/request/content_sha256"] }
+leaves_no = "refused-store"
+refused = ["FQUARRY-REF-267", "mirror_read_failed"]
+
+[[cases]]
+name = "tampered-terms"
+shows = "adopt"
+words = "fquarry-ingest adopt --mirror-dir %/other-terms --store %/refused-store --source msha.mines"
+needs = ["adopt"]
+damage = { copy = "mirror", to = "other-terms", digest = ["adopt", "/record/terms_sha256"] }
+leaves_no = "refused-store"
+refused = ["FQUARRY-REF-267", "mirror_read_failed"]
+
+[[cases]]
+name = "tampered-rows"
+ask = "claims"
+needs = ["adopt"]
+damage = { copy = "store", to = "tampered-store", digest = ["adopt", "/record/rows_sha256"] }
+query = { store = "tampered-store", claims = ["msha.mines.stone_sand_gravel capture US -"] }
+refused = ["FQUARRY-REF-267", "FQUARRY-REF-267"]
+
+# The server answers 503 for a page that it does not have.
+[[cases]]
+name = "unavailable"
+shows = "capture"
+words = "fquarry-mirror fetch --manifest %/gone.toml --source msha.mines --config %/config.toml --mirror-dir %/gone"
+refused = ["FQUARRY-REF-255"]
+
+[[cases]]
+name = "adopt-unavailable"
+shows = "adopt"
+words = "fquarry-ingest adopt --mirror-dir %/gone --store %/refused-store --source msha.mines"
+needs = ["unavailable"]
+leaves_no = "refused-store"
+refused = ["FQUARRY-REF-267", "unavailable_mirror_receipt"]
+
+# BD-019.09: what a table with withheld cells, or a plant with missing meters, still gives away. `range-audit` is the
+# example `range_audit_case` of `fquarry-core`. `made.values` is a whole table, of which `withheld` is not printed.
+
+# Row 1 withholds one cell, so its total gives the cell away: 5,300,021 less 1,100,007 is 4,200,014.
+[[cases]]
+name = "planted-leak"
+shows = "audit"
+words = "range-audit table %/{}.json"
+hidden = ["4200014"]
+made.values = [[2000003, 3000017], [1100007, 4200014]]
+made.withheld = [[1, 1]]
+refused = ["FQUARRY-REF-252"]
+
+# No line withholds exactly one cell. Rows 0 and 1 hide columns 0 and 1, rows 2 and 3 hide columns 2 and 3, and (0,2)
+# is the only withheld cell that joins the two blocks, so nothing can move through it.
+[[cases]]
+name = "one-line-rule-misses-it"
+shows = "audit"
+words = "range-audit table %/{}.json"
+hidden = [
+  "5000037", "5000011", "6000011", "7000003", "8000009", "9000011", "8000029", "7000013", "6000003",
+]
+made.values = [
+  [5000037, 5000011, 6000011, 7],
+  [7000003, 8000009, 8, 9],
+  [5, 6, 9000011, 8000029],
+  [3, 4, 7000013, 6000003],
+]
+made.withheld = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [2, 2], [2, 3], [3, 2], [3, 3]]
+refused = ["FQUARRY-REF-252"]
+
+# Feed 100 into the crusher (node 1), which takes at most 180. The screen (node 2) returns some of it and sends out
+# 100. The meters on the crushed flow and on the return are missing.
+[[cases]]
+name = "flow-sheet"
+shows = "audit"
+words = "range-audit flows %/{}.json"
+made.json = '{"hidden": [[1, 2, 180], [2, 1, null]], "balance": [0, 100, -100]}'
+
+# Feed and product have meters, and check each other: what enters the loop leaves it.
+[[cases]]
+name = "meters"
+shows = "audit"
+words = "range-audit meters %/{}.json"
+made.json = '{"nodes": 3, "measured": [[0, 1], [2, 0]], "hidden": [[1, 2], [2, 1]]}'
+
+# Two by two by two, every cell 1, with all three margins printed. The columns are the pairs of the last two.
+[[cases]]
+name = "three-way-refused"
+shows = "audit"
+words = "range-audit table %/{}.json"
+made.json = '''{"cells": [[null, null, null, null], [null, null, null, null]],
+"row_totals": [null, null], "col_totals": [2, 2, 2, 2], "released": [
+[[[0, 0], [0, 1]], 2], [[[0, 2], [0, 3]], 2], [[[0, 0], [0, 2]], 2], [[[0, 1], [0, 3]], 2],
+[[[1, 0], [1, 1]], 2], [[[1, 2], [1, 3]], 2], [[[1, 0], [1, 2]], 2], [[[1, 1], [1, 3]], 2]]}'''
+refused = ["FQUARRY-REF-252", "NotTwoWay"]
+
+# The rows add to 20 and the columns to 21.
+[[cases]]
+name = "rounded-refused"
+shows = "audit"
+words = "range-audit table %/{}.json"
+made.json = '''{"cells": [[null, null], [null, null]],
+"row_totals": [10, 10], "col_totals": [10, 11], "released": []}'''
+refused = ["FQUARRY-REF-252", "Inconsistent"]
+
+# One row of 4,097 withheld cells, one more than the audit takes.
+[[cases]]
+name = "too-large"
+shows = "audit"
+words = "range-audit table %/{}.json"
+made.width = 4097
+refused = ["FQUARRY-REF-252", "TooLarge"]

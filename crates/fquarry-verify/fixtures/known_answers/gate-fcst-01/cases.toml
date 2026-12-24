@@ -4,13 +4,15 @@
 #
 # Derivation. No value here was read from a run of the ledger:
 # - commitments: derive_stages.py encodes the roster, the commitments and the manifest itself (RFC 8785, BLAKE3 and
-#   SHA-256) and has to arrive at `proof.subject`, which block 981244 of Bitcoin carries. One changed byte in [roster],
+#   SHA-256) and has to arrive at `proof.subject`, which block 981347 of Bitcoin carries. One changed byte in [roster],
 #   [commitment], [tapes] or [[forecasts]] therefore needs a new stamp.
 # - `proof.upper_bound`: the median time of the eleven headers after that block (ADR-FCST-02).
 # - scores: the forecast of 312.50 index points misses the first print of 312.00 by .50, and the baseline of 310.00
 #   misses it by 2.00. The revision to 312.60 would have made the forecast look five times as good.
 # - refusals: §11.7 gives late intake and time proofs of something else 308, and omission, early publication, a wrong
 #   revision and a future ancestor 222. A publication that nobody witnessed is an unverified edition, so 222 as well.
+#   ADR-FCST-01 puts nowcasts under a separate segment. §11.7 names no code for a tape that does not, and `because`
+#   tells its 222 from the others.
 #
 # Keys and tape are made for this test. The roster says `synthetic = false` because only then does the importer ask for
 # a time proof. That makes it a protocol control and no evidence that anybody captured a real forecast.
@@ -23,8 +25,8 @@ id = "trust.bd020.independent.v1"
 principal = "bd020-independent-witness"
 
 [proof]
-subject = "8aff42b9762ffd9c50e789b11c9603b7b8a3675f2bca6ee40e3ea52f82f8a1bc"
-upper_bound = "1797985736000000000" # 2026-12-23T00:28:56Z
+subject = "ef5ac815c6ae5ad603498bfa1acfb091be2f1bf043cde26c41e2d390dc447dd3"
+upper_bound = "1798063007000000000" # 2026-12-23T21:56:47Z
 
 [roster]
 schema = "fquarry.forecast_roster.v1"
@@ -97,7 +99,7 @@ description = "12-month seasonal persistence"
 [commitment]
 schema = "fquarry.forecast_commitment.v1"
 author = "bd020-forecaster"
-segment = "seg.bd020.q4"
+segments = { RegisteredNowcast = "seg.bd020.q4.nowcast", StrictForesight = "seg.bd020.q4.strict" } # ADR-FCST-01
 model = "83405ed7f4f7e1718590789ddc2fa1f07917654c049090d90558c0728967efc2" # BLAKE3 of `model-bd020-v1`
 inputs = '{"as_of":"2026-11-30"}'
 known_from = "1796083200000000000" # 2026-12-01
@@ -116,7 +118,19 @@ baseline = '{"median_scaled":"2600"}'
 distribution = '{"median_scaled":"31250"}'
 baseline = '{"median_scaled":"31000"}'
 
-# The dates of the four stamped tapes, in the order of the stamp.
+# GATE-FCST-03, the monitor of the DOT lane (§11.7, §32.9). It reports and passes nothing. m items a month whose losses
+# correlate with rho hold m / (1 + (m - 1) rho) effective ones; 341 of them in 24 months is a planning size (B5). The
+# j-th test of a calibration panel may err with a chance of 1 / (20 j (j + 1)) when the failure rate is `p_bad` (§11.4).
+# Nobody has audited an item yet, so the claim of skill stays Pending (KILL-FCST-1).
+[monitor]
+audited_items = 0
+target_items = 341
+months = 24
+rho = "1/20"
+panel = 2000
+p_bad = "1/20"
+
+# The five stamped tapes. `segment` replaces those of [commitment].
 [[tapes]]
 name = "main"
 intake_deadline = "1798675200000000000" # 2026-12-31
@@ -140,6 +154,13 @@ name = "later-inputs"
 intake_deadline = "1798675200000000000"
 earliest_disclosure = "1799933400000000000"
 known_until = "1798588800000000000" # 2026-12-30, after the proof
+
+[[tapes]]
+name = "one-segment"
+segment = "seg.bd020.q4" # for the nowcasts and the strict forecast alike
+intake_deadline = "1798675200000000000"
+earliest_disclosure = "1799933400000000000"
+known_until = "1797811200000000000"
 
 # What the archive holds. The witness signs each release as it stands here.
 [releases.first]
@@ -263,6 +284,11 @@ outcome = "Unresolved: score withheld"
 name = "neg-published-before-intake"
 tape = "already-disclosed"
 refused = { step = "import", code = 222, because = "early publication (N5)" }
+
+[[cases]]
+name = "neg-nowcast-in-strict-segment"
+tape = "one-segment"
+refused = { step = "import", code = 222, because = "a nowcast needs a segment of its own" }
 
 [[cases]]
 name = "neg-no-trust-file"
