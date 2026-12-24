@@ -1,0 +1,362 @@
+{
+ "doj_ftc.doc_1453206": {
+  "captured_utc": 1796279003,
+  "cas_uri": "cas://sha256/cbddd920035d21f4baf77b5723ae9837685a7197b6f09feca0ef431fb357baad",
+  "http_status": 200,
+  "raw_bytes": 291149,
+  "source_id": "doj_ftc.doc_1453206",
+  "terms_sha256": "cbddd920035d21f4baf77b5723ae9837685a7197b6f09feca0ef431fb357baad",
+  "terms_url": "https://www.justice.gov/atr/media/1453206/dl"
+ },
+ "doj_ftc.doc_1999_2492": {
+  "captured_utc": 1796279001,
+  "cas_uri": "cas://sha256/4eda168fdb30082b34fe699664c3d0895d83ed6c8e52893a12aee8d7e49ceead",
+  "http_status": 200,
+  "raw_bytes": 42311,
+  "source_id": "doj_ftc.doc_1999_2492",
+  "terms_sha256": "4eda168fdb30082b34fe699664c3d0895d83ed6c8e52893a12aee8d7e49ceead",
+  "terms_url": "https://www.justice.gov/d9/atr/case-documents/attachments/1999/05/26/2492.pdf"
+ },
+ "doj_ftc.doc_502356": {
+  "captured_utc": 1796279002,
+  "cas_uri": "cas://sha256/904d3d03247c8d160a69834f6c7793a267e39bb44d2a88255fbbd55b1cfceeea",
+  "http_status": 200,
+  "raw_bytes": 495519,
+  "source_id": "doj_ftc.doc_502356",
+  "terms_sha256": "904d3d03247c8d160a69834f6c7793a267e39bb44d2a88255fbbd55b1cfceeea",
+  "terms_url": "https://www.justice.gov/atr/case-document/file/502356/dl"
+ },
+ "doj_ftc.doc_cemex_rinker": {
+  "captured_utc": 1796279001,
+  "cas_uri": "cas://sha256/bc823a00a31f2e5e2e0e12bc56edc806e83b963959414df4fab92f2277e90088",
+  "http_status": 200,
+  "raw_bytes": 120932,
+  "source_id": "doj_ftc.doc_cemex_rinker",
+  "terms_sha256": "bc823a00a31f2e5e2e0e12bc56edc806e83b963959414df4fab92f2277e90088",
+  "terms_url": "https://www.justice.gov/atr/case/us-v-cemex-and-rinker-group-ltd"
+ },
+ "doj_ftc.doc_fr_2018_00578": {
+  "captured_utc": 1796279002,
+  "cas_uri": "cas://sha256/9071d0153edc67b1327ec916662b85240a7ee5198a2b8d53b3cff02f3cfb8a64",
+  "http_status": 200,
+  "raw_bytes": 97166,
+  "source_id": "doj_ftc.doc_fr_2018_00578",
+  "terms_sha256": "9071d0153edc67b1327ec916662b85240a7ee5198a2b8d53b3cff02f3cfb8a64",
+  "terms_url": "https://www.govinfo.gov/content/pkg/FR-2018-01-16/html/2018-00578.htm"
+ },
+ "doj_ftc.doc_fr_2018_14192": {
+  "captured_utc": 1796279002,
+  "cas_uri": "cas://sha256/fa67062be94ccc8fd0e3809511150a1457d7a312df123eaf819fcf03d15c4af5",
+  "http_status": 200,
+  "raw_bytes": 122545,
+  "source_id": "doj_ftc.doc_fr_2018_14192",
+  "terms_sha256": "fa67062be94ccc8fd0e3809511150a1457d7a312df123eaf819fcf03d15c4af5",
+  "terms_url": "https://www.govinfo.gov/content/pkg/FR-2018-07-02/html/2018-14192.htm"
+ },
+ "doj_ftc.doc_md_mlm": {
+  "captured_utc": 1796279001,
+  "cas_uri": "cas://sha256/4371c9c6d2fa1795bc14bbb415c5b5268f07ce9d9b6dae050d51ddaed860511f",
+  "http_status": 200,
+  "raw_bytes": 110107,
+  "source_id": "doj_ftc.doc_md_mlm",
+  "terms_sha256": "4371c9c6d2fa1795bc14bbb415c5b5268f07ce9d9b6dae050d51ddaed860511f",
+  "terms_url": "https://www.justice.gov/atr/case/us-and-state-maryland-v-martin-marietta-materials-inc-et-al"
+ },
+ "doj_ftc.doc_vmc_flrock": {
+  "captured_utc": 1796279001,
+  "cas_uri": "cas://sha256/660b217b792d79282451d34ff4b46ac10457811e65c93df3e8b7673e452b8ade",
+  "http_status": 200,
+  "raw_bytes": 112237,
+  "source_id": "doj_ftc.doc_vmc_flrock",
+  "terms_sha256": "660b217b792d79282451d34ff4b46ac10457811e65c93df3e8b7673e452b8ade",
+  "terms_url": "https://www.justice.gov/atr/case/us-v-vulcan-materials-co-and-florida-rock-industries-inc"
+ },
+ "dot.ntad.hub": {
+  "captured_utc": 1796279004,
+  "cas_uri": "cas://sha256/a8c6d3cdcbd1e1604439a35b03a57bc69a6f05a35872e3716b20e018bc869eac",
+  "http_status": 200,
+  "raw_bytes": 51253,
+  "source_id": "dot.ntad.hub",
+  "terms_sha256": "a8c6d3cdcbd1e1604439a35b03a57bc69a6f05a35872e3716b20e018bc869eac",
+  "terms_url": "https://geodata.bts.gov/"
+ },
+ "epa.ejscreen_pedp": {
+  "captured_utc": 1796279014,
+  "cas_uri": "cas://sha256/0bde1f204ece4e069b427437bce50ca6bba47a876d6397ef6cda70ccf0fdfd29",
+  "http_status": 200,
+  "raw_bytes": 34204,
+  "source_id": "epa.ejscreen_pedp",
+  "terms_sha256": "0bde1f204ece4e069b427437bce50ca6bba47a876d6397ef6cda70ccf0fdfd29",
+  "terms_url": "https://pedp-ejscreen.azurewebsites.net/"
+ },
+ "msha.ctrl_hist": {
+  "captured_utc": 1796278938,
+  "cas_uri": "cas://sha256/8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "http_status": 200,
+  "raw_bytes": 30491,
+  "source_id": "msha.ctrl_hist",
+  "terms_sha256": "8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "terms_url": "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+ },
+ "msha.hours": {
+  "captured_utc": 1796278940,
+  "cas_uri": "cas://sha256/8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "http_status": 200,
+  "raw_bytes": 30491,
+  "source_id": "msha.hours",
+  "terms_sha256": "8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "terms_url": "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+ },
+ "msha.hours_def": {
+  "captured_utc": 1796278942,
+  "cas_uri": "cas://sha256/8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "http_status": 200,
+  "raw_bytes": 30491,
+  "source_id": "msha.hours_def",
+  "terms_sha256": "8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "terms_url": "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+ },
+ "msha.index": {
+  "captured_utc": 1796278935,
+  "cas_uri": "cas://sha256/8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "http_status": 200,
+  "raw_bytes": 30491,
+  "source_id": "msha.index",
+  "terms_sha256": "8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "terms_url": "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+ },
+ "msha.mines": {
+  "captured_utc": 1796278936,
+  "cas_uri": "cas://sha256/8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "http_status": 200,
+  "raw_bytes": 30491,
+  "source_id": "msha.mines",
+  "terms_sha256": "8e0c198aeba3f688c0928df5fecdf3c890db1ca113ee2427d0a1330a35dc159b",
+  "terms_url": "https://arlweb.msha.gov/OpenGovernmentData/OGIMSHA.asp"
+ },
+ "nc.deq_dot.apl": {
+  "captured_utc": 1796279013,
+  "cas_uri": "cas://sha256/1f2c2f8973fffcc00394e57fd3c51acf73df7d1471b4a968bc3d86cdbfe0b922",
+  "http_status": 200,
+  "raw_bytes": 15158,
+  "source_id": "nc.deq_dot.apl",
+  "terms_sha256": "1f2c2f8973fffcc00394e57fd3c51acf73df7d1471b4a968bc3d86cdbfe0b922",
+  "terms_url": "https://apps.ncdot.gov/vendor/ApprovedProducts/Producer.aspx"
+ },
+ "nc.deq_dot.suppliers_pdf": {
+  "captured_utc": 1796279010,
+  "cas_uri": "cas://sha256/1f2c2f8973fffcc00394e57fd3c51acf73df7d1471b4a968bc3d86cdbfe0b922",
+  "http_status": 200,
+  "raw_bytes": 15158,
+  "source_id": "nc.deq_dot.suppliers_pdf",
+  "terms_sha256": "1f2c2f8973fffcc00394e57fd3c51acf73df7d1471b4a968bc3d86cdbfe0b922",
+  "terms_url": "https://apps.ncdot.gov/vendor/ApprovedProducts/Producer.aspx"
+ },
+ "ok.dom": {
+  "captured_utc": 1796278976,
+  "cas_uri": "cas://sha256/ed1d461535526972433b5093a6ad797f15c9393766e8878b77686a7c5cca6af7",
+  "http_status": 200,
+  "raw_bytes": 142809,
+  "source_id": "ok.dom",
+  "terms_sha256": "ed1d461535526972433b5093a6ad797f15c9393766e8878b77686a7c5cca6af7",
+  "terms_url": "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+ },
+ "ok.dom.2020_company": {
+  "captured_utc": 1796278977,
+  "cas_uri": "cas://sha256/ed1d461535526972433b5093a6ad797f15c9393766e8878b77686a7c5cca6af7",
+  "http_status": 200,
+  "raw_bytes": 142809,
+  "source_id": "ok.dom.2020_company",
+  "terms_sha256": "ed1d461535526972433b5093a6ad797f15c9393766e8878b77686a7c5cca6af7",
+  "terms_url": "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+ },
+ "ok.dom.index": {
+  "captured_utc": 1796278978,
+  "cas_uri": "cas://sha256/ed1d461535526972433b5093a6ad797f15c9393766e8878b77686a7c5cca6af7",
+  "http_status": 200,
+  "raw_bytes": 142809,
+  "source_id": "ok.dom.index",
+  "terms_sha256": "ed1d461535526972433b5093a6ad797f15c9393766e8878b77686a7c5cca6af7",
+  "terms_url": "https://oklahoma.gov/mines/forms-and-publications/oklahoma-mining-production.html"
+ },
+ "on.toarc": {
+  "captured_utc": 1796279041,
+  "cas_uri": "cas://sha256/b5dd952ddcbec34b33306afbc552160ac656c9d8887716687d59c02c392fbc88",
+  "http_status": 200,
+  "raw_bytes": 79349,
+  "source_id": "on.toarc",
+  "terms_sha256": "b5dd952ddcbec34b33306afbc552160ac656c9d8887716687d59c02c392fbc88",
+  "terms_url": "https://toarc.com/production-statistics/"
+ },
+ "or.odot_dogami": {
+  "captured_utc": 1796278996,
+  "cas_uri": "cas://sha256/b2dff4f5f8502d29cf2262a74b8f9fc636d20efbd3bc367993765e44e81d7197",
+  "http_status": 200,
+  "raw_bytes": 84156,
+  "source_id": "or.odot_dogami",
+  "terms_sha256": "b2dff4f5f8502d29cf2262a74b8f9fc636d20efbd3bc367993765e44e81d7197",
+  "terms_url": "https://www.oregon.gov/odot/business/pages/average_bid_item_prices.aspx"
+ },
+ "or.odot_dogami.dogami": {
+  "captured_utc": 1796278996,
+  "cas_uri": "cas://sha256/ed91555439994781402c30e37bd26854810a41d99e268a8b13341e76e1ed6cd7",
+  "http_status": 200,
+  "raw_bytes": 94270,
+  "source_id": "or.odot_dogami.dogami",
+  "terms_sha256": "ed91555439994781402c30e37bd26854810a41d99e268a8b13341e76e1ed6cd7",
+  "terms_url": "https://www.oregon.gov/dogami/mlrr/Pages/surfacemining-report.aspx"
+ },
+ "pa.dep_im": {
+  "captured_utc": 1796278953,
+  "cas_uri": "cas://sha256/26aaf42f41c810a71eaa7ca8245ec82f487a1fb98272d49b91afc615fae0f20e",
+  "http_status": 200,
+  "raw_bytes": 130467,
+  "source_id": "pa.dep_im",
+  "terms_sha256": "26aaf42f41c810a71eaa7ca8245ec82f487a1fb98272d49b91afc615fae0f20e",
+  "terms_url": "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+ },
+ "pa.dep_im.2025_summary": {
+  "captured_utc": 1796278958,
+  "cas_uri": "cas://sha256/26aaf42f41c810a71eaa7ca8245ec82f487a1fb98272d49b91afc615fae0f20e",
+  "http_status": 200,
+  "raw_bytes": 130467,
+  "source_id": "pa.dep_im.2025_summary",
+  "terms_sha256": "26aaf42f41c810a71eaa7ca8245ec82f487a1fb98272d49b91afc615fae0f20e",
+  "terms_url": "https://files.dep.state.pa.us/Mining/BureauOfMiningPrograms/BMPPortalFiles/Annual_Reports/IndustrialAnnualReports/2025/2025IndustrialMineralsStatewideProductionSummary.pdf"
+ },
+ "sec.edgar": {
+  "captured_utc": 1796279065,
+  "cas_uri": "cas://sha256/508269710964784d719da6ebb548cc9094254a0b4b637b3064382553e57a318e",
+  "http_status": 200,
+  "raw_bytes": 68737,
+  "source_id": "sec.edgar",
+  "terms_sha256": "508269710964784d719da6ebb548cc9094254a0b4b637b3064382553e57a318e",
+  "terms_url": "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+ },
+ "txdot.bids": {
+  "captured_utc": 1796278997,
+  "cas_uri": "cas://sha256/724f3287e4b64620aa11c3886bc31efccd57f009ee0d22dd60e3d02c37435aa8",
+  "http_status": 200,
+  "raw_bytes": 155351,
+  "source_id": "txdot.bids",
+  "terms_sha256": "724f3287e4b64620aa11c3886bc31efccd57f009ee0d22dd60e3d02c37435aa8",
+  "terms_url": "https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-items-and-index.html"
+ },
+ "txdot.bids_dashboard": {
+  "captured_utc": 1796278998,
+  "cas_uri": "cas://sha256/4e48c1141ac4ebae49433a402a2bd093613981ec6e1d8a39c1fbb762aef4a8c3",
+  "http_status": 200,
+  "raw_bytes": 155351,
+  "source_id": "txdot.bids_dashboard",
+  "terms_sha256": "4e48c1141ac4ebae49433a402a2bd093613981ec6e1d8a39c1fbb762aef4a8c3",
+  "terms_url": "https://www.txdot.gov/business/road-bridge-maintenance/contract-letting/bid-items-and-index.html"
+ },
+ "txdot.brsqc": {
+  "captured_utc": 1796278981,
+  "cas_uri": "cas://sha256/83eb2239d150ba85187647fcf852b7c1e5018951c9285b6aed935ade6bb79c2b",
+  "http_status": 200,
+  "raw_bytes": 187584,
+  "source_id": "txdot.brsqc",
+  "terms_sha256": "83eb2239d150ba85187647fcf852b7c1e5018951c9285b6aed935ade6bb79c2b",
+  "terms_url": "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+ },
+ "txdot.crsqc": {
+  "captured_utc": 1796278978,
+  "cas_uri": "cas://sha256/6f42d5e3afc1656a4f8090e14098419e10c03bfcfed06db8c6003bc746938835",
+  "http_status": 200,
+  "raw_bytes": 187584,
+  "source_id": "txdot.crsqc",
+  "terms_sha256": "6f42d5e3afc1656a4f8090e14098419e10c03bfcfed06db8c6003bc746938835",
+  "terms_url": "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+ },
+ "txdot.mpl_hub": {
+  "captured_utc": 1796278980,
+  "cas_uri": "cas://sha256/6f42d5e3afc1656a4f8090e14098419e10c03bfcfed06db8c6003bc746938835",
+  "http_status": 200,
+  "raw_bytes": 187584,
+  "source_id": "txdot.mpl_hub",
+  "terms_sha256": "6f42d5e3afc1656a4f8090e14098419e10c03bfcfed06db8c6003bc746938835",
+  "terms_url": "https://www.txdot.gov/business/resources/materials/material-producer-list.html"
+ },
+ "usace.water.wcsc_cargo": {
+  "captured_utc": 1796279005,
+  "cas_uri": "cas://sha256/6f9247ccc4806b3d1a5abb05fc4ad945f2ccdc83bb062a79d13548af8e7b3ddd",
+  "http_status": 200,
+  "raw_bytes": 331945,
+  "source_id": "usace.water.wcsc_cargo",
+  "terms_sha256": "6f9247ccc4806b3d1a5abb05fc4ad945f2ccdc83bb062a79d13548af8e7b3ddd",
+  "terms_url": "https://ndc.ops.usace.army.mil/wcsc/webpub/data/year/2024/region/1/location/398/report/fiveYearCargoReport.json"
+ },
+ "usgs.mcs_sg": {
+  "captured_utc": 1796623239,
+  "cas_uri": "cas://sha256/7e652c7425ae9a93c6aa26939895d86c43a22d946009fdc01a0b5af49597f1a6",
+  "http_status": 200,
+  "raw_bytes": 161309,
+  "source_id": "usgs.mcs_sg",
+  "terms_sha256": "7e652c7425ae9a93c6aa26939895d86c43a22d946009fdc01a0b5af49597f1a6",
+  "terms_url": "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+ },
+ "usgs.mcs_stone": {
+  "captured_utc": 1796623238,
+  "cas_uri": "cas://sha256/7e652c7425ae9a93c6aa26939895d86c43a22d946009fdc01a0b5af49597f1a6",
+  "http_status": 200,
+  "raw_bytes": 161309,
+  "source_id": "usgs.mcs_stone",
+  "terms_sha256": "7e652c7425ae9a93c6aa26939895d86c43a22d946009fdc01a0b5af49597f1a6",
+  "terms_url": "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+ },
+ "usgs.mis_conagg": {
+  "captured_utc": 1796623212,
+  "cas_uri": "cas://sha256/7e652c7425ae9a93c6aa26939895d86c43a22d946009fdc01a0b5af49597f1a6",
+  "http_status": 200,
+  "raw_bytes": 161309,
+  "source_id": "usgs.mis_conagg",
+  "terms_sha256": "7e652c7425ae9a93c6aa26939895d86c43a22d946009fdc01a0b5af49597f1a6",
+  "terms_url": "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+ },
+ "va.dmm": {
+  "captured_utc": 1796278963,
+  "cas_uri": "cas://sha256/4e992ad82639121d7f6ccd84b29d44cad9b56522e8f4e5eb194df9807e1e83b3",
+  "http_status": 200,
+  "raw_bytes": 42406,
+  "source_id": "va.dmm",
+  "terms_sha256": "4e992ad82639121d7f6ccd84b29d44cad9b56522e8f4e5eb194df9807e1e83b3",
+  "terms_url": "https://energy.virginia.gov/mineral-mining/mineralmining.shtml"
+ },
+ "va.dmm.active_permits": {
+  "captured_utc": 1796278970,
+  "cas_uri": "cas://sha256/4e992ad82639121d7f6ccd84b29d44cad9b56522e8f4e5eb194df9807e1e83b3",
+  "http_status": 200,
+  "raw_bytes": 42406,
+  "source_id": "va.dmm.active_permits",
+  "terms_sha256": "4e992ad82639121d7f6ccd84b29d44cad9b56522e8f4e5eb194df9807e1e83b3",
+  "terms_url": "https://energy.virginia.gov/mineral-mining/mineralmining.shtml"
+ },
+ "va.dmm.hub": {
+  "captured_utc": 1796278975,
+  "cas_uri": "cas://sha256/4e992ad82639121d7f6ccd84b29d44cad9b56522e8f4e5eb194df9807e1e83b3",
+  "http_status": 200,
+  "raw_bytes": 42406,
+  "source_id": "va.dmm.hub",
+  "terms_sha256": "4e992ad82639121d7f6ccd84b29d44cad9b56522e8f4e5eb194df9807e1e83b3",
+  "terms_url": "https://energy.virginia.gov/mineral-mining/mineralmining.shtml"
+ },
+ "wa.wsdot.asa_sample": {
+  "captured_utc": 1796278992,
+  "cas_uri": "cas://sha256/cccad8927a6a30623abd79c95129956e80da0a6093df13dc1e088c178a461ea2",
+  "http_status": 200,
+  "raw_bytes": 142687,
+  "source_id": "wa.wsdot.asa_sample",
+  "terms_sha256": "cccad8927a6a30623abd79c95129956e80da0a6093df13dc1e088c178a461ea2",
+  "terms_url": "https://wsdot.wa.gov/engineering-standards/design-topics/engineering-applications/unit-bid-analysis"
+ },
+ "wa.wsdot.uba": {
+  "captured_utc": 1796278994,
+  "cas_uri": "cas://sha256/cccad8927a6a30623abd79c95129956e80da0a6093df13dc1e088c178a461ea2",
+  "http_status": 200,
+  "raw_bytes": 142687,
+  "source_id": "wa.wsdot.uba",
+  "terms_sha256": "cccad8927a6a30623abd79c95129956e80da0a6093df13dc1e088c178a461ea2",
+  "terms_url": "https://wsdot.wa.gov/engineering-standards/design-topics/engineering-applications/unit-bid-analysis"
+ }
+}

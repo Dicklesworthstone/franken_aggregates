@@ -1,0 +1,2291 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "run": "pinned_empirical",
+    "blobs": "pinned_empirical",
+    "terms": "pinned_empirical",
+    "audit": "pinned_empirical",
+    "receipts": "pinned_empirical",
+    "roster": "protocol_control",
+    "exporter": "protocol_control",
+    "first-capture-log": "protocol_control",
+    "fquarry-mirror-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-DATA-02",
+    "scope": "bd-018-gate-data-02-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "b7cd24f601e63c5512ca10cfdccb94dfcfae9e2ff6c4446fa2773a35d047b09a",
+        "mutated_controls": "ccb1198088d0d7ebde57958dc9a25eeee2cce04e3e78cf653d54e160e2885a78"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-018.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "complete",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "roster",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "run",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "coverage",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "outcomes",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "held",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "status-table",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "sec-budget",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "sec-without-budget",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "public-file",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "synthetic-stand-in",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "analog-stand-in",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "transferred-stand-in",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "receipt-omitted",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "off-roster-endpoint",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "substitute-without-failure",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "other-content",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "other-terms",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "edited-receipt",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "later-roster",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "silent-stand-in",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unavailable-with-a-file",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "captured-text-along",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "merged-coverage",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "inflated-coverage",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "no-timeout-seen",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "no-soft-failure-seen",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "msha.index",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "msha.mines",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "msha.ctrl_hist",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "msha.hours",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "msha.hours_def",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "msha.prod_quarterly",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "usgs.mis_conagg",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "usgs.mis_conagg_hub",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "usgs.mis_conagg_xlsx",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "usgs.agg_ts",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "usgs.mcs_stone",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "usgs.mcs_sg",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2025_summary",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2012",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2013",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2014",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2015",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2016",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2017",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2018",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2019",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2020",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2021",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2022",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2023",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pa.dep_im.2024",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "va.dmm",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "va.dmm.active_permits",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "va.dmm.hub",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ok.dom",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ok.dom.2020_company",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ok.dom.index",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ok.dom.2024_operator",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ok.dom.2021_revised",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "txdot.crsqc",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "txdot.mpl_hub",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "txdot.brsqc",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "txdot.brsqc_legacy_404",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "wa.wsdot",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "wa.wsdot.asa_sample",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "wa.wsdot.uba",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "or.odot_dogami",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "or.odot_dogami.dogami",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "txdot.bids",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "txdot.bids_dashboard",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bls.ppi",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bls.ppi_notice",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bls.ppi_discontinued_21231",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bls.ppi_discontinued_212311",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bls.ppi_discontinued_212313",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bls.ppi_discontinued_212319",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bls.ppi_discontinued_132101213",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bls.qcew",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "bls.oews",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "eia.diesel",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "eia.power",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "eia.power_861",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "sec.edgar",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "sec.edgar.efts",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "sec.edgar.rule_1304",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "sec.edgar.companyfacts",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "sec.edgar.submissions",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.cases",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_1999_2492",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_cemex_rinker",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_md_mlm",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_vmc_flrock",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_502356",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_fr_2018_00578",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_fr_2018_14192",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_ftc_1710230_crh",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_1453206",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.doc_nj_asphalt",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.ftc_c4131",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.ftc_c4014",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.ftc_c4519",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "doj_ftc.ftc_d9402",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dot.ntad",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dot.ntad.hub",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dot.ntad.staa_roads",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "usace.water",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "usace.water.wcsc_cargo",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dot.faf5_6",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dot.faf5_6.rosap",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dot.faf5_6.faf6_guide",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tceq.apo",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tceq.apo.goto",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tceq.apo.permcrush",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc.deq_dot",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc.deq_dot.suppliers_pdf",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nc.deq_dot.apl",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "epa.ejscreen_pedp",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "epa.ejscreen_retired_404",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "hifld.geoplatform_404",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "wa.dnr_active_permits_404",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mn.dot_aggregate_404",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ny.dot_approved_404",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "fhwa.producers_soft_error",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ca.dmr_mines",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ca.cgs",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "on.mnr_ara",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "on.toarc",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ca.npri",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "complete",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "roster",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "run",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "coverage",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "outcomes",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "held",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "status-table",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "sec-budget",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "sec-without-budget",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "public-file",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "synthetic-stand-in",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "analog-stand-in",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "transferred-stand-in",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "receipt-omitted",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "off-roster-endpoint",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "substitute-without-failure",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "other-content",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "other-terms",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "edited-receipt",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "later-roster",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "silent-stand-in",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "unavailable-with-a-file",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "captured-text-along",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "merged-coverage",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "inflated-coverage",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "no-timeout-seen",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "no-soft-failure-seen",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "msha.index",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "msha.mines",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "msha.ctrl_hist",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "msha.hours",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "msha.hours_def",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "msha.prod_quarterly",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "usgs.mis_conagg",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "usgs.mis_conagg_hub",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "usgs.mis_conagg_xlsx",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "usgs.agg_ts",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "usgs.mcs_stone",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "usgs.mcs_sg",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2025_summary",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2012",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2013",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2014",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2015",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2016",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2017",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2018",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2019",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2020",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2021",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2022",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2023",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pa.dep_im.2024",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "va.dmm",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "va.dmm.active_permits",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "va.dmm.hub",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ok.dom",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ok.dom.2020_company",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ok.dom.index",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ok.dom.2024_operator",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ok.dom.2021_revised",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "txdot.crsqc",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "txdot.mpl_hub",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "txdot.brsqc",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "txdot.brsqc_legacy_404",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "wa.wsdot",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "wa.wsdot.asa_sample",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "wa.wsdot.uba",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "or.odot_dogami",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "or.odot_dogami.dogami",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "txdot.bids",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "txdot.bids_dashboard",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bls.ppi",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bls.ppi_notice",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bls.ppi_discontinued_21231",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bls.ppi_discontinued_212311",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bls.ppi_discontinued_212313",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bls.ppi_discontinued_212319",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bls.ppi_discontinued_132101213",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bls.qcew",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "bls.oews",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "eia.diesel",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "eia.power",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "eia.power_861",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "sec.edgar",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "sec.edgar.efts",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "sec.edgar.rule_1304",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "sec.edgar.companyfacts",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "sec.edgar.submissions",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.cases",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_1999_2492",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_cemex_rinker",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_md_mlm",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_vmc_flrock",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_502356",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_fr_2018_00578",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_fr_2018_14192",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_ftc_1710230_crh",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_1453206",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.doc_nj_asphalt",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.ftc_c4131",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.ftc_c4014",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.ftc_c4519",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "doj_ftc.ftc_d9402",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dot.ntad",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dot.ntad.hub",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dot.ntad.staa_roads",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "usace.water",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "usace.water.wcsc_cargo",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dot.faf5_6",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dot.faf5_6.rosap",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dot.faf5_6.faf6_guide",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tceq.apo",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tceq.apo.goto",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tceq.apo.permcrush",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "nc.deq_dot",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "nc.deq_dot.suppliers_pdf",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "nc.deq_dot.apl",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "epa.ejscreen_pedp",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "epa.ejscreen_retired_404",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "hifld.geoplatform_404",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "wa.dnr_active_permits_404",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mn.dot_aggregate_404",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ny.dot_approved_404",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "fhwa.producers_soft_error",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ca.dmr_mines",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ca.cgs",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "on.mnr_ara",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "on.toarc",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ca.npri",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "131",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-data-02-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_data_02.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "complete",
+        "digest": "91294777c752dfbc921196ce46781250d47db6e5ce35c70baa4e3d58e49f744a"
+      },
+      {
+        "name": "roster",
+        "digest": "19c244f9869e711de4f560b8eca3426c513c644aaf64e8515f3401584778c8d7"
+      },
+      {
+        "name": "run",
+        "digest": "ff5f2aa01a5553d777f595a737d73b15907c0488b66cdacf61030402150617e4"
+      },
+      {
+        "name": "coverage",
+        "digest": "14f3dc14ee187fdc46fde1070c112cdbe1f65736332aa8fcdcff565b8a88d3b5"
+      },
+      {
+        "name": "outcomes",
+        "digest": "31d210170f2f9b75b1e9d6e1daa019a3414b271cd30329bc3929f35f28cf5f2e"
+      },
+      {
+        "name": "held",
+        "digest": "a5d548363fac2b698f71b31266ee986308815ef46a2e4f111aa33b9d6c7734e5"
+      },
+      {
+        "name": "status-table",
+        "digest": "bed47e15ac0351f7fce0891bdb6d1fe409cdb8d0c100d3a3a94b8b57df5bd71b"
+      },
+      {
+        "name": "sec-budget",
+        "digest": "655f4d8c8c03b1ccf94215cb5f340e9a7edaf0d7676d757cdcfb4e9047264946"
+      },
+      {
+        "name": "sec-without-budget",
+        "digest": "146e47ca983327e329be36779b6c0468a47c8dfc6784ef4fd6b16968d856fe4e"
+      },
+      {
+        "name": "public-file",
+        "digest": "e91ccad42e4e7f67397cc8cb84f5162165fea3de1a0ff5dc23ad99f5e9cc04e4"
+      },
+      {
+        "name": "synthetic-stand-in",
+        "digest": "dc96002eb783ed2097b5d730b4a9477a70939134345c7cbc17b25437b23f6d52"
+      },
+      {
+        "name": "analog-stand-in",
+        "digest": "1f00e260d7a3ce131452dc17a816e6369f7c60aacc087e1658bbfcaf092e9374"
+      },
+      {
+        "name": "transferred-stand-in",
+        "digest": "8f7fdd782ab8bc6c95555c5f74600d8d609443c63b290a744c292343c112f26b"
+      },
+      {
+        "name": "receipt-omitted",
+        "digest": "3a9253d321697727201fbf863ebc09109b447e077dd1bae558d3b7f2cf3b157d"
+      },
+      {
+        "name": "off-roster-endpoint",
+        "digest": "dec6f805669aa52a9ea410e88cff0fdbfe2d1603b0ec899c59d84cded20e70db"
+      },
+      {
+        "name": "substitute-without-failure",
+        "digest": "c9230e5068eda2470a12b66b39dd1a6ad8afeb408edee4cdf6bd7848ecec3a3e"
+      },
+      {
+        "name": "other-content",
+        "digest": "a465afa43d73a4b98d9c8ca8d489a5462d9576934eb948d31602f32f46c4e505"
+      },
+      {
+        "name": "other-terms",
+        "digest": "4c38c6f3357eb6f9323396c3e52e9c4c251dd10e861d1f317899acfda64ad849"
+      },
+      {
+        "name": "edited-receipt",
+        "digest": "d706c19012f76efa5d654ebae6465bd70516d2aff2a454e494b07db2adbf996d"
+      },
+      {
+        "name": "later-roster",
+        "digest": "41a721c89f5b097453019b0ff6f63f7dfb7f96e07e26dfa8d47cfc9bc341eaf7"
+      },
+      {
+        "name": "silent-stand-in",
+        "digest": "b7428b4e32fc5fee1e411e9f1fd19d9c0aa5c2ffb4372ca2d088b4b244ec3ee5"
+      },
+      {
+        "name": "unavailable-with-a-file",
+        "digest": "1728746f0970544a69e00bfe883582a520ac129bbecfac1b6100e49febec129b"
+      },
+      {
+        "name": "captured-text-along",
+        "digest": "48134392b32efd2b553233f1de93ce09416876f917c69d46dcf24715a976fa5c"
+      },
+      {
+        "name": "merged-coverage",
+        "digest": "2cf25ba1d40e513419ade184b0967dbcd8d528d276b0e49541c9923672d1ea75"
+      },
+      {
+        "name": "inflated-coverage",
+        "digest": "716e19e2aa8fff47466004e95940bc142d9ceb360c4da53e70e478d4d1253025"
+      },
+      {
+        "name": "no-timeout-seen",
+        "digest": "221b1246a29717c0ecc96f1f0608739f3cabf194f83931d74f807c27494a5835"
+      },
+      {
+        "name": "no-soft-failure-seen",
+        "digest": "4250b9393a14deb96ab7369b1d3a5e902c0e811fe38ab28a81db0aa582d42409"
+      },
+      {
+        "name": "msha.index",
+        "digest": "92ee3d1b7fcad6c5309c28e970a04d59efb556ddab3f7b260e6bd7d90bab11ba"
+      },
+      {
+        "name": "msha.mines",
+        "digest": "a0e4e75f5f6404526a09f45b3498389445a62e2b1b5d329289a795062f7a62f4"
+      },
+      {
+        "name": "msha.ctrl_hist",
+        "digest": "273eab817363e7afdef17a5f83acdd33bc1ebf196b36f4dbb275b11990ad8b96"
+      },
+      {
+        "name": "msha.hours",
+        "digest": "abd7290db3f51cd2ff4b60daf1489509dcf0df14d9a76c0365312badd9bb5ca8"
+      },
+      {
+        "name": "msha.hours_def",
+        "digest": "2b637462b803dc1a1e8bc6a9596edb4976cd9c9f690c59e062210a09064c90f5"
+      },
+      {
+        "name": "msha.prod_quarterly",
+        "digest": "79ac23423c197cb90edb609f46fa05c9a4de5c15d32611bcc5264000d01f8479"
+      },
+      {
+        "name": "usgs.mis_conagg",
+        "digest": "b85b1e436e491a02cc7dc87d844128008b2a50f027a657b29bfa9eb503478861"
+      },
+      {
+        "name": "usgs.mis_conagg_hub",
+        "digest": "f5f8551542052293601120e344f1e15a2f938729e4b0af27e1e0dede0474d27a"
+      },
+      {
+        "name": "usgs.mis_conagg_xlsx",
+        "digest": "3202cc08f3fdf8f4e2c5f591766670688ddd843d33598a489a52679a62ee8e6d"
+      },
+      {
+        "name": "usgs.agg_ts",
+        "digest": "833dc17ff13d60cda572ae5b5ee92b107a68537ab9508eeac58f82cd02cfc936"
+      },
+      {
+        "name": "usgs.mcs_stone",
+        "digest": "64988774b10c46b3260f0a7579a9dbac9ba3ae8505fab2c1c581c19cf85f1939"
+      },
+      {
+        "name": "usgs.mcs_sg",
+        "digest": "e359b1f20507778c800128febef48e4b482ef6e76551c4ee2050917a9471a2ce"
+      },
+      {
+        "name": "pa.dep_im",
+        "digest": "86ed79f6f095bff2f0811ea5fd95c2088de6201b789de91c3fcd97e6b1ea487a"
+      },
+      {
+        "name": "pa.dep_im.2025_summary",
+        "digest": "d52b20e813f381951878035441d1d9f8da1cec8f86a965b08b266507677281ce"
+      },
+      {
+        "name": "pa.dep_im.2012",
+        "digest": "9e1ab14e31bc8aa2b0d661627ec8ce4db249f0132b52e09ba5ee4d2497827f2b"
+      },
+      {
+        "name": "pa.dep_im.2013",
+        "digest": "bedc7ef396246a84a75e569de23fe4fd4bc7eb898e99eef3a01cbfaf000f61b2"
+      },
+      {
+        "name": "pa.dep_im.2014",
+        "digest": "9f234894d9e12e2e34d0d27865e97f6e7aa48920208d313fbdd96fc54313e896"
+      },
+      {
+        "name": "pa.dep_im.2015",
+        "digest": "731e6a627e39c58bc5d17abd9d4ed61471e421b6cd7b3a5a544fc106d59b9f80"
+      },
+      {
+        "name": "pa.dep_im.2016",
+        "digest": "3aa64c82a5db10d42eac215bc4d6daf62664fcd3c16525d2d6e825b15926694f"
+      },
+      {
+        "name": "pa.dep_im.2017",
+        "digest": "2ca6f752c2b72dd984745bd6553517ed375ab4e74882f3cd4b3cf2ea7971c359"
+      },
+      {
+        "name": "pa.dep_im.2018",
+        "digest": "202a1aa4625aa804794f3a087bd5046a4db14b07244ed3e8f0324f74e0829197"
+      },
+      {
+        "name": "pa.dep_im.2019",
+        "digest": "abf9ff5c74525680cfdd63922e29fe32e214a6d9492670ec0b27c3d06a4c84b5"
+      },
+      {
+        "name": "pa.dep_im.2020",
+        "digest": "f0ce5da3b2a8653111577a74573419bc4ce0c0481e34b22512eecf907dddb336"
+      },
+      {
+        "name": "pa.dep_im.2021",
+        "digest": "6f33779116bbcab54d4d8c98ede6bfbcbf542e37c5b75f89850f4574ded3dbf5"
+      },
+      {
+        "name": "pa.dep_im.2022",
+        "digest": "9aba4662c3c8a9d751705a6bd52b31047b9d1e921f584a20cc82d53712ece816"
+      },
+      {
+        "name": "pa.dep_im.2023",
+        "digest": "8d299ac9668dffb62a1baf6e242124775054d668038f428e91388864f2c7a85c"
+      },
+      {
+        "name": "pa.dep_im.2024",
+        "digest": "cff0e9297d70045e9c0bebf116799b8fe3e54f28ab13cbcfe52a3f72a778bd58"
+      },
+      {
+        "name": "va.dmm",
+        "digest": "76770c59d4a52b723e2318c8cac71fcc202d32fe782f38573cf525970361e443"
+      },
+      {
+        "name": "va.dmm.active_permits",
+        "digest": "55cbd351484faed2b06afe9497d1db78e04d43f0b886982d55272e6adf510992"
+      },
+      {
+        "name": "va.dmm.hub",
+        "digest": "f3ab5abc517e8c3748fa0e6f155c26e1ab625302b05758239688b161ceaa5e8e"
+      },
+      {
+        "name": "ok.dom",
+        "digest": "1316786fb661f605ed717d85aafb57abec65c4a9720b6b68bc6d234b2a102d0f"
+      },
+      {
+        "name": "ok.dom.2020_company",
+        "digest": "9d81794384c08c1e78288923b52151e6ad5c3aa5b4661d7c27c7bc1af47d2204"
+      },
+      {
+        "name": "ok.dom.index",
+        "digest": "8dbbe0bda6463088f5c935a56224064e67f32ea79c247970ed8e623fe880fe36"
+      },
+      {
+        "name": "ok.dom.2024_operator",
+        "digest": "1d5a21f9f60bf1a56e9e1c0e320370d8963fbbfe22a71d8fcb1e8d71e651ba5e"
+      },
+      {
+        "name": "ok.dom.2021_revised",
+        "digest": "30216ea841756d1ecac252c882237dde8fcdc005a9802a27e5e4258e91e68dc9"
+      },
+      {
+        "name": "txdot.crsqc",
+        "digest": "7c5f50af5c289553980f6b6f982b2e890fa520b28d57643694024362926bfa53"
+      },
+      {
+        "name": "txdot.mpl_hub",
+        "digest": "f76e4e794dcbb42a40afd61ab67ee175dd93165108c9db745b0945da4fcc9e5a"
+      },
+      {
+        "name": "txdot.brsqc",
+        "digest": "e30c1d7b8aed27284d10669af02d8d3ba00c3a32b787d5465b592db0a85f24a2"
+      },
+      {
+        "name": "txdot.brsqc_legacy_404",
+        "digest": "c68924f7cb08970f05685c0d9426d916d393cac5bc148582286fbaf4dfc4ac33"
+      },
+      {
+        "name": "wa.wsdot",
+        "digest": "35b46c50aa8d407d2d9afd6a8b852c2c8d38dfeb1cd01c8fd9c902422b194ecb"
+      },
+      {
+        "name": "wa.wsdot.asa_sample",
+        "digest": "a3c6bb175fe5240023d71bd9b0399d6fe27b9a454f0f14d662e8181e47b88f77"
+      },
+      {
+        "name": "wa.wsdot.uba",
+        "digest": "5a739219ab2fcd2c2d53ab5712e78b1050ff4753f28c4eb8d6bdfa8ef63c9e18"
+      },
+      {
+        "name": "or.odot_dogami",
+        "digest": "a81c8b0b096e1461a99c18c076519ad235c273f57afcb1ed83359198ceceda18"
+      },
+      {
+        "name": "or.odot_dogami.dogami",
+        "digest": "269dd2240b4f0c123028053f889365be0439a28628043999aae1ad3fc531727a"
+      },
+      {
+        "name": "txdot.bids",
+        "digest": "af840a81cead891df5ffcd2f05e25d4b95e2af95f79773ac7f06b1860a392e4f"
+      },
+      {
+        "name": "txdot.bids_dashboard",
+        "digest": "21ebfc35b27ace6d403040ba990a991d7fc2556edbc026135605830bb2694067"
+      },
+      {
+        "name": "bls.ppi",
+        "digest": "037db8d39be9f6e6984d7a07c3820ba9be249504438685df368685f1e266c304"
+      },
+      {
+        "name": "bls.ppi_notice",
+        "digest": "429c750c79425888c0cf8caa2fa059f77053cc87cb6602400afd5e36c00b2490"
+      },
+      {
+        "name": "bls.ppi_discontinued_21231",
+        "digest": "7ffd2b03a60c50668edc8bffdd7cdeed0fe3533048ad06c4c207e654a8833fa0"
+      },
+      {
+        "name": "bls.ppi_discontinued_212311",
+        "digest": "0380a8da37e1288624e422139935d3f177516c49ae7ecb98c4645246ebdb457b"
+      },
+      {
+        "name": "bls.ppi_discontinued_212313",
+        "digest": "bf02199b836e304b6aeb31aecc218b634721b4622c9cd9e5dde5638d714b1cbf"
+      },
+      {
+        "name": "bls.ppi_discontinued_212319",
+        "digest": "24899eefc337dfd7c2061aa78b1d6d7eb62b2ef7d59f323e87225842e8a2e449"
+      },
+      {
+        "name": "bls.ppi_discontinued_132101213",
+        "digest": "74070e58e3c44e23f1280bb72df286ddfe40c0f9aa5c0179c9dd352f325290d9"
+      },
+      {
+        "name": "bls.qcew",
+        "digest": "732b0db19bf337a9eaf68075e599f01afbf754fe472f8c989774a5d0395ff492"
+      },
+      {
+        "name": "bls.oews",
+        "digest": "71bb9e62269239fbd2e92dcbf853ac433d17526e37da291564c7f50ac414b2c9"
+      },
+      {
+        "name": "eia.diesel",
+        "digest": "fb15fac2e9d7260f26c9b986967725a410d5206c0203f1bba1815ee9b687250c"
+      },
+      {
+        "name": "eia.power",
+        "digest": "c6660602dedc19299b89ff9a703e1efe2cb54e42e93d1f3e98922c27b12baf80"
+      },
+      {
+        "name": "eia.power_861",
+        "digest": "afd5c1c658169c35ee33ea68920b0459db323331a3a393b5f925fefe31d1e796"
+      },
+      {
+        "name": "sec.edgar",
+        "digest": "a696c86a9e89f65cb50fd932af659812e84f57a553a7806436a48d11f66b3af9"
+      },
+      {
+        "name": "sec.edgar.efts",
+        "digest": "a77a6d6819792e75082dafc684273e13e0ff2cad249ef8fa2586e02b823a9acc"
+      },
+      {
+        "name": "sec.edgar.rule_1304",
+        "digest": "287eb5f0c7ee902b8a24f14088d5e27b820dbba9e057e70ef240f634fac83070"
+      },
+      {
+        "name": "sec.edgar.companyfacts",
+        "digest": "eba97940db15632ebb9e01eaa0a11a4643c0f28d0785c27d70a936b0f365fc57"
+      },
+      {
+        "name": "sec.edgar.submissions",
+        "digest": "99ffb8ac5cc37997d93006b581d0c97a039c9d016d1297fca4a6c15efc075ed4"
+      },
+      {
+        "name": "doj_ftc.cases",
+        "digest": "db317eb1afb862da6228076817e7b6c79c90195b42b6e17f36d052e651565fd5"
+      },
+      {
+        "name": "doj_ftc.doc_1999_2492",
+        "digest": "002dd916f1f7c494ca12decb148a05a8d98db71f2b66a760fad22fc247c20e74"
+      },
+      {
+        "name": "doj_ftc.doc_cemex_rinker",
+        "digest": "6d7327e2411d932846c47230c115ea023a3f7a73a63f0f30ebc0746dd49617ab"
+      },
+      {
+        "name": "doj_ftc.doc_md_mlm",
+        "digest": "e9546f9e288fa1a23b662996e7834f4689c79b03454a915edac971667e122dd5"
+      },
+      {
+        "name": "doj_ftc.doc_vmc_flrock",
+        "digest": "fdc013d2ab3686e43201b3b69137afe73e7ff5282d7e1615d080e5f9876ab0df"
+      },
+      {
+        "name": "doj_ftc.doc_502356",
+        "digest": "68cc7df709f253ef7af9061c0f610824e028912d9bceb5d3717da39c47da5d8b"
+      },
+      {
+        "name": "doj_ftc.doc_fr_2018_00578",
+        "digest": "ef653582c1cce628d0c8ff3b31cecad94525a88a6cf5197023161e884852cb49"
+      },
+      {
+        "name": "doj_ftc.doc_fr_2018_14192",
+        "digest": "92ba7b0875c9bf69f20d12742d44575f895d3325c4a7acdfe6a2feeffd08eda9"
+      },
+      {
+        "name": "doj_ftc.doc_ftc_1710230_crh",
+        "digest": "02d7d378322814fa11fc7fa986ce82896eb73cd8e4813728f3a59bd90480344b"
+      },
+      {
+        "name": "doj_ftc.doc_1453206",
+        "digest": "243c2a24862e09f365661cb0ccb41d18ee5a8c5660d54550eaf40b6d5f2f2246"
+      },
+      {
+        "name": "doj_ftc.doc_nj_asphalt",
+        "digest": "9ccbf2f23ae05b822dd923df8fd68887c5fc3b0879ea1737a58ec67043ca6f7c"
+      },
+      {
+        "name": "doj_ftc.ftc_c4131",
+        "digest": "a1a6e1757ed8056f42bf2de04bd59537ad4c86dd3b221f5ab7295c55868f6aa8"
+      },
+      {
+        "name": "doj_ftc.ftc_c4014",
+        "digest": "76cdc423a43f0e0effd7a6cdf919db13701bfa073d3083642860528bb8eb366c"
+      },
+      {
+        "name": "doj_ftc.ftc_c4519",
+        "digest": "53a087de0edd68d7755464c4416b90226d90177e65f7f32340df3c801b5597c8"
+      },
+      {
+        "name": "doj_ftc.ftc_d9402",
+        "digest": "12bad4a245c20f73e7ff73bbbab56effdb6a69c4c984c15703a6c2181a00fa5f"
+      },
+      {
+        "name": "dot.ntad",
+        "digest": "0d5aa6e7803180dce98638c1fe6815a1314ea63a5989f303bb159324fbae1860"
+      },
+      {
+        "name": "dot.ntad.hub",
+        "digest": "4451dd5841c1c3848e3a863c9aa4591440b8ea452ed9bedb20d60b65a918c001"
+      },
+      {
+        "name": "dot.ntad.staa_roads",
+        "digest": "0eb860b73d715a85927671521b9e3a042b5e7133a32c03f7292e2df1c579534d"
+      },
+      {
+        "name": "usace.water",
+        "digest": "87348f89e1c3627d8c6e68ef35f093090d1467fd3e755d8c855420d745a482b3"
+      },
+      {
+        "name": "usace.water.wcsc_cargo",
+        "digest": "e8d84f33f7bc55840e4a178fa19e1044a815a1a635314d0785f4318d6ee9d7b3"
+      },
+      {
+        "name": "dot.faf5_6",
+        "digest": "b749c5c49d77d772b3c7e123a89a0c65f8c8b51912e6615fad4e8f9ca5a7e3c4"
+      },
+      {
+        "name": "dot.faf5_6.rosap",
+        "digest": "e73f7ea9645f77df2b499971ff7398679ba5c481ab7c004528a8c4e4d1dfc0a6"
+      },
+      {
+        "name": "dot.faf5_6.faf6_guide",
+        "digest": "0280940ae1cdd032aff4fdf204548050323ca104d7381a26014aee15c877282d"
+      },
+      {
+        "name": "tceq.apo",
+        "digest": "8f4f0ca0a4402a8c8298c33d1747a72bc882bae04f0aac51b1e3bf7a8a34b59b"
+      },
+      {
+        "name": "tceq.apo.goto",
+        "digest": "320d05cef021b6194d8dcf5e543489fa59f491184502463518ed3328b8edd9bf"
+      },
+      {
+        "name": "tceq.apo.permcrush",
+        "digest": "b998495cabf3fda1d0373841312ed40ccbd94e9c9084126926b0942c90174fe4"
+      },
+      {
+        "name": "nc.deq_dot",
+        "digest": "cc1c32b48403a4a0934cc884f4a27dbc0b1e511ea67db849829f70b69b6e2c24"
+      },
+      {
+        "name": "nc.deq_dot.suppliers_pdf",
+        "digest": "2a9bdd0bbe630aad16de9e67334f383f5feb80144a6fe13d9c7a95323557db37"
+      },
+      {
+        "name": "nc.deq_dot.apl",
+        "digest": "1daab30296668ff2843044a2ff12cc66e3c43bd5faac50189f8e22d7afe75ec2"
+      },
+      {
+        "name": "epa.ejscreen_pedp",
+        "digest": "fae2a355924a6ec463bfc51efe18079b19e89de2bebfc75720c30ca186b0d181"
+      },
+      {
+        "name": "epa.ejscreen_retired_404",
+        "digest": "bd5aa414298246f73927b0af54e0b04663316154da7f28c701e30fcda04c4015"
+      },
+      {
+        "name": "hifld.geoplatform_404",
+        "digest": "036e46d0901baf6ceb836fbee64e0f0dd7ab5d99fff904e6f32ec3df308daabf"
+      },
+      {
+        "name": "wa.dnr_active_permits_404",
+        "digest": "b6bc9eaace207c7ec3e1388c6df8cb1dcfc844a8d241d5ef1c496af0b00a7c3d"
+      },
+      {
+        "name": "mn.dot_aggregate_404",
+        "digest": "5e4947bc1534381308cd20adf78300bb3826150c5122f48ccec1f52db8b9f37e"
+      },
+      {
+        "name": "ny.dot_approved_404",
+        "digest": "2f17f5e77d2f3aceb0c96e0c5272db4c4c7f5395cc6036d74d9141619b612b87"
+      },
+      {
+        "name": "fhwa.producers_soft_error",
+        "digest": "38d588d2bc348a9ed87df53bcca8da61100780bf1e2007386712fb52317e0d49"
+      },
+      {
+        "name": "ca.dmr_mines",
+        "digest": "85966f5a9169dfa81b950787863a76c4fb29a471bc20c0f3ce861f5d31c5f430"
+      },
+      {
+        "name": "ca.cgs",
+        "digest": "244aa5bbbce5019f2902fa94b59b565820115f90b7d359802b10c9998432ed3c"
+      },
+      {
+        "name": "on.mnr_ara",
+        "digest": "c17f40ae1207468411d4d1487f8679df8aedb32c081f4294577dae474c20ce63"
+      },
+      {
+        "name": "on.toarc",
+        "digest": "dfad5ec9af0d09f88897afdf7aee38dd0ccbcb3f11624a49d162082af579453b"
+      },
+      {
+        "name": "ca.npri",
+        "digest": "7686ae4f1707deea3ead9572f953a01807cfa1ccb7c67fe65db64c4f4f882acc"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

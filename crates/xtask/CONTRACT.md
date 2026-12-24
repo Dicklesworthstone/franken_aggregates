@@ -301,6 +301,25 @@ Status: producer runs are `PassSelfVerified`; a slice closes only on an independ
 
 ---
 
+## Contract Section: `capture_audit` (BD-018, GATE-DATA-02)
+
+Status: for the verifier, through the example `data_02_case`. `tests/e2e/bd-018.sh` runs the stage.
+
+- Inputs: the frozen roster and its recorded SHA-256, one run manifest of the mirror, its receipts, the terms
+  receipts, the report of the mirror's own audit, and the size and SHA-256 of every admitted file and terms page.
+  `tests/e2e/lib/capture_evidence.py export` writes them on the mirror host.
+- Output: a status and a receipt for each endpoint of the roster, and two figures: attempts per entry, and usable
+  files per entry. An endpoint that gave no file keeps its reason, and its lane stays held.
+- A capture passes only if every endpoint has exactly one receipt, the run saw a live file, an archive substitute, a
+  timeout and an HTTP 200 without the data, and the mirror's audit counts the same.
+- Refusals, all with exit 8:
+  - FQUARRY-REF-233: a receipt is missing, doubled or for an endpoint off the roster, or a count differs;
+  - FQUARRY-REF-267: a digest, size, address or terms page is not what the receipt says;
+  - FQUARRY-REF-491: a document has another form. Every unknown field is refused, so no captured text comes along.
+- It does not claim to have read a captured file, or that the host's clock was right.
+
+---
+
 ## Contract Section: `xtask time-witness first-print` (BD-048)
 
 Status: a producer's own step. `fquarry forecast resolve` checks its output again before it closes a row.

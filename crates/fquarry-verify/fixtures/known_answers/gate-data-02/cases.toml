@@ -1,0 +1,144 @@
+# GATE-DATA-02 M0 (BD-018): the audit of one recorded run of the mirror under the frozen Week-1 roster.
+#
+# What was captured: run 2 of the mirror on vmi1152480, 2026-12-23T06:00:00Z to 06:02:25Z by that host's clock. It is
+# the only run that is recorded as a `Run` under the frozen roster. The 20 daily passes before it, from
+# 2026-12-03T06:22:15Z on, are in the manifest of run 1 as a `Backfill`; the runs after it use the next roster.
+# `tests/e2e/lib/capture_evidence.py export` wrote these files on that host, as the mirror's own user:
+#   run.json         the run manifest, byte for byte; its SHA-256 is the name that the mirror gave it
+#   receipts.jsonl   its 104 receipts in the order of the run, byte for byte
+#   terms.json       the terms receipt of each source that admitted a file
+#   blobs.json       size and SHA-256 of each admitted file and terms page, both worked out from the stored bytes
+#   audit.json       what `fquarry-mirror audit` said about exactly these receipts
+# They hold addresses, statuses, sizes and digests, and nothing of a captured file or page (INV-DATA-3).
+#
+# No claim: nobody outside the operator saw the files, and all times are those of the operator's host. The canary and
+# schema receipts were worked out again by the mirror's audit alone, because only it may read the files.
+
+# The SHA-256 of registries/m0_week1_mirror.toml as commit c91f11f wrote it down on 2026-11-30, before any attempt.
+frozen_roster = "5bbc1a498f00faaa9fbe1955a0c1d85821a27614baaf83844ed01f5faacf2cc4"
+
+# §38.3: all requests to SEC EDGAR share one budget. Here `processes` runs of the shipped mirror, each with `workers`
+# threads that make `each` requests, share one store and ask a server of the case program, which keeps the times.
+[sec]
+processes = 2
+workers = 4
+each = 4
+limit = 10
+window_ms = 1000
+
+# What the shipped mirror says when a file of this kind is offered for a source of the roster.
+[[stand_ins]]
+name = "public-file"
+source = "msha.mines"
+kind = "real_public"
+
+[[stand_ins]]
+name = "synthetic-stand-in"
+source = "msha.mines"
+kind = "synthetic"
+refused = "FQUARRY-REF-259"
+
+[[stand_ins]]
+name = "analog-stand-in"
+source = "msha.mines"
+kind = "real_entity_analog"
+refused = "FQUARRY-REF-259"
+
+[[stand_ins]]
+name = "transferred-stand-in"
+source = "msha.mines"
+kind = "oracle_transferred"
+refused = "FQUARRY-REF-259"
+
+# The same capture with one change. The case program then names every receipt in the run again, as somebody would who
+# rewrites the whole record, so that only the rule under test can find the change.
+#   drop         the source whose receipt is left out
+#   pass_off     the receipt of the first source, under the name of the second
+#   of           the sources whose receipt changes, or `audit` or `blobs` for that file
+#   set, remove  the fields that change, by JSON pointer
+#   later_roster the roster gets one more line, and the run says that it captured that roster
+#   old_names    the run keeps the digests of the receipts as they were
+#   refused      the code and the broken rule
+[[altered]]
+name = "receipt-omitted"
+drop = "msha.mines"
+refused = ["FQUARRY-REF-233", "no_receipt: msha.mines"]
+
+[[altered]]
+name = "off-roster-endpoint"
+pass_off = ["msha.mines", "made.endpoint"]
+refused = ["FQUARRY-REF-233", "not_on_the_roster: made.endpoint"]
+
+[[altered]]
+name = "substitute-without-failure"
+of = ["epa.ejscreen_pedp"]
+remove = "/outcome/ArchivedSubstitute/original_failure"
+refused = ["FQUARRY-REF-491", "not_a_receipt: epa.ejscreen_pedp"]
+
+[[altered]]
+name = "other-content"
+of = ["msha.mines"]
+set = { "/outcome/Live/content_sha256" = "0000000000000000000000000000000000000000000000000000000000000001" }
+refused = ["FQUARRY-REF-267", "content_differs: msha.mines"]
+
+[[altered]]
+name = "other-terms"
+of = ["msha.mines"]
+set = { "/outcome/Live/terms_sha256" = "0000000000000000000000000000000000000000000000000000000000000001" }
+refused = ["FQUARRY-REF-267", "terms_differ: msha.mines"]
+
+[[altered]]
+name = "edited-receipt"
+of = ["msha.mines"]
+set = { "/attempted_utc" = 1798005601 }
+old_names = true
+refused = ["FQUARRY-REF-267", "not_the_receipt_of_the_run: msha.mines"]
+
+[[altered]]
+name = "later-roster"
+later_roster = true
+refused = ["FQUARRY-REF-267", "roster_is_not_the_frozen_one"]
+
+# A file of one source in the place of another that gave none.
+[[altered]]
+name = "silent-stand-in"
+pass_off = ["msha.mines", "bls.ppi"]
+refused = ["FQUARRY-REF-267", "another_address: bls.ppi"]
+
+[[altered]]
+name = "unavailable-with-a-file"
+of = ["bls.ppi"]
+set = { "/outcome/Unavailable/cas_uri" = "cas://sha256/0000000000000000000000000000000000000000000000000000000000000001" }
+refused = ["FQUARRY-REF-491", "not_a_receipt: bls.ppi"]
+
+[[altered]]
+name = "captured-text-along"
+of = ["blobs"]
+set = { "/44ba4e7fb0fc324e9b71ef1db99a32617cb6640e7bbec654bf4ff603585fe6c6/content" = "a made-up line" }
+refused = ["FQUARRY-REF-491", "not_only_digests"]
+
+# A report that gives one figure for attempts and usable files, and one that counts every attempt as usable.
+[[altered]]
+name = "merged-coverage"
+of = ["audit"]
+remove = "/usable_vintage_numerator"
+refused = ["FQUARRY-REF-491", "not_an_audit_report"]
+
+[[altered]]
+name = "inflated-coverage"
+of = ["audit"]
+set = { "/usable_vintage_numerator" = 104 }
+refused = ["FQUARRY-REF-233", "audit_counts_differently"]
+
+[[altered]]
+name = "no-timeout-seen"
+of = ["usgs.mis_conagg_hub", "usgs.agg_ts", "fhwa.producers_soft_error"]
+set = { "/outcome/Unavailable/reason" = "NotFound" }
+refused = ["FQUARRY-REF-233", "outcome_not_exercised: Timeout"]
+
+[[altered]]
+name = "no-soft-failure-seen"
+of = ["wa.wsdot", "sec.edgar.efts", "dot.ntad", "usace.water", "nc.deq_dot", "hifld.geoplatform_404",
+      "ca.dmr_mines", "on.mnr_ara"]
+set = { "/outcome/Unavailable/reason" = "TooLarge" }
+refused = ["FQUARRY-REF-233", "outcome_not_exercised: SoftError"]

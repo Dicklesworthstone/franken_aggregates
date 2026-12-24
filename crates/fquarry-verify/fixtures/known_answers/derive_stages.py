@@ -4711,6 +4711,102 @@ def data_01(load, _digest):
     }
 
 
+def data_02(load, _digest):
+    """The audit of the Week-1 capture (§38.9): each answer worked out here from the roster, the receipts and what the
+    export measured. Only the mirror may read the captured files, so no second program reads them: no oracle."""
+    cut, folder = "cut.m0.gate_data_02.v1", "crates/fquarry-verify/fixtures/known_answers/gate-data-02"
+    given, run, blobs, terms, audit = map(load, ("cases", "run", "blobs", "terms", "audit"))
+    sources = {"receipts": f"{folder}/receipts.jsonl", "roster": "registries/m0_week1_mirror.toml",
+               "exporter": "tests/e2e/lib/capture_evidence.py",
+               "first-capture-log": "tests/e2e/logs/bd-018.01.loopback.smoke.jsonl"}
+
+    def sha256(path_or_line):
+        raw = path_or_line if isinstance(path_or_line, bytes) else (REPO / path_or_line).read_bytes()
+        return hashlib.sha256(raw).hexdigest()
+
+    entries = tomllib.loads((REPO / sources["roster"]).read_text())["sources"]
+    lines = (REPO / sources["receipts"]).read_bytes().splitlines()
+    names, span = [entry["source_id"] for entry in entries], run["span"]
+    assert sha256(sources["roster"]) == given["frozen_roster"] == span["roster_digest"]
+    assert run["receipts"] == [
+        {"source_id": name, "receipt": sha256(line)} for name, line in zip(names, lines, strict=True)]
+    assert len(set(names)) == len(names)
+
+    def endpoint(entry, line):
+        receipt = json.loads(line)
+        [(status, value)] = receipt["outcome"].items()
+        assert receipt["source_id"] == entry["source_id"]
+        assert span["started_utc"] <= receipt["attempted_utc"] <= span["ended_utc"]
+        found = {"status": status, "http": receipt["http_status"], "receipt": sha256(line)}
+        if status == "Unavailable":
+            assert list(value) == ["reason"] and entry["source_id"] not in terms
+            return found | {"reason": value["reason"], "lane": "held"}
+        kept, page = value.get("archive", value), terms[entry["source_id"]]
+        original = entry["archive_for_url"] if "archive" in value else entry["canonical_url"]
+        assert (receipt["requested_url"], kept["retrieved_url"]) == (original, entry["canonical_url"])
+        assert (page["terms_url"], page["terms_sha256"]) == (entry["terms_url"], kept["terms_sha256"])
+        assert page["captured_utc"] <= kept["retrieved_utc"] and receipt["http_status"] == page["http_status"] == 200
+        for digest, size in ((kept["content_sha256"], kept["raw_bytes"]), (page["terms_sha256"], page["raw_bytes"])):
+            assert blobs[digest] == {"bytes": size, "sha256": digest}, entry["source_id"]
+        if "archive" in value:
+            found["original_failure"] = value["original_failure"]
+        return found | {"bytes": kept["raw_bytes"], "content": kept["content_sha256"], "terms": kept["terms_sha256"],
+                        "canary": kept["canary_receipt"], "schema": kept["schema_receipt"]}
+
+    rows = {entry["source_id"]: endpoint(entry, line) for entry, line in zip(entries, lines, strict=True)}
+    usable, held = ([name for name, row in rows.items() if field in row] for field in ("content", "lane"))
+
+    def those(field, value):
+        return [name for name, row in rows.items() if row.get(field) == value]
+
+    def share(part):
+        return {"num": str(len(part)), "den": str(len(rows))}
+
+    # The mirror's own audit has to say the same, with a figure for the attempts and another for the usable files.
+    counts = {"attempt_coverage_numerator": rows, "usable_vintage_numerator": usable, "unavailable_count": held,
+              "live_count": those("status", "Live"), "admitted_reverified_count": usable,
+              "archived_substitute_count": those("status", "ArchivedSubstitute")}
+    assert {name: audit[name] for name in counts} == {name: len(part) for name, part in counts.items()}
+    assert (audit["pending_targets"], audit["findings"], audit["verdict"]) == (held, [], "PassSelfVerified")
+
+    whole = {
+        "roster": {"digest": given["frozen_roster"], "entries": len(entries)},
+        "run": {"digest": sha256(f"{folder}/run.json"), "sequence": run["sequence"], "receipts": len(lines)},
+        "coverage": {"attempted": share(rows), "usable": share(usable)},
+        "outcomes": {"live": len(those("status", "Live")),
+                     "archived_substitute": those("status", "ArchivedSubstitute"),
+                     "timeout": those("reason", "Timeout"), "soft_failure": those("reason", "SoftError")},
+        "held": [[name, rows[name]["reason"]] for name in held],
+        "status-table": blake3(jcs([[name, row["status"], row["receipt"]] for name, row in rows.items()])),
+    }
+    assert all(whole["outcomes"].values())
+    sec = given["sec"]
+    paced = {"requests": sec["processes"] * sec["workers"] * sec["each"], "processes": sec["processes"]}
+    made, read = (partial(external_step, cut, world=world) for world in ("Sim", "Reality"))
+    return {
+        "gate": "GATE-DATA-02",
+        "scope": "bd-018-gate-data-02-m0",
+        "roster_id": "bd-018.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-data-02-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases", "run", "blobs", "terms", "audit"],
+        "sources": sources,
+        "runner_inputs": ["fquarry-mirror-build"],
+        "provenance": dict.fromkeys(["run", "blobs", "terms", "audit", "receipts"], "pinned_empirical"),
+        "steps": [
+            read("complete", "Accepted"),
+            *(read(name, jcs(found).decode()) for name, found in whole.items()),
+            made("sec-budget", jcs(paced).decode()),
+            made("sec-without-budget", "more_than_the_budget", "FQUARRY-REF-255"),
+            *(made(each["name"], each["kind"], each.get("refused")) for each in given["stand_ins"]),
+            *(made(each["name"], each["refused"][1], each["refused"][0]) for each in given["altered"]),
+            *(read(name, jcs(row).decode()) for name, row in rows.items()),
+        ],
+    }
+
+
 # gate-data-03-readers: what the rows that its fixture makes up say, read here without the builder of the files.
 def reader_counts(rows, tons, excluded=0, withheld=0):
     return {"rows": rows, "excluded": excluded, "quarantined": 0, "dropped": 0, "tons": str(tons), "withheld": withheld}
@@ -6405,7 +6501,8 @@ INT_SLICES = {"001": slice_public_claim, "002": slice_parcel, "003": slice_corre
               "004": slice_decision_card, "005": slice_paired_trial}
 
 GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
-         "gate-data-01": data_01, "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
+         "gate-data-01": data_01, "gate-data-02": data_02,
+         "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
          "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01, "gate-geo-04": geo_04,
          "gate-gym-03": gym_03, "gate-haul-01": haul_01,
          "gate-ledger-03": ledger_03, "gate-lic-01": lic_01,

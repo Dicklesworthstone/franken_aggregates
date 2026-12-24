@@ -8,6 +8,7 @@
 
 pub mod allowlist;
 pub mod canonical;
+pub mod capture_audit;
 pub mod controls;
 pub mod e2e_log;
 pub mod external_case;
