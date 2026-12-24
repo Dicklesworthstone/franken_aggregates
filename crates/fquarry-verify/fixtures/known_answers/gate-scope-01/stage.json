@@ -25,8 +25,8 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "fb24e316e9e05403464aaa9accc103b2708da123591ae2686024a235f82a44c0",
-        "mutated_controls": "8cbe6490c565095244e743a097bf6d98f7ea32692033f593e6e43fb79e3654df"
+        "expected_roster": "d7feb7495c7a9f21a91c09349584df12a8e264e786b369e43ca34cede0a1663b",
+        "mutated_controls": "d0653403990bd991aee481de398de25af16c75b705f74216b3ab39ab495e645a"
       }
     },
     "expected_roster": {
@@ -137,6 +137,13 @@
           "required_detail_fields": [
             "cut"
           ]
+        },
+        {
+          "step": "d2",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
         }
       ]
     },
@@ -230,9 +237,15 @@
         "expected_cut": "cut.m0.gate_scope_01.v1",
         "expected_world": "Replay",
         "expected_exit_code": 8
+      },
+      {
+        "step": "d2",
+        "expected_cut": "cut.m0.gate_scope_01.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 8
       }
     ],
-    "terminal_position": "15",
+    "terminal_position": "16",
     "comparison_rule": {
       "kind": "exact_digest"
     },
@@ -315,6 +328,10 @@
       {
         "name": "d1",
         "digest": "1c20251ac647362dd53b0e3f236672c95a8d324e7d79be841e0e41e4a2a78be1"
+      },
+      {
+        "name": "d2",
+        "digest": "0469b02d560d057c3f89fd731057da30ab6e19f32893fbd99390ec91c0dea500"
       }
     ],
     "require_custody": true,

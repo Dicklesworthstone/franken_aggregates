@@ -1,0 +1,1203 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "dialects": "protocol_control",
+    "file-builder": "protocol_control",
+    "mirror-roster": "protocol_control",
+    "source-registry": "protocol_control",
+    "evidence": "protocol_control",
+    "fquarry-build": "pinned_empirical",
+    "fquarry-ingest-build": "pinned_empirical",
+    "fquarry-mirror-build": "pinned_empirical",
+    "range-audit-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-DATA-03",
+    "scope": "bd-019-gate-data-03-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "4205b21cbf623640667d71ef1cd80efa41707c97720882ae9d5bc971c518b296",
+        "mutated_controls": "f116b7ebca1a92f88d366ef075025da1e76e4d51b7c38ba1ba36a601727ca419"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-019.03.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "permits",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "permits-worker",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unregistered-dialect",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "workbook-without-worker",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "registered-dialects",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "carriers",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "carriers-worker",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "carrier-phone-left",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "carrier-phone-left-worker",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "parcels",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "parcels-worker",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "parcel-owner-left",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "parcel-owner-left-worker",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tonnage",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tonnage-worker",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "withheld-as-zero",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "withheld-as-zero-worker",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "withheld-from-margins",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "independent-states",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-1",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-2",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-2-contract",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-3",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-4",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-5",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-5-residual",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-6",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-6-blocked",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-7",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "ka-agg-33-7-covariance",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "usgs-annual-base",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "two-steps-away",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unknown-quarterly-ancestry",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "made-capture-mines",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "made-capture-pa",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "made-capture-va",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "made-adopt-mines",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "made-adopt-pa",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "made-adopt-va",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "made-stage",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "made-build",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "no-adopted-files",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "no-corpus",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "files-verified",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "changed-file",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "missing-file",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "changed-terms",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "same-report",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "dropped-row",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "row-not-accounted-for",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "report-of-another-digest",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "personal-data-left",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "staged-zero",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "staged-circular",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "staged-unknown-ancestry",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "real-only",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "real-only-synthetic-flag",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "real-only-analog",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "real-only-oracle",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "synthetic",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "corpus-audit",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "captured-circular",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "remedy",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "captured-other-proof",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "captured-zero",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "captured-synthetic",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "captured-not-sealed",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "permits",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "permits-worker",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "unregistered-dialect",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "workbook-without-worker",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 4
+      },
+      {
+        "step": "registered-dialects",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "carriers",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "carriers-worker",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "carrier-phone-left",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "carrier-phone-left-worker",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "parcels",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "parcels-worker",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "parcel-owner-left",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "parcel-owner-left-worker",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "tonnage",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tonnage-worker",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "withheld-as-zero",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "withheld-as-zero-worker",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "withheld-from-margins",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "independent-states",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-33-1",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "ka-agg-33-2",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "ka-agg-33-2-contract",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-33-3",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "ka-agg-33-4",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-33-5",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "ka-agg-33-5-residual",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-33-6",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "ka-agg-33-6-blocked",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "ka-agg-33-7",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "ka-agg-33-7-covariance",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "usgs-annual-base",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "two-steps-away",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "unknown-quarterly-ancestry",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "made-capture-mines",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "made-capture-pa",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "made-capture-va",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "made-adopt-mines",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "made-adopt-pa",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "made-adopt-va",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "made-stage",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "made-build",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "no-adopted-files",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "no-corpus",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "files-verified",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "changed-file",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "missing-file",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "changed-terms",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "same-report",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "dropped-row",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "row-not-accounted-for",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "report-of-another-digest",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "personal-data-left",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "staged-zero",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "staged-circular",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "staged-unknown-ancestry",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "real-only",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "real-only-synthetic-flag",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "real-only-analog",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "real-only-oracle",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "synthetic",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "corpus-audit",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "captured-circular",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "remedy",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "captured-other-proof",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "captured-zero",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "captured-synthetic",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "captured-not-sealed",
+        "expected_cut": "cut.m0.gate_data_03.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "67",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-data-03-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_data_03.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "permits",
+        "digest": "508c5c6b7cfccc0c54d371d7090f32f43b158e543999512fe7255e8e5a7c3aa9"
+      },
+      {
+        "name": "permits-worker",
+        "digest": "47b039d6fc25751adbb71ea9aaa7d0fd3ebf91e487a5a7bb943ab3be99a97c40"
+      },
+      {
+        "name": "unregistered-dialect",
+        "digest": "88f52987529952ba5441c9c87c1e2ffbd4285a75068e3ab76fa834bec90f9e57"
+      },
+      {
+        "name": "workbook-without-worker",
+        "digest": "f3b731a7a9a5c1e79255639642763d49833f2b6518d004b35e1ff960ed24a89c"
+      },
+      {
+        "name": "registered-dialects",
+        "digest": "aed65256fa924f6028c36a007e212b0984bae9c57d4873860aaaf9712ad1ff9e"
+      },
+      {
+        "name": "carriers",
+        "digest": "285846321ce591e36d967785d223686a4e9739a9b3ab70362bb6486cdae48936"
+      },
+      {
+        "name": "carriers-worker",
+        "digest": "2ff35cba797bbdca8d3ecbc142a68221aeb6a7c5dc9544f254ade424bce3110b"
+      },
+      {
+        "name": "carrier-phone-left",
+        "digest": "5e4d6fbe7007c2fca2e295a05e0e0a5aa0c571a99caf2d11154e70bc5a3e2057"
+      },
+      {
+        "name": "carrier-phone-left-worker",
+        "digest": "af1b3e25ab5c8108e3a8bbfd8042593fd69087a1ce4b47cb7e90e250be2be8c5"
+      },
+      {
+        "name": "parcels",
+        "digest": "65010c3ded57dfc43bc7707f1ef4fdfb3196b3c8d689005d691e1ecdaccb0ec4"
+      },
+      {
+        "name": "parcels-worker",
+        "digest": "8de228cb1561dbd7a1c25769805e8e406d345bd2feedde6e53869148ff7bd04c"
+      },
+      {
+        "name": "parcel-owner-left",
+        "digest": "b84ba8e01929329a223601507d977459938492cb3eecb6a0d920291fac36e39e"
+      },
+      {
+        "name": "parcel-owner-left-worker",
+        "digest": "e20003c1827a695988078c2a78099f6dc77fd2f42be0a8d00f3e18e693c4e969"
+      },
+      {
+        "name": "tonnage",
+        "digest": "b13cba31db02232667f1d7714db6aa2217973033db615f59ef8baa02a6292a3e"
+      },
+      {
+        "name": "tonnage-worker",
+        "digest": "d2c6a616235703d1edb5713e944532527a392977f158333757dbdc1187b33d95"
+      },
+      {
+        "name": "withheld-as-zero",
+        "digest": "f3a57930d7a89ade8d898b26936eb65ab865b1aa11413e73a63783525e1d5ec6"
+      },
+      {
+        "name": "withheld-as-zero-worker",
+        "digest": "bab5eb86b507b9a15f6fdc2b2e3f78985216d7690b71d4a61fe4cf910b25a926"
+      },
+      {
+        "name": "withheld-from-margins",
+        "digest": "9252e200857cd743562c01cd38bc70a03d223376abdd5b7fdf965773f476d68f"
+      },
+      {
+        "name": "independent-states",
+        "digest": "526cb5f957127e4fd7869339ed035405a3d2cfcdda40dbf32104db3db1a95f0d"
+      },
+      {
+        "name": "ka-agg-33-1",
+        "digest": "111b399e3330a634f567a1856932f4ac31687d2f477d33fea2c0491ec6b72683"
+      },
+      {
+        "name": "ka-agg-33-2",
+        "digest": "87e0ae854cc449289f7806977cb3740d597e1b8c191a3f4a36a00d86843fdc0e"
+      },
+      {
+        "name": "ka-agg-33-2-contract",
+        "digest": "9c7455eee3d7a35eeb8871df561f40737fcfef05da9f47684ca03e7467132c09"
+      },
+      {
+        "name": "ka-agg-33-3",
+        "digest": "d396258f1c93915a7f1909f59df516bfd39e29ebc3940535b0aeebe1df570e87"
+      },
+      {
+        "name": "ka-agg-33-4",
+        "digest": "952cc5c03d85271c334b60fc738ddff10fc11f8e0229622679a08c1f27bab15d"
+      },
+      {
+        "name": "ka-agg-33-5",
+        "digest": "00cbd6876c0f0b04357edc4d26569552aa2eb87a5a9e85b27a079a2f5f0a295a"
+      },
+      {
+        "name": "ka-agg-33-5-residual",
+        "digest": "53bcd3b05be38dec96de889b2fe875e11e647101818d4e5aad28383e20556962"
+      },
+      {
+        "name": "ka-agg-33-6",
+        "digest": "3bfa52178105b9784662b353b5865ade2eabd8de1372ae1411dc5bf51f45ecd9"
+      },
+      {
+        "name": "ka-agg-33-6-blocked",
+        "digest": "d747d854b7131cc77c4b0ae01fe3a394439c2f42e61e1188991508b8f6b89e02"
+      },
+      {
+        "name": "ka-agg-33-7",
+        "digest": "93aecb60da84408a541dde31f67ed1d56f1d372276720c16fdd1bf7a12e77656"
+      },
+      {
+        "name": "ka-agg-33-7-covariance",
+        "digest": "de60d54514e54e56d72bada7ba935a337287b1c2653b585676dd5df778281bd9"
+      },
+      {
+        "name": "usgs-annual-base",
+        "digest": "09b3c9c94bc4ffeb1f86c69f826764b289fdc6fee11d5e00d9cc4d47037c4d4a"
+      },
+      {
+        "name": "two-steps-away",
+        "digest": "83d0c99df018ac3b5be64a3350e2f79cc94dcdfdd34519af137b98419cb9fdb4"
+      },
+      {
+        "name": "unknown-quarterly-ancestry",
+        "digest": "392803f63b5b7bc6eb52cf48de1323ec75d693eebc7b242a9d8b7ff6381144d7"
+      },
+      {
+        "name": "made-capture-mines",
+        "digest": "23f435367cfc1b31fe495a83bb3d15de3d3448a349c71e55136581afcac201d1"
+      },
+      {
+        "name": "made-capture-pa",
+        "digest": "1ab8fd7902a3cb1e149227b3cafd97cfe2b69310f6568859eb0ac0b8d717cf89"
+      },
+      {
+        "name": "made-capture-va",
+        "digest": "f602f127a2b9c7d643105e0ec9035157e1ea4f73bc7a271ff8e154da5c46beab"
+      },
+      {
+        "name": "made-adopt-mines",
+        "digest": "103d529a7b5c0b2d2bbe4a5778afe15084ab132b7a9b7a5c9ece208290e2c221"
+      },
+      {
+        "name": "made-adopt-pa",
+        "digest": "3de3814376b3a2d2f324454bad1be8ba2e0ae0340c09fce1f740e1f15e988183"
+      },
+      {
+        "name": "made-adopt-va",
+        "digest": "9f7d53d8602d798fbc6fef141485ca6dadf2b7a8ec2f7f59a9b3a90e2d690021"
+      },
+      {
+        "name": "made-stage",
+        "digest": "a990fa0e2c133adf3911d8d982fc2185d21799654d0ce5f02cfa15622efa02b4"
+      },
+      {
+        "name": "made-build",
+        "digest": "be05f37d4629b536cf0370062e71134a660bbae77f996165e33e01d8bcb72552"
+      },
+      {
+        "name": "no-adopted-files",
+        "digest": "95179e5156c603279eca188a1c071470745ddf8733c508fd701404a1fae2f34d"
+      },
+      {
+        "name": "no-corpus",
+        "digest": "37b82b259074355eafe4d799eb7b5dfa0c7991e84fbc70fcf6411454fe5fb505"
+      },
+      {
+        "name": "files-verified",
+        "digest": "a48882b92cbd357fc7662df98c790925bf4f4037a71adea72a08a766721f3a11"
+      },
+      {
+        "name": "changed-file",
+        "digest": "8b64cb112bb1d64195b5083ed640aecbad62caae762c074a939f065d174196a5"
+      },
+      {
+        "name": "missing-file",
+        "digest": "8885947284b70ae558feb511d43c4eeb082982af3dcfce16de3391d7384c18e8"
+      },
+      {
+        "name": "changed-terms",
+        "digest": "fa1e24df0cf67d955891206bfff8fb9582f459bf53524443d7ddb982db6b5f7c"
+      },
+      {
+        "name": "same-report",
+        "digest": "3bd9b1a2692f81752a18d879e3bbc1fb8c3576396e493e2ebbf77eef4b209a45"
+      },
+      {
+        "name": "dropped-row",
+        "digest": "5afb92fa9a8a6bc60d4a9e308c5e490f2d0b57e55dccea8e64773b64fd7cc441"
+      },
+      {
+        "name": "row-not-accounted-for",
+        "digest": "a55b5908c17495803042db1cb86c671de1aa92d462d1bc58dbc2c4a562d8917d"
+      },
+      {
+        "name": "report-of-another-digest",
+        "digest": "7961c2f8457af9a2115bcee8d95e1065e312b8caa8b67deb931a436dd7e2f817"
+      },
+      {
+        "name": "personal-data-left",
+        "digest": "642d79bc2304b3244882daa94927674f48621bcd4a5ce5c932b661e222fda425"
+      },
+      {
+        "name": "staged-zero",
+        "digest": "ce11a6be665f79727dc70a60fa81c6d450e87fc20b6d3258067b205d2c906ed7"
+      },
+      {
+        "name": "staged-circular",
+        "digest": "7e1321294b8b0258612e26423a01940df041e1a6a3bd5d90a21be965f8260557"
+      },
+      {
+        "name": "staged-unknown-ancestry",
+        "digest": "cbccb35196237bf92fcb3f3ccdcc324dafd2ef3e24ac4e93eb1e92eb98ec51af"
+      },
+      {
+        "name": "real-only",
+        "digest": "f251a8d5cd430ce5608b034dffa240c44de311c19d89d296f9c2845bfcb0a059"
+      },
+      {
+        "name": "real-only-synthetic-flag",
+        "digest": "74866e7be33a49970fb10aa897a0100a2f7317a87239b96f28ff9ab193f6c62c"
+      },
+      {
+        "name": "real-only-analog",
+        "digest": "06006b310273a8ec4216c339f816f8fc8691e2f19b5ef01066474111eabe837f"
+      },
+      {
+        "name": "real-only-oracle",
+        "digest": "0ef02b60380f4c95ded2fdb58179fbe7e4a513618dec68a1693da6d6d01f6022"
+      },
+      {
+        "name": "synthetic",
+        "digest": "ac8bc3c96c7fa7c5de3c3123d80a657808495af6429bb56d3b0bfa38a087cb5f"
+      },
+      {
+        "name": "corpus-audit",
+        "digest": "eb080804e8ca42ba6ba83344db22ff76e967e7ac98c73e8e820656bea201a025"
+      },
+      {
+        "name": "captured-circular",
+        "digest": "e80b8aacabefb27e22b0cabdea5487c59431b3dbd4bffc3238db4763094573be"
+      },
+      {
+        "name": "remedy",
+        "digest": "d4450f21bd5eb077415255751e70f7c4be29a3e8b3477675fbee2e5801462f5a"
+      },
+      {
+        "name": "captured-other-proof",
+        "digest": "22601372b1cabe26de8db3b39775475d5650a297ac434ccb1f56d0d259f356f1"
+      },
+      {
+        "name": "captured-zero",
+        "digest": "4937e35701d60742b64393ff56e955428f598c17f7cffdc315acb99561fe3baf"
+      },
+      {
+        "name": "captured-synthetic",
+        "digest": "4411391280b8d5095f5ade9c04ce7f071e41e6f9d0de31979f0c08c98c31e0f8"
+      },
+      {
+        "name": "captured-not-sealed",
+        "digest": "9e07094f0e8ee026a64933487b8907c1770b32554eac7abd859e6b8c89de3f53"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

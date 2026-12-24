@@ -25,6 +25,7 @@ import sys
 import tempfile
 import tomllib
 import zlib
+from collections import Counter
 from datetime import date
 from decimal import Decimal, getcontext
 from fractions import Fraction
@@ -3791,8 +3792,9 @@ def geo_04(load, digest):
 
 
 def scope_01(_load, _digest):
-    """The frozen control files say what each control must give; d1 is plan §36.7's duplicate-stage-id control. No second
-    program implements the scope check, so this stage has no oracle and claims no independent implementation."""
+    """The frozen control files say what each control must give; d1 is plan §36.7's duplicate-stage-id control, and d2 the
+    changed generated command table of BD-002. No second program implements the scope check, so this stage has no oracle
+    and claims no independent implementation."""
     cut = "cut.m0.gate_scope_01.v1"
 
     def step(name, exit_code=0, refusal=None, found="Accepted"):
@@ -3822,6 +3824,7 @@ def scope_01(_load, _digest):
             *(step(name, control["expected_exit"], control.get("expected_refusal"),
                    control.get("expected_violation", "Accepted")) for name, control in frozen.items()),
             step("d1", refusal_exits()["FQUARRY-REF-233"], "FQUARRY-REF-233", "omitted GATE-TALLY-01"),
+            step("d2", refusal_exits()["FQUARRY-REF-534"], "FQUARRY-REF-534", "MutatedUntrackedGeneratedSource"),
         ],
     }
 
@@ -4952,6 +4955,212 @@ def reader_claim(pages, words):
         return {"value": len({row[1] for row in rows}), "unit": "count", "counted": "permit", "excluded": 0, "by": None}
     return {"value": sum(row[-1] for row in rows), "unit": "source_ton_unverified", "counted": None, "excluded": 0,
             "by": None}
+
+
+def corpus_rows(text, dialect):
+    """What becomes of the lines of a made-up file (§38.4, INV-DATA-4), and the code that refuses it, if one does."""
+    header, *lines = [line.split(",") for line in text.splitlines()]
+    rows = [dict(zip(header, line)) for line in lines if len(line) == len(header)]
+    # A subtotal has no permit and says what it is. The word "Total" in a name makes none.
+    totals = [row for row in rows if row.get("PERMIT_ID") == "" and row["ROW_KIND"] == "SUBTOTAL"]
+    kept = [row for row in rows if row not in totals]
+    twins = Counter((row["PRODUCTION_TONS"], row["HOURS"], row["MINERAL"]) for row in kept if "HOURS" in row)
+    contacts = set(header) & set(dialect["pii_drop_columns"])
+    private = {part.lower() for row in rows for name in contacts for part in re.findall(r"\w{3,}", row[name])}
+    left = " ".join(row[name] for row in rows for name in header if name not in contacts).lower()
+    zero = any(row.get("STATUS_FLAG") == "SUPPRESSED" and row["TONS"] == "0" for row in rows)
+    personal = any(part in left for part in private)
+    tons = [cell for row in kept for name, cell in row.items() if name.endswith("TONS") and cell.isdigit()]
+    return {
+        "rows": len(kept), "excluded": len(totals), "quarantined": len(lines) - len(rows), "dropped": 0,
+        "subtotals": len(totals), "twins": sum(each for each in twins.values() if each > 1), "personal": 0,
+        "tons": str(sum(map(int, tons))), "unit": dialect["unit_native"],
+        "withheld": sum(cell in dialect["suppression_tokens"] for row in rows for cell in row.values()),
+    }, "FQUARRY-REF-254" if zero else "FQUARRY-REF-265" if personal else None
+
+
+def corpus_split_holds(split):
+    """Whether one set of measurements may validate the other (§38.9, KA-AGG-33)."""
+    nodes = {node["field"]: node for node in split["lineage_graph"]}
+    edges = {name: [(edge["target"], edge["role"]) for edge in node.get("edges", [])] for name, node in nodes.items()}
+
+    def ancestry(names, roles):
+        found, queue = set(), list(names)
+        while queue:
+            name = queue.pop()
+            if name not in found:
+                found.add(name)
+                queue += [target for target, role in edges[name] if role in roles]
+        return found
+
+    made_from = {"ExactArithmeticDependency", "EstimatorInput"}
+    shares = {"SharedMeasurementError", "SharedSamplingUnit", "CommonPhysicalDriver", "MetadataOnly"}
+    left, right = split["calibration_nodes"], split["holdout_nodes"]
+    purpose = split["purpose"]
+    if not all(nodes[name]["ancestry_complete"] for name in ancestry(left + right, made_from | shares)):
+        return False
+    if purpose["purpose"] == "witnessed_residual":
+        # Of Y = X + Z only Z is scored, and X is what the model had seen.
+        witness = nodes[right[0]]["residual_witness"]
+        assert set(edges[right[0]]) == {(witness[name], "ExactArithmeticDependency") for name in
+                                        ("observed_component_node", "independent_residual_node")}
+        right = [witness["independent_residual_node"]]
+    left, right = ancestry(left, made_from), ancestry(right, made_from)
+    if left & right:
+        return False
+    between = {role for here, there in ((left, right), (right, left))
+               for name in here for target, role in edges[name] if target in there}
+    one_group = {nodes[name]["measurement_group"] for name in left} & {
+        nodes[name]["measurement_group"] for name in right}
+    if "SharedSamplingUnit" in between:
+        return False
+    if "CommonPhysicalDriver" in between and not purpose.get("contract_id"):
+        return False
+    if one_group or "SharedMeasurementError" in between:
+        return bool(one_group) and purpose.get("covariance_carried") is True
+    return True
+
+
+def corpus_split(split):
+    """What a proved split says, with the digest that `fquarry-ingest`'s CONTRACT.md defines ("Split proofs")."""
+    purpose, sides = split["purpose"], (sorted(split["calibration_nodes"]), sorted(split["holdout_nodes"]))
+    proof = {"split_id": split["split_id"], "calibration_nodes": sides[0], "holdout_nodes": sides[1],
+             "purpose": purpose, "residual_score": None}
+    found = {"promoted": True, "calibration": len(sides[0]), "holdout": len(sides[1])}
+    if purpose["purpose"] == "witnessed_residual":
+        x, z, predicted = (int(purpose[name]) for name in ("x_observed", "z_actual", "z_hat"))
+        error = abs(z - predicted)
+        found["score"] = {
+            "abs_error_num": str(error), "residual_den": str(z), "full_y_den": str(x + z),
+            "residual_error_bps": int(Fraction(error, z) * 10000),
+            "full_y_understated_bps": int(Fraction(error, x + z) * 10000)}
+        [witness] = [node["residual_witness"] for node in split["lineage_graph"] if "residual_witness" in node]
+        proof |= {"residual_score": found["score"], "residual_witness": witness}
+    return found | {"proof": hashlib.sha256(jcs(proof)).hexdigest()}
+
+
+def data_03(load, _digest):
+    """The M0 exit of the corpus (BD-019.03): made-up files and splits, and the manifest of the captured sources, which
+    the script builds on the mirror's host. No second program implements these rules: no oracle."""
+    given = load("cases")
+    cut, made, captured = "cut.m0.gate_data_03.v1", given["made"], given["captured"]
+    pages, contents = made["pages"], {case["name"]: case.get("made", {}) for case in given["cases"]}
+    registry = tomllib.loads((REPO / "registries/dialects.toml").read_text())["dialects"]
+    dialects = {row["dialect_id"]: row for row in registry}
+    independent = {"purpose": "independent_physical_validation"}
+    _header, *permits = pages["pa.dep_im"]
+    twins = Counter(tuple(row[2:]) for row in permits)
+    report = {"source_id": "pa.dep_im", "dialect_id": "pa_dep_im_xlsx_v1", "rows_in": len(permits),
+              "rows_accepted": len(permits), "rows_quarantined": 0, "rows_excluded": 0, "rows_dropped": 0,
+              "structural_subtotals_tagged": 0, "pii_tokens_detected": 0,
+              "duplicate_candidates_flagged": sum(each for each in twins.values() if each > 1)}
+    sealed = {name: row["receipt"] for name, row in captured["sources"].items()}
+    assert len(sealed) == len(set(sealed.values())) == 10
+    assert all(name in dialects[row["dialect"]]["source_ids"] for name, row in captured["sources"].items())
+    corpus = {"sources": len(sealed), "synthetic": False,
+              "withheld": sum(row.get("withheld", 0) for row in captured["sources"].values()),
+              "proof": corpus_split({"split_id": "mvc-0", "purpose": independent, "lineage_graph": [],
+                                     "calibration_nodes": captured["split"]["calibration"],
+                                     "holdout_nodes": captured["split"]["holdout"]})["proof"]}
+
+    def report_refused(text):
+        """The code that refuses a report. One digest seals all its counts."""
+        said = json.loads(text)
+        seal = said.pop("quarantine_sha256")
+        conserved = said["rows_in"] == sum(said[f"rows_{name}"] for name in ("accepted", "quarantined", "excluded"))
+        if not conserved or said["rows_dropped"] or seal != hashlib.sha256(jcs(said)).hexdigest():
+            return "FQUARRY-REF-261"
+        if said["pii_tokens_detected"]:
+            return "FQUARRY-REF-265"
+        assert said == report
+        return None
+
+    def says(case, code):
+        """What the answer shows besides the reason of a refusal, after a check that `code` is the one to expect."""
+        name, content = case["name"], contents[case["name"]]
+        shows = case.get("shows") or given["asks"][case["ask"]]["shows"]
+        words = (case.get("words") or given["asks"][case["ask"]]["words"]).split()
+        source = words[words.index("--source") + 1] if "--source" in words else None
+        changes = case.get("change", {}).get("set", {})
+        if "values" in content:
+            found = reader_exposure(content["values"], content["withheld"])
+            assert found["exact"] == content["withheld"] and code == "FQUARRY-REF-252", name
+            assert case["hidden"] == [str(content["values"][row][column]) for row, column in content["withheld"]], name
+            return found
+        if shows == "split":
+            split = json.loads(contents[case["change"]["copy"].removesuffix(".json")]["json"] if changes
+                               else content["json"])
+            split |= {place[1:]: value for place, value in changes.items()}
+            assert code == (None if corpus_split_holds(split) else "FQUARRY-REF-270"), name
+            return {} if code else corpus_split(split)
+        if "/lineage_graph" in changes:
+            nodes = [[node["field"]] for node in changes["/lineage_graph"]]
+            sides = {"calibration_nodes": nodes[0], "holdout_nodes": sum(nodes[1:], [])}
+            split = {"purpose": independent, "lineage_graph": changes["/lineage_graph"]} | sides
+            assert code == "FQUARRY-REF-270" and not corpus_split_holds(split), name
+        if shows == "quarantine":
+            dialect = dialects.get(words[words.index("--dialect") + 1])
+            if not dialect:
+                assert code == "FQUARRY-REF-260", name
+                return {}
+            if words[words.index("--file") + 1].removeprefix("%/") in pages:
+                assert "--worker-bin" not in words and code == "FQUARRY-REF-531", name
+                return {}
+            text = contents[case.get("file", name)]["text"]
+            found, refused = corpus_rows(text, dialect)
+            assert refused == code and dialect["dialect_id"] in {
+                row["dialect_id"] for row in registry if source in row["source_ids"]}, name
+            return {} if code else found
+        if shows == "build" and "json" in content:
+            assert report_refused(content["json"]) == code, name
+        if code:
+            return {}
+        match shows:
+            case "dialects":
+                found = [row["dialect_id"] for row in registry if source in row["source_ids"]]
+                return {"count": len(found), "dialects": found}
+            case "capture":
+                return {"source": source, "status": "Live",
+                        "terms": hashlib.sha256(pages["terms"].encode()).hexdigest()}
+            case "adopt":
+                return {"source": source, "origin": "SyntheticFixture", "rows": len(pages[source]) - 1, "dropped": 0,
+                        "twins": report["duplicate_candidates_flagged"] if source == report["source_id"] else 0}
+            case "stage":
+                return {"staged": sorted(set(pages) - {"terms"}), "synthetic": True}
+            case "build":
+                return {"sources": len(pages) - 1, "synthetic": True}
+            case "verify":  # a file and its terms for each source
+                return {"sources": len(pages) - 1, "files": 2 * (len(pages) - 1), "changed_manifest_found": True,
+                        "changed_file_found": True, "missing_file_found": True}
+            case "audit":
+                return corpus
+        raise AssertionError(name)
+
+    def step(case):
+        code, *reason = case.get("refused", [None])
+        found = says(case, code) | {"reason": word for word in reason}
+        # Only what reads the captured manifest as it is speaks of the real corpus.
+        real = case.get("file") == "captured" or "%/captured.json" in case.get("words", "")
+        return external_step(cut, case["name"], jcs(found).decode(), code, world="Reality" if real else "Sim")
+
+    return {
+        "gate": "GATE-DATA-03",
+        "scope": "bd-019-gate-data-03-m0",
+        "roster_id": "bd-019.03.verify-bundle.v1",
+        "cut": cut,
+        "mode": "gate-data-03-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"dialects": "registries/dialects.toml", "file-builder": "tests/e2e/lib/reader_files.py",
+                    "mirror-roster": "registries/m0_week1_mirror.toml", "source-registry": "registries/sources.toml"},
+        # `evidence` names the made-up files and the captured manifest. With invented files among them it is a control
+        # as a whole. The builds are those of the shipped programs, as in `data_03_readers`.
+        "runner_inputs": ["evidence", "fquarry-build", "fquarry-ingest-build", "fquarry-mirror-build",
+                          "range-audit-build"],
+        "provenance": {"evidence": "protocol_control"},
+        "steps": list(map(step, given["cases"])),
+    }
 
 
 def data_03_readers(load, _digest):
@@ -6502,7 +6711,7 @@ INT_SLICES = {"001": slice_public_claim, "002": slice_parcel, "003": slice_corre
 
 GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
          "gate-data-01": data_01, "gate-data-02": data_02,
-         "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
+         "gate-data-03": data_03, "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
          "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01, "gate-geo-04": geo_04,
          "gate-gym-03": gym_03, "gate-haul-01": haul_01,
          "gate-ledger-03": ledger_03, "gate-lic-01": lic_01,
