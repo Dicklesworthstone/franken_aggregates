@@ -98,6 +98,8 @@ if [[ "$MODE" == here ]]; then
   MAIN="$(folder Cargo.toml)" INGEST="$(folder ingest/Cargo.toml)" LAB=release/examples/intake_schedules
   export XTASK_BIN="$MAIN/debug/xtask" FQUARRY_BIN="$MAIN/debug/fquarry" FQUARRY_VERIFY_BIN="$MAIN/debug/fquarry-verify"
   export FQUARRY_SEALER_BIN="$MAIN/debug/fquarry-sealer" FQUARRY_INGEST_BIN="$INGEST/debug/fquarry-ingest"
+  # The stores need a file system with real locks. A worker's own TMPDIR may be on a network share.
+  mkdir "$OUT/tmp" && export TMPDIR="$OUT/tmp"
   FAILED=()
   BD010_XTASK_BIN="$XTASK_BIN" BD010_FQUARRY_BIN="$FQUARRY_BIN" BD010_LAB_BIN="$MAIN/$LAB" \
     BD010_OUT_DIR="$OUT/intake" bash tests/e2e/bd-010.sh || FAILED+=(bd-010)
