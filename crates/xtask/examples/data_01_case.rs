@@ -263,7 +263,7 @@ fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-struct Data {
+pub struct Data {
     given: Given,
     /// The bytes of the source registry and its rows.
     registry: String,
@@ -271,7 +271,7 @@ struct Data {
 }
 
 impl Data {
-    fn open(tree: &Path) -> Result<Self, String> {
+    pub fn open(tree: &Path) -> Result<Self, String> {
         let registry = read(&tree.join(SOURCES))?;
         let (decoded, _) = decode_sources_registry_strict(&registry).map_err(text)?;
         let rows = decoded.sources.into_iter();

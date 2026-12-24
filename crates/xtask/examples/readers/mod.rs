@@ -165,7 +165,7 @@ struct Answered {
     stderr: Vec<u8>,
 }
 
-struct Readers<S> {
+pub struct Readers<S> {
     stage: PhantomData<S>,
     tree: PathBuf,
     archives: PathBuf,
@@ -341,7 +341,7 @@ fn reply(mut stream: &TcpStream, pages: &BTreeMap<String, Vec<u8>>) -> io::Resul
 }
 
 impl<S: Stage> Readers<S> {
-    fn open(options: Options) -> Result<Self, String> {
+    pub fn open(options: Options) -> Result<Self, String> {
         let [pins, archives]: [String; 2] = options
             .own
             .try_into()
