@@ -114,7 +114,8 @@ for step in ("unknown-verb", "above-milestone"):
     require('"FQUARRY-REF-492"' in text, f"{step}: another refusal")
     actions = [action["argv"] for action in reply["next_actions"]]
     require(["fquarry", "robot-docs", "tour"] in actions, f"{step}: next actions {actions}")
-    require(all(reply["no_claim"][flag] is False for flag in flags), f"{step}: a claim flag is not false")
+    require(flags <= reply["flags"].keys(), f"{step}: a claim flag is missing")
+    require(all(value is False for value in reply["flags"].values()), f"{step}: a claim flag is not false")
 verb = said("registered")["data"]
 require(verb["verb"]["id"] == "claim.explain", "`claim why` is another command")
 require(verb["registry"] == said("gen")["effective_digest"], "the program holds another table")
