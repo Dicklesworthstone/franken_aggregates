@@ -700,6 +700,9 @@ dispositions cannot be replaced and new opportunities cannot be invented. The ne
 is reachable through ordinary show, resolve, score and audit routes; all existing
 `PublicMonitorLaneOnly` limits remain.
 
+`forecast due --tape-dir DIR` lists each due roster row's own fields plus `disposition`. The shape is
+the same with and without a journal; `disposition` is null while no journal records one.
+
 ### Exact interval calibration
 
 `forecast score` exposes `interval_calibration` within each finite-discrete CRPS cohort.

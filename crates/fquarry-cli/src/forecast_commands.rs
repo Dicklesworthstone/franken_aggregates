@@ -28,9 +28,10 @@ use fquarry_ledger::forecast_registry::{
     BRIER_EXACT_RATIO_RULE, CRPS_DISCRETE_EXACT_RULE, DISCRETE_CALIBRATION_SCHEMA,
     DiscreteIntervalDiagnostic, EXPECTED_LANE_IDS, ForecastRegistration, ForecastRegistryError,
     ForecastTapeStore, LeadClass, MirrorSnapshotOutcome, OpportunityDisposition, OpportunityRoster,
-    PairedDiscreteCalibration, WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig, audit_roster_coverage,
-    canonical_forecast_lanes_digest, decode_commitment_strict, load_external_witness_trust_config,
-    read_bd048_tape_dir, read_witnessed_entry_dir, register_gate_fcst_03_dot_monitor,
+    OpportunityRow, PairedDiscreteCalibration, WITNESS_CONFIG_ENV_VAR, WitnessTrustConfig,
+    audit_roster_coverage, canonical_forecast_lanes_digest, decode_commitment_strict,
+    load_external_witness_trust_config, read_bd048_tape_dir, read_witnessed_entry_dir,
+    register_gate_fcst_03_dot_monitor,
 };
 use fquarry_wire::canonical::{DecodeBudget, canonicalize_jcs, from_strict_json};
 use fquarry_wire::envelope::{Envelope, NextAction, ScopeKind};
@@ -301,6 +302,30 @@ pub(crate) fn execute(
     }
 }
 
+/// One due row, in the same shape with and without a journal. `disposition` is null while no journal records one.
+#[derive(Serialize)]
+struct DueRow<'a> {
+    #[serde(flatten)]
+    row: &'a OpportunityRow,
+    disposition: Option<&'a OpportunityDisposition>,
+}
+
+fn due_rows<'a>(
+    roster: &'a OpportunityRoster,
+    lane: Option<&str>,
+    journal: Option<&'a BTreeMap<String, OpportunityDisposition>>,
+) -> Vec<DueRow<'a>> {
+    roster
+        .rows
+        .iter()
+        .filter(|row| row.due && lane.is_none_or(|lane| row.lane == lane))
+        .map(|row| DueRow {
+            row,
+            disposition: journal.and_then(|recorded| recorded.get(&row.opportunity)),
+        })
+        .collect()
+}
+
 fn handle_due(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
     let lane_filter = option(command, "lane");
     let mut env = crate::base(&command.path);
@@ -316,18 +341,7 @@ fn handle_due(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
             };
             let state = store.state();
             env.synthetic = state.roster.synthetic;
-            let rows: Vec<Value> = state
-                .roster
-                .rows
-                .iter()
-                .filter(|r| r.due && lane_filter.is_none_or(|l| r.lane == l))
-                .map(|r| {
-                    json!({
-                        "opportunity": r,
-                        "disposition": state.dispositions.get(&r.opportunity),
-                    })
-                })
-                .collect();
+            let rows = due_rows(&state.roster, lane_filter, Some(&state.dispositions));
             env.data = Some(json!({
                 "schema": "fquarry.forecast-due.v1",
                 "roster_id": state.roster.roster_id,
@@ -342,11 +356,7 @@ fn handle_due(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
 
         let (roster, digest) = load_roster_only(tape_path)?;
         env.synthetic = roster.synthetic;
-        let rows: Vec<&fquarry_ledger::forecast_registry::OpportunityRow> = roster
-            .rows
-            .iter()
-            .filter(|r| r.due && lane_filter.is_none_or(|l| r.lane == l))
-            .collect();
+        let rows = due_rows(&roster, lane_filter, None);
         env.data = Some(json!({
             "schema": "fquarry.forecast-due.v1",
             "roster_id": roster.roster_id,

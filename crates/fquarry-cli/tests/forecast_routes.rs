@@ -749,11 +749,21 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         assert_eq!(refused.exit.as_u8(), 8, "{refused:?}");
         let due = follow(refused);
         assert_eq!(due.exit.as_u8(), 0, "{due:?}");
-        let rows = due.data.unwrap()["opportunities"].clone();
-        let rows = rows.as_array().unwrap().clone();
-        assert!(rows.iter().any(|row| row["opportunity"] == "opp.bls.cli.1"));
+        let mut rows = due.data.unwrap()["opportunities"].take();
+        for row in rows.as_array_mut().unwrap() {
+            let disposition = row.as_object_mut().unwrap().remove("disposition");
+            assert!(disposition.is_some(), "{row}");
+        }
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["opportunity"] == "opp.bls.cli.1"),
+            "{rows}"
+        );
+        rows
     };
-    listed(&invoke(&unknown));
+    let without_journal = listed(&invoke(&unknown));
 
     // 1. forecast due -> exit 0 (2 due across all lanes, 1 in RL-AGG-03)
     let due = invoke(&[
@@ -805,7 +815,8 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         reg.data.as_ref().unwrap()["frozen_commitment_digest"],
         fx.commit_bls_hex
     );
-    listed(&invoke(&unknown)); // now from the tape's journal
+    // Now from the tape's journal: the same rows in the same shape.
+    assert_eq!(listed(&invoke(&unknown)), without_journal);
 
     let pending_score = invoke(&[
         "forecast",
