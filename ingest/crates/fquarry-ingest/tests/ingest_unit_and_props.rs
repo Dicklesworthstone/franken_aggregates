@@ -1,7 +1,7 @@
 //! Comprehensive unit, known-answer (`KA-AGG-33`), negative-control, and property tests for
 //! `fquarry-ingest` (`BD-019.03`, `GATE-DATA-01`, `GATE-DATA-03`, `INV-DATA-3..6`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::process::Command;
 
@@ -13,18 +13,20 @@ use fquarry_ingest::corpus::{
 use fquarry_ingest::dialect::DialectRegistryFile;
 use fquarry_ingest::lineage::{SplitEvaluationPurpose, prove_lineage_split};
 use fquarry_ingest::quarantine::{
-    AbsenceReason, CellValue, OLE2_BIFF8_MAGIC, QuarantineOptions, RowDisposition,
-    check_no_suppression_margin_reconstruction, quarantine_bytes,
+    AbsenceReason, CellValue, OLE2_BIFF8_MAGIC, QuarantineOptions, QuarantineOutcome,
+    RowDisposition, check_no_suppression_margin_reconstruction, quarantine_bytes,
 };
 use fquarry_ingest::{
     FQUARRY_REF_251, FQUARRY_REF_252, FQUARRY_REF_254, FQUARRY_REF_259, FQUARRY_REF_260,
     FQUARRY_REF_261, FQUARRY_REF_265, FQUARRY_REF_267, FQUARRY_REF_270, sha256_wire_digest,
 };
 use fquarry_mirror::{
-    AdmittedSnapshot, Digest as MirrorDigest, ExecutionPrincipal, MirrorCas, MirrorConfig,
-    MirrorFailure, MirrorOutcome, MirrorReceipt, NON_WEEK1_MVC0_EXCLUDED_IDS,
+    AdmittedSnapshot, Digest as MirrorDigest, ExecutionPrincipal, LicenceTier, MirrorCas,
+    MirrorConfig, MirrorFailure, MirrorOutcome, MirrorReceipt, MirrorRoster,
+    NON_WEEK1_MVC0_EXCLUDED_IDS,
 };
 use fquarry_wire::WireDigest;
+use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::corpus::{
     ArtifactOriginWire, CompiledSourceRef, CorpusTier, LineageEdgeWire, LineageRoleWire,
     MeasurementLineageWire, ResidualWitnessWire, decode_corpus_manifest_strict,
@@ -35,6 +37,8 @@ use tempfile::TempDir;
 
 const DIALECTS_TOML: &str = include_str!("../../../../registries/dialects.toml");
 const SOURCES_TOML: &str = include_str!("../../../../registries/sources.toml");
+const NON_WEEK1_ROSTER_TOML: &str =
+    include_str!("../../../../registries/mvc0_non_week1_mirror.toml");
 
 fn digest_of(label: &str) -> WireDigest {
     sha256_wire_digest(label.as_bytes())
@@ -69,6 +73,89 @@ fn golden_dialects_toml_strict_decode_and_unregistered_refusal() {
     let (_, d2) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
     assert_eq!(d1, d2);
     assert!(reg.dialects.len() >= 15);
+
+    // Source, encoding, native unit, basis, CRS, subtotal rule; then the personal columns that are dropped.
+    // MSHA files are latin-1 (E725), USGS prints metric tons, Pennsylvania's subtotals have no permit number, and
+    // ATRI's report has a table per mile and one per hour (E675, E679).
+    let golden: [([&str; 6], &[&str]); 5] = [
+        (
+            [
+                "msha.mines",
+                "latin-1",
+                "hours",
+                "reported_administrative",
+                "EPSG:4326",
+                "none",
+            ],
+            &[],
+        ),
+        (
+            [
+                "usgs.mis_conagg",
+                "utf-8",
+                "mt",
+                "published_series_metric_tons",
+                "none",
+                "structural_summary_section",
+            ],
+            &[],
+        ),
+        (
+            [
+                "pa.dep_im",
+                "utf-8",
+                "source_ton_unverified",
+                "native_publisher_source_tons",
+                "none",
+                "structural_blank_permit_and_summary_marker",
+            ],
+            &[],
+        ),
+        (
+            [
+                "co.parcels",
+                "utf-8",
+                "count",
+                "parcel_cadastral_attribute",
+                "EPSG:4326",
+                "none",
+            ],
+            &[
+                "OWNER_NAME",
+                "OWNER_ADDR",
+                "MAIL_ADDR",
+                "MAILING_ADDRESS",
+                "TAXPAYER_NAME",
+            ],
+        ),
+        (
+            [
+                "atri.costs",
+                "utf-8",
+                "column_defined",
+                "trucking_marginal_operating_cost_facts",
+                "none",
+                "none",
+            ],
+            &[],
+        ),
+    ];
+    for (expected, personal) in golden {
+        let [row] = reg.list_for_source(Some(expected[0]))[..] else {
+            panic!("`{}` has no single dialect", expected[0]);
+        };
+        let found = [
+            expected[0],
+            row.encoding.as_str(),
+            row.unit_native.as_str(),
+            row.mass_price_basis.as_str(),
+            row.crs.as_str(),
+            row.subtotal_rule.as_str(),
+        ];
+        assert_eq!(found, expected);
+        assert_eq!(row.pii_drop_columns, personal, "{}", expected[0]);
+    }
+
     assert!(
         reg.require_dialect("msha_pipe_zip_v1", "msha.mines")
             .is_ok()
@@ -84,7 +171,7 @@ fn golden_dialects_toml_strict_decode_and_unregistered_refusal() {
             .is_ok()
     );
     assert!(
-        reg.require_dialect("iowa_dot_t203_html_v1", "ia.dot_t203")
+        reg.require_dialect("iowa_dot_t203_pdf_v1", "ia.dot_t203")
             .is_ok()
     );
     assert!(
@@ -111,6 +198,66 @@ fn golden_dialects_toml_strict_decode_and_unregistered_refusal() {
     let err = DialectRegistryFile::decode_strict(&bad_subtotal).unwrap_err();
     assert_eq!(err.code, FQUARRY_REF_260);
     assert_eq!(err.exit_code, 3);
+}
+
+/// The texts are written out here, so that a renamed role or field shows up as a change of the format.
+#[test]
+fn lineage_edges_and_measurements_keep_their_wire_form() {
+    let budget = DecodeBudget::standard();
+    let witness = "ab".repeat(32);
+    let roles = [
+        LineageRoleWire::ExactArithmeticDependency,
+        LineageRoleWire::EstimatorInput,
+        LineageRoleWire::SharedMeasurementError,
+        LineageRoleWire::SharedSamplingUnit,
+        LineageRoleWire::CommonPhysicalDriver,
+        LineageRoleWire::MetadataOnly,
+    ];
+    let names = [
+        "ExactArithmeticDependency",
+        "EstimatorInput",
+        "SharedMeasurementError",
+        "SharedSamplingUnit",
+        "CommonPhysicalDriver",
+        "MetadataOnly",
+    ];
+    for (role, name) in roles.into_iter().zip(names) {
+        let text = format!(r#"{{"role":"{name}","target":"msha.hours","witness":"{witness}"}}"#);
+        let edge = LineageEdgeWire {
+            target: "msha.hours".into(),
+            role,
+            witness: Some(WireDigest::parse_hex(&witness).unwrap()),
+        };
+        let (read, canonical) =
+            from_strict_json::<LineageEdgeWire>(text.as_bytes(), budget).unwrap();
+        assert_eq!((&read, canonical.as_slice()), (&edge, text.as_bytes()));
+        assert_eq!(to_jcs_bytes(&edge, budget).unwrap(), text.as_bytes());
+    }
+
+    let text = concat!(
+        r#"{"ancestry_complete":false,"edges":[{"role":"EstimatorInput","target":"msha.hours"}],"#,
+        r#""field":"usgs.quarterly","measurement_group":"g"}"#
+    );
+    let measured = node(
+        "usgs.quarterly",
+        Some("g"),
+        vec![("msha.hours", LineageRoleWire::EstimatorInput)],
+        false,
+    );
+    let (read, _) = from_strict_json::<MeasurementLineageWire>(text.as_bytes(), budget).unwrap();
+    assert_eq!(read, measured);
+    assert_eq!(to_jcs_bytes(&measured, budget).unwrap(), text.as_bytes());
+
+    // An unknown role or field is refused, and so is a node that does not say whether its ancestry is complete.
+    for (from, to) in [
+        ("EstimatorInput", "Estimator"),
+        (r#""target":"#, r#""weight":"1","target":"#),
+        (r#""ancestry_complete":false,"#, ""),
+    ] {
+        let changed = text.replace(from, to);
+        assert_ne!(changed, text);
+        assert!(from_strict_json::<MeasurementLineageWire>(changed.as_bytes(), budget).is_err());
+    }
 }
 
 #[test]
@@ -414,9 +561,41 @@ TX-991,Wise,Margaret Henderson,104 Elm St,Tract leased from Margaret Henderson e
 
 #[test]
 fn cas_adoption_from_mirror_perturb_check_and_non_week1_sources() {
-    // Non-Week-1 MVC-0 sources are excluded from Week-1 frozen roster, yet adoptable via mirror.
-    for sid in ["sc.scdot_qpl2", "ia.dot_t203", "atri.costs"] {
-        assert!(NON_WEEK1_MVC0_EXCLUDED_IDS.contains(&sid));
+    // The MVC-0 sources that the Week-1 rosters leave out have a roster of their own. Each has one row in the source
+    // registry, which says the same as the roster, and its dialect is registered for it.
+    let roster = MirrorRoster::from_toml_bytes(NON_WEEK1_ROSTER_TOML.as_bytes())
+        .unwrap()
+        .roster;
+    let listed = roster.sources.iter().map(|entry| entry.source_id.as_str());
+    assert!(listed.eq(NON_WEEK1_MVC0_EXCLUDED_IDS));
+    let registry: toml::Value = toml::from_str(SOURCES_TOML).unwrap();
+    let (dialects, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
+    for entry in &roster.sources {
+        let rows: Vec<&toml::Value> = registry["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["source_id"].as_str() == Some(&entry.source_id))
+            .collect();
+        let [row] = rows[..] else {
+            panic!("`{}` has {} rows", entry.source_id, rows.len());
+        };
+        let said = |key: &str| row[key].as_str().unwrap();
+        assert_eq!(said("canonical_url"), entry.canonical_url);
+        assert_eq!(said("terms_url"), entry.terms_url);
+        assert_eq!(said("health_body_canary"), entry.health_body_canary);
+        assert_eq!(said("dialect_id"), entry.dialect_id);
+        assert_eq!(
+            row["licence"]["tier"].as_str(),
+            Some("T3IsolatedOrFactsOnly")
+        );
+        assert!(matches!(
+            entry.licence,
+            LicenceTier::T3IsolatedOrFactsOnly { .. }
+        ));
+        dialects
+            .require_dialect(&entry.dialect_id, &entry.source_id)
+            .unwrap();
     }
 
     let tmp_mirror = TempDir::new().unwrap();
@@ -981,118 +1160,312 @@ fn mvc0_corpus_compile_audit_and_synthetic_partition() {
     }
 }
 
+/// The three state dialects as delimited text: the ids, the separator, the header, one line of each kind and the
+/// columns with free text. `{n}` is the number of the line, `{name}` a name and `{tons}` a figure or a mark.
+#[derive(Clone, Debug)]
+struct StateTable {
+    dialect_id: &'static str,
+    source_id: &'static str,
+    separator: char,
+    header: &'static str,
+    permit: &'static str,
+    subtotal: &'static str,
+    names: [&'static str; 2],
+}
+
+static STATE_TABLES: [StateTable; 3] = [
+    StateTable {
+        dialect_id: "pa_dep_im_xlsx_v1",
+        source_id: "pa.dep_im",
+        separator: ',',
+        header: "ROW_KIND|PERMIT_ID|OPERATOR_NAME|MINE_NAME|PRODUCTION_TONS|HOURS",
+        permit: "PERMIT|P-{n}|{name}|Pit {n}|{tons}|100",
+        subtotal: "SUBTOTAL||{name}||{tons}|100",
+        names: ["OPERATOR_NAME", "MINE_NAME"],
+    },
+    StateTable {
+        dialect_id: "va_dmm_xls_biff8_v1",
+        source_id: "va.dmm",
+        separator: '\t',
+        header: "ROW_KIND|PERMIT_NO|COMPANY|MINE_NAME|SOURCE_TONS|HOURS",
+        permit: "PERMIT|V-{n}|{name}|Pit {n}|{tons}|100",
+        subtotal: "SUMMARY||{name}||{tons}|100",
+        names: ["COMPANY", "MINE_NAME"],
+    },
+    StateTable {
+        dialect_id: "ok_dom_pdf_v1",
+        source_id: "ok.dom",
+        separator: ',',
+        header: "ROW_KIND|PERMIT_ID|OPERATOR|COUNTY|TONS|HOURS",
+        permit: "PERMIT|O-{n}|{name}|County {n}|{tons}|100",
+        subtotal: "COUNTY_MARGIN||{name}|County {n}|{tons}|100",
+        names: ["OPERATOR", "COUNTY"],
+    },
+];
+
+impl StateTable {
+    fn quarantine(&self, lines: &[String]) -> QuarantineOutcome {
+        let (registry, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
+        let dialect = registry
+            .require_dialect(self.dialect_id, self.source_id)
+            .unwrap();
+        let mut text = String::from(self.header);
+        for line in lines {
+            text.push('\n');
+            text.push_str(line);
+        }
+        text.push('\n');
+        let text = text.replace('|', &self.separator.to_string());
+        quarantine_bytes(
+            self.source_id,
+            dialect,
+            text.as_bytes(),
+            &QuarantineOptions::default(),
+        )
+        .unwrap()
+    }
+}
+
+/// What a set of nodes grows to along the edges of some roles. A name without a node is in it, too.
+fn grown(
+    graph: &[MeasurementLineageWire],
+    start: &BTreeSet<String>,
+    follow: impl Fn(LineageRoleWire) -> bool,
+) -> BTreeSet<String> {
+    let mut set = start.clone();
+    loop {
+        let before = set.len();
+        for node in graph {
+            if set.contains(&node.field) {
+                let targets = node.edges.iter().filter(|edge| follow(edge.role));
+                set.extend(targets.map(|edge| edge.target.clone()));
+            }
+        }
+        if set.len() == before {
+            return set;
+        }
+    }
+}
+
+/// A judge of an independent split that shares no code and no traversal with `prove_lineage_split`.
+fn is_apart(
+    graph: &[MeasurementLineageWire],
+    calibration: &BTreeSet<String>,
+    holdout: &BTreeSet<String>,
+) -> bool {
+    use LineageRoleWire::{EstimatorInput, ExactArithmeticDependency, MetadataOnly};
+    let derives = |role| matches!(role, ExactArithmeticDependency | EstimatorInput);
+    let find = |name: &String| graph.iter().find(|node| node.field == *name);
+
+    // Every ancestor is there and is known to be complete.
+    let everything = grown(graph, &(calibration | holdout), |_| true);
+    if !everything
+        .iter()
+        .all(|name| find(name).is_some_and(|node| node.ancestry_complete))
+    {
+        return false;
+    }
+    // Take away what derives from nothing that is left. A circle is what never goes.
+    let mut left = everything;
+    loop {
+        let settled: BTreeSet<String> = left
+            .iter()
+            .filter(|name| {
+                let mut edges = find(name).unwrap().edges.iter();
+                !edges.any(|edge| derives(edge.role) && left.contains(&edge.target))
+            })
+            .cloned()
+            .collect();
+        if settled.is_empty() {
+            break;
+        }
+        left = &left - &settled;
+    }
+    if !left.is_empty() {
+        return false;
+    }
+    // Neither side has a node or a group of the other, and no relation but a plain join connects them.
+    let sides = [calibration, holdout].map(|side| grown(graph, side, derives));
+    let groups = sides.each_ref().map(|side| {
+        let groups = side
+            .iter()
+            .filter_map(|name| find(name)?.measurement_group.clone());
+        groups.collect::<BTreeSet<_>>()
+    });
+    // What each side touches by a role, its own nodes included.
+    let touched = |side: &BTreeSet<String>, role| {
+        let edges = side.iter().flat_map(|name| &find(name).unwrap().edges);
+        edges
+            .filter(|edge| edge.role == role)
+            .map(|edge| edge.target.clone())
+            .collect::<BTreeSet<_>>()
+    };
+    sides[0].is_disjoint(&sides[1])
+        && groups[0].is_disjoint(&groups[1])
+        && LINEAGE_ROLES
+            .into_iter()
+            .filter(|role| !derives(*role) && *role != MetadataOnly)
+            .all(|role| {
+                let [ours, theirs] = sides.each_ref().map(|side| touched(side, role));
+                ours.is_disjoint(&theirs)
+                    && ours.is_disjoint(&sides[1])
+                    && theirs.is_disjoint(&sides[0])
+            })
+}
+
+const LINEAGE_ROLES: [LineageRoleWire; 6] = [
+    LineageRoleWire::ExactArithmeticDependency,
+    LineageRoleWire::EstimatorInput,
+    LineageRoleWire::SharedMeasurementError,
+    LineageRoleWire::SharedSamplingUnit,
+    LineageRoleWire::CommonPhysicalDriver,
+    LineageRoleWire::MetadataOnly,
+];
+
+/// A graph of 1 to 200 nodes, and the nodes on each side of a split. Few of its nodes are incomplete or in a group
+/// with others and few of its edges lead nowhere, so that many of the splits hold.
+fn lineage_split() -> impl Strategy<Value = (Vec<MeasurementLineageWire>, [BTreeSet<String>; 2])> {
+    let sizes = prop_oneof![3 => 1usize..=12, 1 => 13usize..=200];
+    sizes.prop_flat_map(|n| {
+        let node = (
+            prop::bool::weighted(0.02),
+            prop_oneof![9 => Just(None), 1 => (0..n).prop_map(Some)],
+        );
+        let edge = (0..n, 0..n + n.div_ceil(20), 0usize..6);
+        (
+            prop::collection::vec(node, n),
+            prop::collection::vec(edge, 0..=n),
+            prop::collection::btree_set(0..n, 1..=n.min(3)),
+            prop::collection::btree_set(0..n, 1..=n.min(3)),
+        )
+            .prop_map(|(nodes, edges, calibration, holdout)| {
+                let mut graph: Vec<MeasurementLineageWire> = nodes
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, (incomplete, group))| MeasurementLineageWire {
+                        field: format!("n{at}"),
+                        measurement_group: group.map(|group| format!("group {group}")),
+                        edges: Vec::new(),
+                        residual_witness: None,
+                        ancestry_complete: !incomplete,
+                    })
+                    .collect();
+                for (from, to, role) in edges {
+                    graph[from].edges.push(LineageEdgeWire {
+                        target: format!("n{to}"),
+                        role: LINEAGE_ROLES[role],
+                        witness: None,
+                    });
+                }
+                let sides = [calibration, holdout]
+                    .map(|side| side.iter().map(|at| format!("n{at}")).collect());
+                (graph, sides)
+            })
+    })
+}
+
 proptest! {
-    /// Property (a): for any generated file conforming to a registered dialect (with random
-    /// subtotals, duplicate candidates, free text, and suppressed cells), rows_dropped == 0
-    /// and rows_in == accepted + quarantined + excluded.
+    /// Property (a): a file of a registered dialect loses no row, and each row ends where its kind belongs. A permit
+    /// is accepted, also with a withheld figure, a subtotal is set apart, and a line with other cells is quarantined.
+    /// Permits with the same tons and hours are flagged, and all of them stay.
     #[test]
     fn prop_quarantine_row_conservation(
-        rows in prop::collection::vec((0u8..4u8, 1u32..50_000u32, "[A-Za-z0-9 ]{3,20}"), 0..120),
+        table in prop::sample::select(&STATE_TABLES[..]),
+        // A name of three characters or more is never one of the marks for a withheld figure.
+        rows in prop_oneof![
+            19 => prop::collection::vec((0u8..5, 1u32..50_000, "[A-Za-z0-9]{3}[A-Za-z0-9 ]{0,17}"), 0..=120),
+            1 => prop::collection::vec((0u8..5, 1u32..50_000, "[A-Za-z0-9]{3}[A-Za-z0-9 ]{0,17}"), 0..=10_000),
+        ],
     ) {
-        let (reg, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
-        let pa = reg.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im").unwrap();
-        let mut csv = String::from("ROW_KIND,PERMIT_ID,OPERATOR_NAME,MINERAL,PRODUCTION_TONS,HOURS\n");
-        for (idx, (kind, tons, name)) in rows.iter().enumerate() {
-            match kind {
-                0 => csv.push_str(&format!("PERMIT,P-{idx},{name},Stone,{tons},100\n")),
-                1 => csv.push_str(&format!("SUBTOTAL,,SUMMARY_{idx},Stone,{tons},100\n")),
-                2 => csv.push_str(&format!("PERMIT,P-{idx},{name},Stone,W,100\n")),
-                _ => csv.push_str(&format!("MALFORMED_LINE_{idx}\n")),
+        let (mut of_kind, mut same_tons) = ([0u64; 5], BTreeMap::<u32, u64>::new());
+        let mut lines = Vec::new();
+        for (at, (kind, tons, name)) in rows.iter().enumerate() {
+            of_kind[usize::from(*kind)] += 1;
+            let (line, tons) = match kind {
+                0 => (table.permit, tons.to_string()),
+                1 => (table.permit, "W".to_owned()),
+                2 => (table.subtotal, tons.to_string()),
+                3 => ("a line with one cell and {name}", String::new()),
+                // One of three figures, so that many are alike.
+                _ => (table.permit, (tons % 3 + 1).to_string()),
+            };
+            if matches!(kind, 0 | 4) {
+                *same_tons.entry(tons.parse().unwrap()).or_default() += 1;
             }
+            let line = line.replace("{n}", &at.to_string()).replace("{tons}", &tons);
+            lines.push(line.replace("{name}", name));
         }
-        let out = quarantine_bytes("pa.dep_im", pa, csv.as_bytes(), &QuarantineOptions::default()).unwrap();
+        let [permits, withheld, subtotals, malformed, alike] = of_kind;
+        let out = table.quarantine(&lines);
         prop_assert_eq!(out.report.rows_dropped, 0);
         prop_assert_eq!(out.report.rows_in, rows.len() as u64);
+        prop_assert_eq!(out.report.rows_accepted, permits + withheld + alike);
+        prop_assert_eq!(out.report.rows_excluded, subtotals);
+        prop_assert_eq!(out.report.rows_quarantined, malformed);
         prop_assert!(out.report.conserves_rows());
+        prop_assert_eq!(out.accepted_rows.len() as u64, permits + withheld + alike);
+        prop_assert_eq!(out.suppressed_cells_count, withheld);
+        let twins: u64 = same_tons.into_values().filter(|count| *count > 1).sum();
+        prop_assert_eq!(out.report.duplicate_candidates_flagged, twins);
     }
 
-    /// Property (b): any row containing the substring "total" in a non-subtotal operator/mine
-    /// name position is NEVER dropped or tagged as a structural subtotal.
+    /// Property (b): "total" in a name, in any spelling and in either column with names, makes no subtotal of a permit.
     #[test]
     fn prop_total_substring_in_name_never_tagged_subtotal(
-        prefix in "[A-Za-z]{1,8}",
-        suffix in "[A-Za-z]{1,8}",
-        tons in 1u64..1_000_000u64,
+        table in prop::sample::select(&STATE_TABLES[..]),
+        column in 0usize..2,
+        before in "[A-Za-z ]{0,8}",
+        word in "[Tt][Oo][Tt][Aa][Ll]",
+        after in "[A-Za-z ]{0,8}",
+        tons in 1u64..1_000_000,
     ) {
-        let (reg, _) = DialectRegistryFile::decode_strict(DIALECTS_TOML).unwrap();
-        let pa = reg.require_dialect("pa_dep_im_xlsx_v1", "pa.dep_im").unwrap();
-        let csv = format!(
-            "ROW_KIND,PERMIT_ID,OPERATOR_NAME,MINERAL,PRODUCTION_TONS,HOURS\n\
-             PERMIT,PA-999,{prefix} Total {suffix} Corp,Slag,{tons},500\n"
-        );
-        let out = quarantine_bytes("pa.dep_im", pa, csv.as_bytes(), &QuarantineOptions::default()).unwrap();
+        let name = format!("{before}{word}{after}").trim().to_owned();
+        let column = table.names[column];
+        let at = table.header.split('|').position(|each| each == column).unwrap();
+        let permit = table.permit.replace("{n}", "1").replace("{tons}", &tons.to_string());
+        let mut cells: Vec<&str> = permit.split('|').collect();
+        cells[at] = &name;
+        let out = table.quarantine(&[cells.join("|")]);
         prop_assert_eq!(out.report.rows_accepted, 1);
+        prop_assert_eq!(out.report.rows_excluded, 0);
         prop_assert_eq!(out.report.structural_subtotals_tagged, 0);
         prop_assert_eq!(out.report.rows_dropped, 0);
+        let kept = match &out.accepted_rows[0].cells[column] {
+            CellValue::Text { value } => value.as_untrusted().to_owned(),
+            other => panic!("{column} is {other:?}"),
+        };
+        prop_assert_eq!(kept, name);
     }
 
-    /// Property (c): for generated lineage graphs (up to 40 nodes, all 6 LineageRoles, cycles
-    /// allowed), a split is promoted only when no strict circular path connects splits, no cycle
-    /// exists, and every reachable ancestor is complete; otherwise REF-270 names a node or path.
+    /// Property (c): a split is promoted if and only if another judge finds the two sides apart, and a refusal names
+    /// a node of the graph. The graphs have up to 200 nodes, all six roles, circles and ancestors that are not there.
     #[test]
-    fn prop_lineage_graph_soundness(
-        n_nodes in 2usize..=25usize,
-        edges_raw in prop::collection::vec((0usize..25usize, 0usize..25usize, 0u8..6u8), 0..40),
-        incomplete_mask in prop::collection::vec(any::<bool>(), 25..=25),
-    ) {
-        let roles = [
-            LineageRoleWire::ExactArithmeticDependency,
-            LineageRoleWire::EstimatorInput,
-            LineageRoleWire::SharedMeasurementError,
-            LineageRoleWire::SharedSamplingUnit,
-            LineageRoleWire::CommonPhysicalDriver,
-            LineageRoleWire::MetadataOnly,
-        ];
-        let mut graph: Vec<MeasurementLineageWire> = (0..n_nodes)
-            .map(|i| MeasurementLineageWire {
-                field: format!("n{i}"),
-                measurement_group: Some(format!("g{i}")),
-                edges: Vec::new(),
-                residual_witness: None,
-                ancestry_complete: !incomplete_mask[i],
-            })
-            .collect();
-        for (u, v, r) in edges_raw {
-            let src = u % n_nodes;
-            let dst = v % n_nodes;
-            if src != dst {
-                graph[src].edges.push(LineageEdgeWire {
-                    target: format!("n{dst}"),
-                    role: roles[(r % 6) as usize],
-                    witness: None,
-                });
-            }
-        }
-        let cal = vec!["n0".to_owned()];
-        let hold = vec![format!("n{}", n_nodes - 1)];
-        let res = prove_lineage_split(
+    fn prop_lineage_graph_soundness((graph, [calibration, holdout]) in lineage_split()) {
+        let proved = prove_lineage_split(
             "prop-split",
             &graph,
-            &cal,
-            &hold,
+            &calibration.iter().cloned().collect::<Vec<_>>(),
+            &holdout.iter().cloned().collect::<Vec<_>>(),
             &SplitEvaluationPurpose::IndependentPhysicalValidation,
         );
-        match res {
-            Ok(proof) => {
-                // Verify both endpoints are complete and no direct strict circular edge connects them.
-                prop_assert!(graph[0].ancestry_complete);
-                prop_assert!(graph[n_nodes - 1].ancestry_complete);
-                prop_assert!(proof.promoted);
-            }
+        prop_assert_eq!(proved.is_ok(), is_apart(&graph, &calibration, &holdout), "{:?}", proved);
+        match proved {
+            Ok(proof) => prop_assert!(proof.promoted),
             Err(err) => {
                 prop_assert_eq!(err.code, FQUARRY_REF_270);
                 prop_assert_eq!(err.exit_code, 3);
-                prop_assert!(!err.message.is_empty());
+                let named = graph.iter().any(|node| err.message.contains(&node.field));
+                prop_assert!(named, "{}", err.message);
             }
         }
     }
 
-    /// Property (d): for any Y = X + Z with X in [0, 10^6], Z in [1, 10^6], Z_hat in [0, 2Z],
-    /// witnessed residual score gives exact |Z - Z_hat| / Z while full-Y score refuses REF-270.
+    /// Property (d): for any Y = X + Z with X and Z in [0, 10^6] and Z_hat in [0, 2Z], the witnessed residual has the
+    /// error |Z - Z_hat| / Z, a Z of zero has none, and a score of the full Y is refused.
     #[test]
     fn prop_witnessed_residual_exact_error_and_full_y_refused(
         x in 0i128..=1_000_000i128,
-        z in 1i128..=1_000_000i128,
+        z in prop_oneof![1 => Just(0i128), 20 => 1i128..=1_000_000],
         z_hat_frac in 0u128..=2_000_000u128,
     ) {
         let z_hat = ((z_hat_frac % ((2 * z as u128) + 1)) as i128).min(2 * z);
@@ -1130,7 +1503,7 @@ proptest! {
         prop_assert_eq!(full_err.code, FQUARRY_REF_270);
 
         // Witnessed residual succeeds with exact numerator |Z - Z_hat| and denominator Z.
-        let ok = prove_lineage_split(
+        let scored = prove_lineage_split(
             "prop-res",
             &g,
             &["x".into()],
@@ -1141,32 +1514,41 @@ proptest! {
                 z_actual: z,
                 z_hat,
             },
-        )
-        .unwrap();
-        let sc = ok.residual_score.unwrap();
+        );
+        if z == 0 {
+            prop_assert_eq!(scored.unwrap_err().code, FQUARRY_REF_270);
+            return Ok(());
+        }
+        let sc = scored.unwrap().residual_score.unwrap();
         prop_assert_eq!(sc.abs_error_num, z.abs_diff(z_hat));
         prop_assert_eq!(sc.residual_den, z as u128);
         prop_assert_eq!(sc.full_y_den, (x + z) as u128);
     }
 
-    /// Property (e): any single-byte mutation at any offset of any adopted blob gives REF-267.
+    /// Property (e): any single-byte mutation at any offset of any adopted blob, payload or terms, gives REF-267.
     #[test]
     fn prop_single_byte_tamper_always_refuses_267(
         payload in prop::collection::vec(any::<u8>(), 1..256),
+        terms in prop::collection::vec(any::<u8>(), 1..256),
+        in_terms in any::<bool>(),
         flip_idx in 0usize..256usize,
         xor_mask in 1u8..=255u8,
     ) {
         let tmp = TempDir::new().unwrap();
         let cas = AdoptedCasStore::open(tmp.path()).unwrap();
-        let terms = b"terms-v1";
         let c_dig = sha256_wire_digest(&payload);
-        let t_dig = sha256_wire_digest(terms);
-        cas.adopt_verified_bytes("src.prop", "2026", "Live", &payload, c_dig.as_str(), terms, t_dig.as_str()).unwrap();
+        let t_dig = sha256_wire_digest(&terms);
+        cas.adopt_verified_bytes("src.prop", "2026", "Live", &payload, c_dig.as_str(), &terms, t_dig.as_str()).unwrap();
+        prop_assert!(cas.read_verified("src.prop", &c_dig, &t_dig).is_ok());
 
-        let mut mutated = payload.clone();
+        let (mut mutated, stored) = if in_terms {
+            (terms, cas.terms_path(&t_dig))
+        } else {
+            (payload, cas.object_path(&c_dig))
+        };
         let idx = flip_idx % mutated.len();
         mutated[idx] ^= xor_mask;
-        fs::write(cas.object_path(&c_dig), &mutated).unwrap();
+        fs::write(stored, &mutated).unwrap();
 
         let err = cas.read_verified("src.prop", &c_dig, &t_dig).unwrap_err();
         prop_assert_eq!(err.code, FQUARRY_REF_267);

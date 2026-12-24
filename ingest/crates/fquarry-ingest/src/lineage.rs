@@ -616,24 +616,26 @@ fn check_cross_split_roles(
     let cal_closure = collect_strict_ancestors(nodes, cal_set);
     let hold_closure = collect_strict_ancestors(nodes, hold_set);
 
-    let mut cal_groups: BTreeSet<&str> = BTreeSet::new();
-    let mut hold_groups: BTreeSet<&str> = BTreeSet::new();
+    // Each group with one of its nodes, which a refusal names.
+    let mut cal_groups: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut hold_groups: BTreeMap<&str, &str> = BTreeMap::new();
     for c in &cal_closure {
         if let Some(g) = nodes.get(c).and_then(|n| n.measurement_group.as_deref()) {
-            cal_groups.insert(g);
+            cal_groups.insert(g, c);
         }
     }
     for h in &hold_closure {
         if let Some(g) = nodes.get(h).and_then(|n| n.measurement_group.as_deref()) {
-            hold_groups.insert(g);
+            hold_groups.insert(g, h);
         }
     }
 
     // Inspect all directed edges crossing between `cal_closure` and `hold_closure` in either
     // direction, PLUS shared non-strict targets reached from both closures (2-hop diamonds).
-    let mut saw_common_driver = false;
-    let mut saw_shared_sampling = false;
-    let mut saw_shared_error = false;
+    // The first that is found of each role is kept, for the refusal to name it.
+    let mut common_driver: Option<String> = None;
+    let mut shared_sampling: Option<String> = None;
+    let mut shared_error: Option<String> = None;
     let mut saw_metadata_only = false;
 
     let mut cal_common_targets: BTreeSet<&str> = BTreeSet::new();
@@ -678,6 +680,7 @@ fn check_cross_split_roles(
                     if !dst_closure.contains(target) {
                         continue;
                     }
+                    let crossing = || format!("`{src}` -> `{target}`");
                     match edge.role {
                         LineageRoleWire::ExactArithmeticDependency
                         | LineageRoleWire::EstimatorInput => {
@@ -690,13 +693,13 @@ fn check_cross_split_roles(
                             ));
                         }
                         LineageRoleWire::CommonPhysicalDriver => {
-                            saw_common_driver = true;
+                            common_driver.get_or_insert_with(crossing);
                         }
                         LineageRoleWire::SharedSamplingUnit => {
-                            saw_shared_sampling = true;
+                            shared_sampling.get_or_insert_with(crossing);
                         }
                         LineageRoleWire::SharedMeasurementError => {
-                            saw_shared_error = true;
+                            shared_error.get_or_insert_with(crossing);
                         }
                         LineageRoleWire::MetadataOnly => {
                             saw_metadata_only = true;
@@ -707,32 +710,32 @@ fn check_cross_split_roles(
         }
     }
 
-    if cal_common_targets
-        .intersection(&hold_common_targets)
-        .next()
-        .is_some()
-    {
-        saw_common_driver = true;
-    }
-    if cal_sampling_targets
-        .intersection(&hold_sampling_targets)
-        .next()
-        .is_some()
-    {
-        saw_shared_sampling = true;
-    }
-    if cal_error_targets
-        .intersection(&hold_error_targets)
-        .next()
-        .is_some()
-    {
-        saw_shared_error = true;
+    for (found, cal_targets, hold_targets) in [
+        (
+            &mut common_driver,
+            &cal_common_targets,
+            &hold_common_targets,
+        ),
+        (
+            &mut shared_sampling,
+            &cal_sampling_targets,
+            &hold_sampling_targets,
+        ),
+        (&mut shared_error, &cal_error_targets, &hold_error_targets),
+    ] {
+        if let Some(target) = cal_targets.intersection(hold_targets).next() {
+            found.get_or_insert_with(|| format!("both sides -> `{target}`"));
+        }
     }
 
-    let shared_group: Option<&str> = cal_groups.intersection(&hold_groups).next().copied();
+    let shared_group = cal_groups.iter().find_map(|(group, c)| {
+        hold_groups
+            .get(group)
+            .map(|h| (group, format!("`{c}` and `{h}`")))
+    });
 
     // KA-AGG-33 (2): CommonPhysicalDriver never auto-certifies independence without explicit contract.
-    if saw_common_driver {
+    if let Some(path) = common_driver {
         match purpose {
             SplitEvaluationPurpose::CommonPhysicalDriverContract { contract_id }
                 if !contract_id.trim().is_empty() =>
@@ -744,7 +747,9 @@ fn check_cross_split_roles(
             _ => {
                 return Err(ref270(
                     "common_physical_driver_requires_contract",
-                    "CommonPhysicalDriver edges (e.g. same-quarry belt and truck scales) certify neither circularity nor independence without an explicit CommonPhysicalDriverContract",
+                    format!(
+                        "CommonPhysicalDriver edges (e.g. same-quarry belt and truck scales) certify neither circularity nor independence without an explicit CommonPhysicalDriverContract: {path}"
+                    ),
                 ));
             }
         }
@@ -753,17 +758,19 @@ fn check_cross_split_roles(
     // KA-AGG-33 (6): SharedSamplingUnit (e.g. PA Gettysburg Quarry / Gettysburg Quarry North)
     // refuses row-level split across the same sampling unit; passes only when blocked on disjoint
     // measurement groups!
-    if saw_shared_sampling {
+    if let Some(path) = shared_sampling {
         return Err(ref270(
             "shared_sampling_unit_unblocked_split",
-            "SharedSamplingUnit edge crosses calibration and holdout (e.g. Gettysburg Quarry vs Gettysburg Quarry North); block split on site measurement_group",
+            format!(
+                "SharedSamplingUnit edge crosses calibration and holdout (e.g. Gettysburg Quarry vs Gettysburg Quarry North); block split on site measurement_group: {path}"
+            ),
         ));
     }
-    if let Some(grp) = shared_group {
+    if let Some((grp, pair)) = shared_group {
         match purpose {
             SplitEvaluationPurpose::SharedErrorCovarianceCarried {
                 covariance_carried: true,
-            } if saw_shared_error => {
+            } if shared_error.is_some() => {
                 notes.push(format!(
                     "SharedMeasurementError in measurement_group `{grp}` admitted with explicit covariance carried"
                 ));
@@ -772,25 +779,29 @@ fn check_cross_split_roles(
                 return Err(ref270(
                     "shared_measurement_group_unblocked",
                     format!(
-                        "calibration and holdout both contain nodes from measurement_group `{grp}`; split must be blocked on measurement_group or carry explicit shared-error covariance"
+                        "calibration and holdout both contain nodes from measurement_group `{grp}` ({pair}); split must be blocked on measurement_group or carry explicit shared-error covariance"
                     ),
                 ));
             }
         }
-    } else if saw_shared_error {
+    } else if let Some(path) = shared_error {
         match purpose {
             SplitEvaluationPurpose::SharedErrorCovarianceCarried {
                 covariance_carried: true,
             } => {
                 return Err(ref270(
                     "shared_error_missing_common_measurement_group",
-                    "SharedMeasurementError requires both series in one declared measurement_group with covariance carried",
+                    format!(
+                        "SharedMeasurementError requires both series in one declared measurement_group with covariance carried: {path}"
+                    ),
                 ));
             }
             _ => {
                 return Err(ref270(
                     "shared_measurement_error_as_independent",
-                    "SharedMeasurementError (e.g. shared scale-ticket stream) cannot be scored as independent replicates (KA-AGG-33 (7))",
+                    format!(
+                        "SharedMeasurementError (e.g. shared scale-ticket stream) cannot be scored as independent replicates (KA-AGG-33 (7)): {path}"
+                    ),
                 ));
             }
         }
