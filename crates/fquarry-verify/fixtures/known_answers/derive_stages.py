@@ -4987,6 +4987,12 @@ def bitcoin_time(proof):
     return sorted(int.from_bytes(header[68:72], "little") for header in headers[1:12])[5]
 
 
+def log_entry(salt, commitment) -> str:
+    """The entry of a forecast's commitment in a public manifest. Nobody can tell what it is without the salt."""
+    parts = [b"fquarry.commitment_entry.v1", b"Forecast", bytes.fromhex(salt), bytes.fromhex(commitment)]
+    return hashlib.sha256(b"".join(len(part).to_bytes(8, "big") + part for part in parts)).hexdigest()
+
+
 def fcst_segment(given, tape, row) -> str:
     """The segment that the commitment to a roster row names."""
     return tape.get("segment", given["commitment"]["segments"][row["lead_class"]])
@@ -5071,12 +5077,8 @@ def fcst_01(load, _digest):
     assert given["roster"]["lanes_file_digest"] == blake3((REPO / sources["forecast-lanes"]).read_bytes())
     tapes = {tape["name"]: tape for tape in given["tapes"]}
 
-    def entry(commitment):
-        # Nothing in a fixture is secret, so each commitment is its own salt.
-        parts = [b"fquarry.commitment_entry.v1", b"Forecast", bytes.fromhex(commitment), bytes.fromhex(commitment)]
-        return hashlib.sha256(b"".join(len(part).to_bytes(8, "big") + part for part in parts)).hexdigest()
-
-    entries = sorted(entry(each) for tape in given["tapes"] for each in fcst_tape(given, tape)[2])
+    # Nothing in a fixture is secret, so each commitment is its own salt.
+    entries = sorted(log_entry(each, each) for tape in given["tapes"] for each in fcst_tape(given, tape)[2])
     subject = hashlib.sha256(jcs({"schema": "fquarry.commitment_manifest.v1", "sequence": 1, "previous": None,
                                   "entry_count": len(entries), "entries": entries})).hexdigest()
     proof = json.loads((REPO / sources["time-proof"]).read_text())
@@ -5154,6 +5156,160 @@ def fcst_01(load, _digest):
         "sources": sources,
         "steps": [external_step(cut, "provisioned-tape", tape), *map(step, given["cases"]),
                   external_step(cut, "dot-monitor", fcst_monitor(given["monitor"]))],
+    }
+
+
+def fcst_day1(load, _digest):
+    """GATE-FCST-01 (§11.4, §11.7), BD-048's half: the original Day-1 tape. The lanes, the roster that was fixed before
+    any forecast, the witnessed commitment of every row, the sealed tape, and controls that combine files of the tape
+    that do not belong together. Each answer is worked out here from the files that the command names. Only the program
+    checks the Ed25519 signatures; `cases.toml` says who else did. No second program implements these rules: no oracle."""
+    cut, home, cases = "cut.m0.gate_fcst_01_day1.v1", "registries/day1_tape", load("cases")["cases"]
+    lanes_file, trust_file = "registries/forecast_lanes.toml", "registries/witness_trust.json"
+
+    def document(path):
+        """A stored JSON document and its digest. It has to be canonical already."""
+        raw = (REPO / path).read_bytes()
+        value = json.loads(raw)
+        assert jcs(value) == raw, path
+        return value, blake3(raw)
+
+    lanes = tomllib.loads((REPO / lanes_file).read_text())
+    lanes_digest = blake3((REPO / lanes_file).read_bytes())
+    lane_ids = [lane["id"] for lane in lanes["lanes"]]
+    assert lane_ids == [f"RL-AGG-{number:02}" for number in range(1, 6)] and lanes["operating_skill_claim"] is False
+    (roster, roster_digest), (trust, _) = document(f"{home}/roster.json"), document(trust_file)
+    rows = {row["opportunity"]: row for row in roster["rows"]}
+    assert len(rows) == len(roster["rows"]) and all(row["due"] for row in rows.values())
+    assert roster["lanes_file_digest"] == lanes_digest
+    assert not roster["synthetic"] and not trust["synthetic_fixture_only"]
+
+    def committed(path):
+        """A commitment, its digest and its row, which was fixed by somebody else and which it has to match."""
+        value, digest = document(path)
+        row = rows[value["opportunity"]]
+        assert value["roster_digest"] == roster_digest and row["lane"] in lane_ids
+        assert all(value[key] == row[key] for key in ("lane", "lead_class", "resolver"))
+        assert (value["unit"], value["target_vintage"], value["baseline"]) == (
+            row["publisher_unit"], row["outcome_vintage"], row["scoring_baseline"]["baseline_id"])
+        assert value["author"] not in (roster["roster_principal"], trust["witness_principal"])
+        return value, digest, row
+
+    def other_stream(value, files):
+        """Which of the byte streams is not the one that the commitment pins, or None."""
+        for (role, key), path in zip((("Distribution", "distribution_manifest"), ("Baseline", "baseline_manifest"),
+                                      ("AsOfInputs", "input_manifest")), files, strict=True):
+            stream = (REPO / path).read_bytes()
+            if len(stream) != value[key]["byte_len"]:
+                return f"pinned {role} stream byte_len mismatch"
+            if blake3(stream) != value[key]["blake3"]:
+                return f"pinned {role} stream digest mismatch"
+        return None
+
+    def streams(name):
+        return [f"{home}/commitments/{name}/{stream}.bin" for stream in ("distribution", "baseline", "as_of_inputs")]
+
+    def witnessed(given):
+        """What `check-witness` has to say about its files: the time bounds of the row, or the code and the reason."""
+        if "--witness-config" not in given:
+            return 308, "witness trust root is not configured"
+        value, digest, row = committed(given["--commitment"])
+        record, record_digest = document(given["--witness-record"])
+        assert all(record[key] == trust[key] for key in ("trust_root_id", "witness_principal"))
+        assert (record["purpose"], record["time_proof_source"]) == ("forecast_intake_witness", "independent_witness")
+        if record["commitment_digest"] != digest:
+            return 308, "does not bind commitment"
+        if "--time-evidence" not in given:
+            return 308, "has no time evidence"
+        evidence, _ = document(given["--time-evidence"])
+        manifest, proof = evidence["manifest"], evidence["proof"]
+        entries = manifest["entries"]
+        if log_entry(evidence["salt"], digest) not in entries:
+            return 308, f"manifest {manifest['sequence']} does not hold this commitment"
+        assert entries == sorted(set(entries)) and manifest["entry_count"] == len(entries)
+        assert proof["subject"] == hashlib.sha256(jcs(manifest)).hexdigest()
+        assert record["proof_digest"] == blake3(jcs(proof))
+        bound, deadline = bitcoin_time(proof) * 10**9, int(row["intake_deadline_ns"])
+        # Both inequalities are strict (ADR-FCST-02), the inputs are older, and a strict forecast precedes its period.
+        assert bound < min(deadline, int(row["earliest_disclosure_lower_bound_ns"]))
+        assert int(value["known_at"]["upper_bound_ns"]) <= bound
+        assert row["lead_class"] == "RegisteredNowcast" or deadline <= int(value["valid_at"])
+        return {"status": "ok", "witness_id": record["witness_id"], "witness_digest": record_digest,
+                "commitment_digest": digest, "witness_upper_bound_ns": str(bound),
+                "intake_deadline_ns": row["intake_deadline_ns"],
+                "earliest_disclosure_lower_bound_ns": row["earliest_disclosure_lower_bound_ns"]}
+
+    def sealed(given):
+        """What `verify-tape` has to say. The header follows from the other files of the tape."""
+        if "--witness-config" not in given:
+            return 222, "trust_status"
+        entries = []
+        for name in sorted(rows):
+            value, digest, _ = committed(f"{home}/commitments/{name}/commitment.json")
+            assert value["opportunity"] == name and other_stream(value, streams(name)) is None
+            files, witness = [path.removeprefix(f"{home}/") for path in streams(name)], f"witnesses/{name}.json"
+            entries.append({
+                "opportunity": name, "kind": "commitment",
+                "manifest_path": f"commitments/{name}/commitment.json", "manifest_digest": digest,
+                "witness_path": witness, "witness_digest": document(f"{home}/{witness}")[1],
+                **dict(zip(("distribution_path", "baseline_path", "input_path"), files)),
+            })
+        says = {"codec_version": "rfc8785-jcs-v1", "digest_algorithm": "blake3-256", "lanes_file_digest": lanes_digest,
+                "roster_digest": roster_digest, "trust_status": "owner_witness_provisioned", "due_rows": len(rows),
+                "committed_rows": len(rows), "disposition_rows": 0}
+        header, digest = document(f"{home}/tape_header.json")
+        assert header == {"schema": "fquarry.day1_forecast_tape.v1", "synthetic": False, "open_rows": 0,
+                          "entries": entries, **says}
+        return {"status": "ok", "header_digest": digest, **says}
+
+    def answer(words):
+        (_, command), given = words[:2], dict(zip(words[2::2], (word.removeprefix("@") for word in words[3::2])))
+        if command == "check-lanes":
+            assert (given["--file"], given["--expected-digest"]) == (lanes_file, lanes_digest)
+            return {"status": "ok", "schema_version": lanes["schema_version"], "lane_count": 5, "lane_ids": lane_ids,
+                    "lanes_file_digest": lanes_digest, "operating_skill_claim": False}
+        if command == "freeze-roster":
+            return {"status": "ok", "roster_id": roster["roster_id"], "lanes_file_digest": lanes_digest,
+                    "roster_digest": roster_digest, "row_count": len(rows), "synthetic": False}
+        if command == "write-commitment":  # Only a control has this step: `sealed` compares the streams of every row.
+            value, _, _ = committed(given["--spec"])
+            return 308, other_stream(value, [given[flag] for flag in ("--dist", "--baseline", "--inputs")])
+        return {"check-witness": witnessed, "verify-tape": sealed}[command](given)
+
+    exits = refusal_exits()
+    hints = {222: "fquarry forecast audit --lane L --show-vintages", 308: "fquarry forecast due --lane L"}  # §11.6
+
+    def step(case):
+        gives = answer(case["words"])
+        if isinstance(gives, dict):
+            return external_step(cut, case["name"], jcs(gives).decode(), world="Reality")
+        code, because = gives
+        refusal = f"FQUARRY-REF-{code}"
+        assert case["mentions"] == {"/message": [because]}, (case["name"], gives)
+        says = {"status": "refused", "exit_code": exits[refusal], "refusal_code": refusal, "message": [because],
+                "next_action": hints[code]}
+        return external_step(cut, case["name"], jcs(says).decode(), refusal, world="Sim")
+
+    shown = [case["name"] for case in cases if case["words"][1] == "check-witness" and "mentions" not in case]
+    assert shown == list(rows), "every row of the roster has its own step"
+    files = {f"{name.replace('.', '-')}-{part}": path for name in rows for part, path in zip(
+        ("commitment", "distribution", "baseline", "as-of-inputs", "witness", "time-proof"),
+        (f"{home}/commitments/{name}/commitment.json", *streams(name), f"{home}/witnesses/{name}.json",
+         f"{home}/witnesses/{name}.time.json"), strict=True)}
+    files |= {"roster": f"{home}/roster.json", "tape-header": f"{home}/tape_header.json"}
+    return {
+        "gate": "GATE-FCST-01",
+        "scope": "bd-048-gate-fcst-01-m0",
+        "roster_id": "bd-048.verify-bundle.v1",
+        "cut": cut,
+        "mode": "shipped-programs-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "sources": {"forecast-lanes": lanes_file, "witness-trust": trust_file, **files},
+        "runner_inputs": ["xtask-build"],
+        "provenance": dict.fromkeys(files, "pinned_empirical"),
+        "steps": [*map(step, cases)],
     }
 
 
@@ -7528,8 +7684,8 @@ INT_SLICES = {"001": slice_public_claim, "002": slice_parcel, "003": slice_corre
 GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
          "gate-claim-01": claim_01, "gate-core-01": core_01, "gate-data-01": data_01, "gate-data-02": data_02,
          "gate-data-03": data_03, "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
-         "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01, "gate-geo-04": geo_04,
-         "gate-gym-03": gym_03, "gate-haul-01": haul_01,
+         "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01,
+         "gate-fcst-01-day1": fcst_day1, "gate-geo-04": geo_04, "gate-gym-03": gym_03, "gate-haul-01": haul_01,
          "gate-ledger-01": ledger_01, "gate-ledger-03": ledger_03, "gate-lic-01": lic_01,
          "gate-logi-01": logi_01, "gate-logi-02": logi_02, "gate-matdb-01": matdb_01,
          "gate-mkt-02": mkt_02, "gate-plant-01": plant_01, "gate-qual-01": qual_01, "gate-scope-01": scope_01,
