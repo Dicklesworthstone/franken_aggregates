@@ -1547,6 +1547,25 @@ fn interval_calibration_keeps_pending_coverage_and_repeated_reads_at_the_same_he
     assert!(data["audited_effective_items"].is_null());
 }
 
+/// Without a tape there is nothing that a trust root could verify, so the option must not pass unnoticed.
+#[test]
+fn score_refuses_a_witness_config_without_a_tape() {
+    let tmp = tempdir().unwrap();
+    let missing = tmp.path().join("no-such-trust.json");
+    let missing = missing.to_string_lossy().into_owned();
+    let refused = invoke(&["forecast", "score", "--witness-config", &missing, "--json"]);
+    assert_eq!(refused.exit.as_u8(), 2, "{refused:?}");
+    let refusal = refused.refusal.as_ref().unwrap();
+    assert_eq!(refusal.code, "FQUARRY-REF-492");
+    assert!(refused.data.is_none(), "{refused:?}");
+    let plain = invoke(&["forecast", "score", "--json"]);
+    assert_eq!(plain.exit.as_u8(), 0, "{plain:?}");
+    assert_eq!(
+        plain.data.as_ref().unwrap()["witness_assurance"],
+        "NoTapeLoaded"
+    );
+}
+
 #[test]
 fn raw_dot_panel_at_information_target_stays_descriptive() {
     let tmp = tempdir().unwrap();

@@ -367,6 +367,26 @@ fn cli_sign_collection_receipt_positive_and_custody_negatives() {
     verify_signed_receipt_bytes(&signed_bytes, &expected_vk)
         .expect("CLI output must verify under signer key");
 
+    // The output is a new file: a second signature never replaces the first one.
+    let kept = b"an earlier receipt";
+    fs::write(&signed_path, kept).expect("write earlier receipt");
+    let again = Command::new(bin)
+        .args([
+            "sign-collection-receipt",
+            "--key",
+            key_path.to_str().unwrap(),
+            "--input",
+            unsigned_path.to_str().unwrap(),
+            "--out",
+            signed_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run xtask");
+    assert_eq!(again.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&again.stdout).contains("FQUARRY-REF-235"));
+    assert_eq!(fs::read(&signed_path).expect("read earlier"), kept);
+    fs::write(&signed_path, &signed_bytes).expect("restore the signed receipt");
+
     // 2. Custody negative: chmod 0644 -> exit 7.
     set_mode(&key_path, 0o644);
     let bad_mode = Command::new(bin)

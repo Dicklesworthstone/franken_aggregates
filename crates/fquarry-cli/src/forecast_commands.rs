@@ -1172,6 +1172,11 @@ fn handle_score(
     let author_opt = option(command, "author");
     let require_promoted = command.flags.contains("require-promoted");
 
+    if option(command, "tape-dir").is_none() && option(command, "witness-config").is_some() {
+        return Err(usage(
+            "--witness-config names the trust root for a tape and needs --tape-dir DIR; nothing was verified",
+        ));
+    }
     if let Some(dir) = option(command, "tape-dir") {
         let tape_path = Path::new(dir);
         if !tape_path.is_dir() {

@@ -624,8 +624,9 @@ pub fn run_cli(args: &[String]) -> i32 {
         }
     };
 
+    // The file must not exist yet: no signed receipt replaces another one, as in `fquarry-verify`.
     if let Some(out) = out_path
-        && let Err(e) = fs::write(&out, &signed_jcs)
+        && let Err(e) = File::create_new(&out).and_then(|mut file| file.write_all(&signed_jcs))
     {
         return emit_refusal(
             REFUSAL_IO,

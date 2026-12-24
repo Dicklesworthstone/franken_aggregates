@@ -151,7 +151,8 @@ Neither route issues a milestone gate `Pass` for this slice.
 
 **DESIGN — plan §11.4–11.5, INV-FCST-2/3:** `forecast score` reports descriptive
 paired losses from persisted, checked resolutions. Its default lane is `RL-AGG-04`;
-omitting `--lane` never pools other lanes under the DOT label.
+omitting `--lane` never pools other lanes under the DOT label. `--witness-config`
+without `--tape-dir` refuses with FQUARRY-REF-492 (exit 2), as nothing was verified.
 
 `score_cohorts` separates author, publisher, series, support, publisher unit, target
 vintage, resolver, scoring rule, frozen baseline, segment, lead class and model.
