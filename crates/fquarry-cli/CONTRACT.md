@@ -308,8 +308,9 @@ documentation, the completions and the remedies read it, and neither registry is
 The registry's broad world masks describe planned route scope. Current local computation handlers require explicitly
 synthetic Sim inputs; the masks do not widen that admission.
 
-- Future milestones, unbound rows and other binaries are absent from the `fquarry` parser.
-  In particular, `action simulate` is unavailable at M0.
+- Future milestones, unbound rows and other binaries are absent from the `fquarry` parser, and so are option values
+  above the milestone. Asking for one returns FQUARRY-REF-492, exit 2, as for any unknown command or value. In
+  particular, `action simulate` is unavailable at M0.
 - An admitted row with an unavailable handler returns FQUARRY-REF-533, exit 4.
 - Unknown, repeated or conflicting arguments return FQUARRY-REF-492, exit 2.
 - `claim explain --ref ID`, `claim explain --id ID`, `claim explain ID` and `claim why ID` normalize to one
