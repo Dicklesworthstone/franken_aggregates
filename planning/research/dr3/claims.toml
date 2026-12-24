@@ -1,0 +1,205 @@
+# What became of the 20 claims taken from the third owner document, DR3 (BD-018.02).
+#
+# `deep-research-results-gemini.md` is unverified. A row is `Confirmed` or `Corrected` only by the primary source that
+# `fquarry-mirror` captured under its own account; `receipts.jsonl` has those receipts in the exact bytes of its store,
+# so the SHA-256 of a line is the receipt's name. The documents themselves stay on the mirror host.
+#
+#   source  the captures a row rests on, or the ones that leave it open
+#   facts   numbers as the captured document prints them, in decimal text; `anchor_…` is one of the register
+#   claim   numbers of DR3 that no capture supports, kept for the arithmetic
+#   e_row   the row proposed for the evidence register, MOR_CASE.md; it has no number until the register takes it
+#   open    what no capture supports; it stays [U]
+#   range   a low-authority claim, usable only as a [U] sensitivity range and never as a point
+#
+# `tests/e2e/bd-018.02.sh` checks this file. Nothing here says that a publisher is right.
+
+schema = "fquarry.dr3_claims.v1"
+document = "deep-research-results-gemini.md"
+roster = "registries/dr3_mirror.toml"
+
+# `expected` is worked by hand; every number of `work` is one of the row's own. The five last classes of R7 are those
+# from 1 Mt/yr up.
+check = [
+  { row = "R1", work = "57 / 226.8", expected = "0.2513", note = "DR3's gallons per short ton" },
+  { row = "R1", work = "57 / 226.8 - 0.2", expected = "0.0513", note = "above E1057" },
+  { row = "R2", work = "6297.2 - 1215.2 - 96.6", expected = "4985.4", note = "freight-adjusted revenues" },
+  { row = "R2", work = "4985.4 / 226.8", expected = "21.98", note = "freight-adjusted price" },
+  { row = "R2", work = "6297.2 / 226.8", expected = "27.77", note = "segment sales per short ton" },
+  { row = "R3", work = "1.5 * 18.50", expected = "27.75", note = "rounding artefact, no discrepancy: the value is 27" },
+  { row = "R7", work = "4.1 + 3.1 + 2.1 + 2.1 + 1.4 + 4.3 + 1.9 + 0.7 + 1.2 + 0.3", expected = "21.2", note = "2013, % of operations from 0.5 Mt/yr" },
+  { row = "R7", work = "6.1 + 5.5 + 4.3 + 4.7 + 3.5 + 14.2 + 8.7 + 4.2 + 11.1 + 6.3", expected = "68.6", note = "2013, % of tonnage from 0.5 Mt/yr" },
+  { row = "R7", work = "151 + 66 + 25 + 43 + 11", expected = "296", note = "2013, operations from 1 Mt/yr" },
+  { row = "R7", work = "4.3 + 1.9 + 0.7 + 1.2 + 0.3", expected = "8.4", note = "2013, % of operations from 1 Mt/yr" },
+  { row = "R7", work = "14.2 + 8.7 + 4.2 + 11.1 + 6.3", expected = "44.5", note = "2013, % of tonnage from 1 Mt/yr" },
+  { row = "R7", work = "4.8 + 3.8 + 2.9 + 3.0 + 2.5 + 6.1 + 3.6 + 1.2 + 1.9 + 0.4", expected = "30.2", note = "2007, % of operations from 0.5 Mt/yr" },
+  { row = "R7", work = "5.4 + 5.0 + 4.4 + 5.1 + 4.8 + 14.7 + 12.4 + 5.2 + 12.3 + 6.6", expected = "75.9", note = "2007, % of tonnage from 0.5 Mt/yr" },
+  { row = "R7", work = "218 + 130 + 41 + 67 + 16", expected = "472", note = "2007, operations from 1 Mt/yr" },
+  { row = "R7", work = "6.1 + 3.6 + 1.2 + 1.9 + 0.4", expected = "13.2", note = "2007, % of operations from 1 Mt/yr" },
+  { row = "R7", work = "14.7 + 12.4 + 5.2 + 12.3 + 6.6", expected = "51.2", note = "2007, % of tonnage from 1 Mt/yr" },
+  { row = "R8", work = "400 * 1.5", expected = "600", note = "DR3 contradicts itself: it says up to 630" },
+  { row = "R8", work = "630 / 400", expected = "1.575", note = "short tons per cubic yard that 630 needs" },
+  { row = "R9", work = "101.4 / 0.229", expected = "442.8", note = "DR3's tonnage of mix" },
+  { row = "R9", work = "101.4 * 0.95", expected = "96.3", note = "DR3's displaced stone" },
+  { row = "R12", work = "0.72 * 62.7 - 0.72 * 3 / 7 * 62.7", expected = "25.8", note = "million dollars implied by rounded percentages, not stated" },
+]
+
+# Each receipt by the SHA-256 of its line.
+[receipts]
+"sec.edgar.vmc_10k_2025" = "ac1069f03908a9967280fd6793368f0460ef0a1a606eb724c47153a640a44280"
+"sec.edgar.mlm_10k_2025" = "5bfc6de20cc466c31e0e16e9683a20644a8b6dcee205b36cf1822a2921384ef7"
+"sec.edgar.vmc_8k_2026q3" = "0729c06dc11f00f416e8561b4d6bed629c5c95ba32c007c390e82a76fc613c2b"
+"gpo.plaw_119_103" = "d1ac82c69b5eec3a4c66329fb392788b98b18896ac877044e905c353908726b3"
+"fr.msha_silica_2026" = "e7c21bbb228ef7bfa0eecd6c88236e6e610b7c4f4a33ae8d06cd98364c30eb8a"
+"ky.kytc_cm_25_05" = "bfcd40fc79c0b74a83cc29500d46591ec4ffa359298d1fb668d4769619bad2cc"
+"ky.kytc_cm_26_04" = "d4a0a474248b43d5912af9098335d43fedc89b99ab0a12ec471cd6c6b64f1c95"
+"sc.scdot_sc_m_409" = "9e77c4bb84d8d06f7717ebb946b8ecbb041fcc40347120a838bc783c5b4f2d50"
+"usgs.myb_stone_2013" = "85a54efb511b28589a6a7fa6839c48adb5b44ac58d4961c265ac579d0de89ce9"
+"usgs.myb_stone_2007" = "546bc89af67d3f75fcf435f43142b8e03b2a5e2e20d1c96b27452f472394a795"
+"usgs.mcs_stone" = "57ba5813ec35510d5a7478e7915838d42a10a4ecbce0528b9ad1d6bc97dc16ff"
+"usgs.mcs_sg" = "fd478b3be82416ecd79aa1a32e8cea0c70ba7a45355a8f46f5f34a75b380686f"
+"nrmca.benchmarking" = "55c9fe2c6cfa4d1649dbc71b321bf91311ef607395c975063b81e41df05f0710"
+"napa.is_138_2024" = "3625d8c828b49667c397275b3ddb69f7ffad5ac4800e61059875775ad91b72e2"
+"ceq.eis_timelines_2025" = "879f0682dac4e2d0623659a74ceecf5dac3de5d02be5b5db96dd8606033c6800"
+"ceq.eis_timelines_2020" = "9c0e4c2ef79ed11a9c340aafe730a7b627de9acc9e9991fa510c59d77c7ae160"
+"usc.t26_s613" = "a8391afb2644c66f3a2788489953b193695921b4dfdf7f7439f2aef5eee60bcc"
+"eia.diesel" = "cc803a32fda15a91732280db7308191f024445a411a6bb27bd096c645e721808"
+
+[R1]
+disposition = "Unresolved"
+source = ["sec.edgar.vmc_10k_2025", "sec.edgar.vmc_8k_2026q3"]
+claim = { gallons_million = "57", shipments_mst = "226.8", gallons_per_st = "0.2513" }
+facts = { shipments_mst = "226.8", anchor_e1057_gallons_per_st = "0.2" }
+open = "The 10-K for 2025 and the results of 2026 Q3 state no gallons, so E1057 cannot be tested against 10-K gallons."
+
+[R2]
+disposition = "Confirmed"
+source = ["sec.edgar.vmc_10k_2025"]
+facts = { segment_sales_musd = "6297.2", freight_delivery_musd = "1215.2", other_musd = "96.6", freight_adjusted_musd = "4985.4", shipments_mst = "226.8", freight_adjusted_usd_per_st = "21.98" }
+e_row = "Vulcan 2025 Aggregates segment: sales $6,297.2M less freight and delivery $1,215.2M and other revenues $96.6M is freight-adjusted $4,985.4M, on 226.8M st $21.98/st. The segment's freight includes intersegment freight, so it is not the consolidated $1,008.3M of E467."
+
+[R3]
+disposition = "Confirmed"
+source = ["usgs.mcs_stone", "usgs.mcs_sg"]
+facts = { stone_bmt = "1.5", stone_busd = "27", stone_usd_per_mt = "18.50", sg_mmt = "870", sg_busd = "12.6", sg_usd_per_mt = "14.50" }
+e_row = "No new row: E733, E734 and E953 hold these values. The tonnage is rounded, so value is never tonnage times unit value."
+
+[R4]
+disposition = "Confirmed"
+source = ["gpo.plaw_119_103"]
+facts = { extension_end_date = "2026-12-11" }
+e_row = "Pub. L. 119-103, division C (Surface Transportation Extension Act of 2026), extends the programs of the covered laws, the IIJA among them, from 2026-10-01 to 2026-12-11."
+open = "The date has passed. The press reports a further extension to 2027-03-19; that act is not captured."
+
+[R5]
+disposition = "Confirmed"
+source = ["fr.msha_silica_2026"]
+facts = { pel_ug_per_m3 = "50", action_level_ug_per_m3 = "25", stay_date = "2025-04-11", proposal_date = "2026-11-12", error_factor_percent = "21" }
+e_row = "MSHA's proposal of 2026-11-12 (91 FR 73062) adds a uniform error factor of 21 % for operator and MSHA samples against the PEL of 50 ug/m3 and the action level of 25 ug/m3. The Eighth Circuit stayed the compliance dates of the 2024 rule on 2025-04-11."
+open = "A proposal binds no one. The docket itself is not captured."
+
+[R6]
+disposition = "Corrected"
+source = ["ky.kytc_cm_25_05", "ky.kytc_cm_26_04", "sc.scdot_sc_m_409"]
+facts = { ky_first_letting = "2025-06", ky_aggregate_minimum_st = "500", ky_dga_base_minimum_st = "400", ky_suspended = "2026-08-19", sc_portal_minutes = "10" }
+value = "Kentucky required e-tickets for all asphalt items from the June 2025 letting, and for aggregate only in contracts of at least 400 tons of DGA base or 500 tons of aggregate items. It suspended both on 2026-08-19 for lack of a portal provider. South Carolina's 10 minutes are for asphalt paving."
+e_row = "KYTC memos CM 25-05 and CM 26-04: e-ticketing from the June 2025 letting, for aggregate from 400 tons of DGA base or 500 tons of aggregate items, suspended 2026-08-19. SCDOT SC-M-409 (07/25): e-tickets for asphalt paving reach the portal within 10 minutes."
+
+[R7]
+disposition = "Corrected"
+source = ["usgs.myb_stone_2007", "usgs.myb_stone_2013"]
+value = "DR3 names no year; its upper ends are those of 2007. In 2013, operations of 0.5 Mt or more were 21.2 % of all and sold 68.6 % of the stone; the 296 of 1 Mt or more were 8.4 % and sold 44.5 %; 11 sold 5 Mt or more."
+e_row = "USGS MYB, crushed stone by size of operation, 2013 (2007): from 0.5 Mt/yr 21.2 % of operations and 68.6 % of tonnage (30.2 %, 75.9 %); from 1 Mt/yr 296 operations, 8.4 % and 44.5 % (472, 13.2 %, 51.2 %); from 5 Mt/yr 11 (16)."
+open = "No table later than 2013 is captured. The lower ends 66 %, 40 % and 270 sites, and the 17 largest sites, are in neither year."
+
+# Classes from 500,000-599,999 t/yr up to 5,000,000 t/yr and more; the first five are below 1 Mt/yr.
+[R7.facts]
+operations_2007 = ["172", "135", "105", "106", "90", "218", "130", "41", "67", "16"]
+operations_percent_2007 = ["4.8", "3.8", "2.9", "3.0", "2.5", "6.1", "3.6", "1.2", "1.9", "0.4"]
+tonnage_percent_2007 = ["5.4", "5.0", "4.4", "5.1", "4.8", "14.7", "12.4", "5.2", "12.3", "6.6"]
+operations_2013 = ["145", "110", "74", "72", "48", "151", "66", "25", "43", "11"]
+operations_percent_2013 = ["4.1", "3.1", "2.1", "2.1", "1.4", "4.3", "1.9", "0.7", "1.2", "0.3"]
+tonnage_percent_2013 = ["6.1", "5.5", "4.3", "4.7", "3.5", "14.2", "8.7", "4.2", "11.1", "6.3"]
+
+[R8]
+disposition = "Corrected"
+source = ["nrmca.benchmarking"]
+claim = { aggregate_st_per_yd3 = "1.5", aggregate_high_mst = "630" }
+facts = { concrete_myd3 = "400", plants = "7500" }
+value = "The association estimates 400 million cubic yards delivered in 2023 and 7,500 plants."
+e_row = "NRMCA estimate: 400M yd3 of ready-mixed concrete delivered in 2023 from about 7,500 plants."
+open = "No source gives 1.5 st of aggregate per yd3, and DR3 contradicts itself: 630M st needs at least 1.575."
+
+[R9]
+disposition = "Unresolved"
+source = ["napa.is_138_2024"]
+claim = { rap_mt = "101.4", rap_share = "0.229", aggregate_share = "0.95" }
+open = "The repository that publishes the survey answers the mirror with 403. DR3's own numbers agree with one another."
+
+[R10]
+disposition = "Corrected"
+source = ["sec.edgar.mlm_10k_2025", "sec.edgar.vmc_10k_2025", "usgs.mcs_stone"]
+facts = { mlm_infrastructure_percent = "37", mlm_nonresidential_percent = "36", mlm_residential_percent = "22", mlm_chemrock_rail_percent = "5", vmc_public_low_percent = "40", vmc_public_high_percent = "55", stone_construction_percent = "72" }
+value = "These are shares of two issuers, not of the country: Martin Marietta 2025 37 % infrastructure, 36 % nonresidential, 22 % residential, 5 % ChemRock/Rail; Vulcan historically 40 % to 55 % publicly funded."
+e_row = "2025 10-Ks: Martin Marietta shipped 37 % to infrastructure, 36 % to nonresidential, 22 % to residential and 5 % to ChemRock/Rail; Vulcan says about 40 % to 55 % of its shipments have gone to publicly funded construction."
+open = "No capture supports 40 % to 45 % unbound use. E960 still holds: 59 % of crushed stone has no end-use breakdown."
+
+[R11]
+disposition = "Unresolved"
+source = ["sec.edgar.vmc_10k_2025", "sec.edgar.mlm_10k_2025"]
+open = "Neither 10-K mentions a backlog. The shares and the January letters come from call transcripts, which are not captured."
+
+[R12]
+disposition = "Unresolved"
+source = ["eia.diesel", "sec.edgar.vmc_8k_2026q3"]
+facts = { unit_cash_cost_rise_usd_per_st = "0.72", rise_percent = "7", rise_without_diesel_percent = "3", shipments_mst = "62.7" }
+open = "EIA answers the mirror with 403, so the diesel rise stays with E1045 and E1046. Vulcan states no dollar headwind for 2026 Q3; its rounded percentages imply roughly $26M, near the low end of DR3's range. No source for the surcharges or the lag."
+
+[R13]
+disposition = "LowAuthorityClaim"
+range = { mixer_standby_usd_per_min = ["1.50", "3.00"], dump_truck_standby_usd_per_h = ["60", "120"], reliability_premium_usd_per_st = ["1", "2"] }
+open = "Consultant surveys and vendor pages. The 93 % of buyers who stay is one survey's answer and has no range."
+
+[R14]
+disposition = "Corrected"
+source = ["usgs.mcs_stone", "usgs.mcs_sg"]
+facts = { stone_yards_more_than = "180", sg_yards_more_than = "200" }
+value = "More than 180 stone yards and more than 200 sand and gravel yards. The source does not say how they are supplied."
+e_row = "No new row: E951 and E952 hold these counts."
+open = "No capture supports the transload, unit-train and barge costs."
+
+[R15]
+disposition = "Unresolved"
+source = ["sec.edgar.vmc_10k_2025"]
+facts = { leased_percent = "37", leased_bst = "6.1", owned_bst = "10.5" }
+open = "No docket or opinion with this name was found, and the 10-K does not mention the case. The 37 % of reserves on leased land is confirmed."
+
+[R16]
+disposition = "Corrected"
+source = ["ceq.eis_timelines_2020", "ceq.eis_timelines_2025"]
+facts = { mean_2010_2018_years = "4.5", median_2010_2018_years = "3.5", median_2017_2020_years = "3.1", median_2021_2024_years = "2.4", median_2024_years = "2.2" }
+value = "4.5 years is the mean for 2010-2018, from notice of intent to record of decision. The median from notice to final statement was 2.4 years for 2021-2024 and 2.2 years for 2024."
+e_row = "CEQ: environmental impact statements took a mean of 4.5 and a median of 3.5 years from notice of intent to record of decision (2010-2018), and a median of 2.4 years to the final statement (2021-2024; 2024: 2.2)."
+open = "These are all federal projects, not quarries. No capture supports 7-10 years against 2 abroad, or the loss of value."
+
+[R17]
+disposition = "Unresolved"
+source = ["sec.edgar.mlm_10k_2025"]
+open = "The 10-K for 2025 precedes the purchase and does not name the company. The price is from a call transcript."
+
+[R18]
+disposition = "Corrected"
+source = ["usc.t26_s613"]
+claim = { aggregate_rate = "0.05" }
+facts = { listed_percent = "14", aggregate_use_percent = "5", taxable_income_cap_percent = "50" }
+value = "DR3 leaves out the cap of 50 % of the taxable income from the property and the exception for a sale on bid against a mineral of paragraph (3)."
+e_row = "No new row: E457 holds the rates and their conditions, and KAT-AGG-07 applies the cap."
+
+[R19]
+disposition = "LowAuthorityClaim"
+range = { throughput_gain_percent = ["10", "15"], recirculating_load_percent = ["0", "35"] }
+open = "Vendor claims. The 65 % cavity fill has no range."
+
+[R20]
+disposition = "LowAuthorityClaim"
+range = { paper_scale_cycle_min = ["0", "15"] }
+open = "Vendor claims. The 99.8 % ticket accuracy has no range."

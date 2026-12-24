@@ -1,0 +1,242 @@
+# Primary sources for the claims of the third owner document, DR3 (FMT-DATASRC-1; BD-018.02).
+#
+# `deep-research-results-gemini.md` is unverified. A number from it becomes a fact only through one of these documents,
+# captured by `fquarry-mirror fetch --manifest registries/dr3_mirror.toml --source <id>` under the mirror's own account.
+# `mor_case_refs` names the rows of the bead's claim roster (R1-R20) and the evidence rows each document bears on.
+# Three sources of those rows belong to Week 1 already: `usgs.mcs_stone`, `usgs.mcs_sg` (R3, R14) and `eia.diesel` (R12).
+#
+# Captured once, on 2026-12-24 from 16:49 to 16:54 UTC, while the addresses of seven sources were still being corrected;
+# the time below is that of the final text. Each receipt names the address it asked for, and
+# `planning/research/dr3/claims.toml` says what became of each claim. The daily capture does not read this file, and
+# GATE-DATA-02 does not count these sources.
+
+schema_version = "FMT-DATASRC-1"
+roster_id = "dr3-claim-sources"
+milestone = "M1"
+frozen_at_utc = "2026-12-24T17:01:30Z"
+catalog_verified_date = "2026-12-24"
+
+[[sources]]
+source_id = "sec.edgar.vmc_10k_2025"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000162828026009546/vmc-20251231.htm"
+resolution_mode = "DirectAppE"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; numbers and a citation, no text"
+mor_case_refs = ["R1", "R2", "R10", "R11", "R12", "R15", "E467", "E1000", "E1057"]
+
+[[sources]]
+source_id = "sec.edgar.mlm_10k_2025"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/916076/000119312526059193/mlm-20251231.htm"
+resolution_mode = "DirectAppE"
+publisher = "Martin Marietta Materials, Inc."
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; numbers and a citation, no text"
+mor_case_refs = ["R10", "R11", "R17"]
+
+[[sources]]
+source_id = "sec.edgar.vmc_8k_2026q3"
+priority_group = "sec.edgar_agg"
+canonical_url = "https://www.sec.gov/Archives/edgar/data/1396009/000114036126041095/ef20084525_ex99-1.htm"
+resolution_mode = "DirectAppE"
+publisher = "Vulcan Materials Company"
+terms_url = "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+dialect_id = "sec_edgar_filing_html_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "sec_edgar_valid"
+guard_rule = "Shared <= 10 req/s token bucket + owner-configured User-Agent; numbers and a citation, no text"
+mor_case_refs = ["R12", "E195"]
+
+[[sources]]
+source_id = "nrmca.benchmarking"
+priority_group = "dr3.survey"
+canonical_url = "https://www.nrmca.org/wp-content/uploads/Performance_Benchmarking_Survey_and_State_of_the_Industry.pdf"
+resolution_mode = "DirectAppE"
+publisher = "National Ready Mixed Concrete Association"
+terms_url = "https://www.nrmca.org/"
+dialect_id = "nrmca_pdf_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "A trade association's estimate for the country; no census"
+mor_case_refs = ["R8"]
+
+[[sources]]
+source_id = "gpo.plaw_119_103"
+priority_group = "dr3.statute"
+canonical_url = "https://www.govinfo.gov/content/pkg/PLAW-119publ103/html/PLAW-119publ103.htm"
+resolution_mode = "DirectAppE"
+publisher = "U.S. Government Publishing Office"
+terms_url = "https://www.govinfo.gov/about/policies"
+dialect_id = "gpo_plaw_html_v1"
+cadence = "Once"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "The end date of the highway authorization that this law sets; a later law may move it"
+mor_case_refs = ["R4"]
+
+[[sources]]
+source_id = "fr.msha_silica_2026"
+priority_group = "dr3.statute"
+canonical_url = "https://www.govinfo.gov/content/pkg/FR-2026-11-12/pdf/2026-23048.pdf"
+resolution_mode = "DirectAppE"
+publisher = "Office of the Federal Register / MSHA"
+terms_url = "https://www.govinfo.gov/about/policies"
+dialect_id = "gpo_fr_pdf_v1"
+cadence = "Once"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "A proposed rule: its limits bind nobody until a final rule (OPEN-OBL-1)"
+mor_case_refs = ["R5"]
+
+[[sources]]
+source_id = "ky.kytc_cm_25_05"
+priority_group = "dr3.state_dot"
+canonical_url = "https://transportation.ky.gov/Construction/Construction%20Memos/CM%2025-05.pdf"
+resolution_mode = "DirectAppE"
+publisher = "KYTC"
+terms_url = "https://transportation.ky.gov/Construction/Construction%20Memos/CM%2025-05.pdf"
+dialect_id = "kytc_memo_pdf_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Read it only together with CM 26-04, which speaks of the same requirement"
+mor_case_refs = ["R6"]
+
+[[sources]]
+source_id = "ky.kytc_cm_26_04"
+priority_group = "dr3.state_dot"
+canonical_url = "https://transportation.ky.gov/Construction/Construction%20Memos/CM%2026-04.pdf"
+resolution_mode = "DirectAppE"
+publisher = "KYTC"
+terms_url = "https://transportation.ky.gov/Construction/Construction%20Memos/CM%2026-04.pdf"
+dialect_id = "kytc_memo_pdf_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "The state of the requirement on the memo's date, not after it"
+mor_case_refs = ["R6"]
+
+[[sources]]
+source_id = "sc.scdot_sc_m_409"
+priority_group = "dr3.state_dot"
+canonical_url = "https://www.scdot.org/content/dam/scdot-legacy/business/technicalpdfs/supspecs/SC-M-409%20Electronic%20Ticket%20Delivery%20System%20for%20Asphalt%20Paving%20(07-25)%20%20FHWA%20Approved.pdf"
+resolution_mode = "DirectAppE"
+publisher = "SCDOT"
+terms_url = "https://www.scdot.org/disclaimer.html"
+dialect_id = "scdot_spec_pdf_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "It speaks of asphalt paving; nothing here extends it to other deliveries of aggregate"
+mor_case_refs = ["R6"]
+
+[[sources]]
+source_id = "usgs.myb_stone_2013"
+priority_group = "dr3.usgs"
+canonical_url = "https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/mineral-pubs/stone-crushed/myb1-2013-stonc.pdf"
+resolution_mode = "DirectAppE"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_myb_pdf_v1"
+cadence = "Once"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "The sizes of operations of 2013 are no sizes of today; the table gives the year"
+mor_case_refs = ["R7"]
+
+[[sources]]
+source_id = "usgs.myb_stone_2007"
+priority_group = "dr3.usgs"
+canonical_url = "https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/mineral-pubs/stone-crushed/myb1-2007-stonc.pdf"
+resolution_mode = "DirectAppE"
+publisher = "USGS NMIC"
+terms_url = "https://www.usgs.gov/centers/national-minerals-information-center/crushed-stone-statistics-and-information"
+dialect_id = "usgs_myb_pdf_v1"
+cadence = "Once"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "The sizes of operations of 2007 are no sizes of today; the table gives the year"
+mor_case_refs = ["R7"]
+
+[[sources]]
+source_id = "napa.is_138_2024"
+priority_group = "dr3.survey"
+canonical_url = "https://rosap.ntl.bts.gov/view/dot/92641/dot_92641_DS1.pdf"
+resolution_mode = "DirectAppE"
+publisher = "National Asphalt Pavement Association / FHWA"
+terms_url = "https://rosap.ntl.bts.gov/view/dot/92641"
+dialect_id = "napa_is_138_pdf_v1"
+cadence = "Once"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Unavailable"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "The repository answers the mirror with 403, so R9 stays open. A survey's estimate, no census"
+mor_case_refs = ["R9"]
+
+[[sources]]
+source_id = "ceq.eis_timelines_2025"
+priority_group = "dr3.agency"
+canonical_url = "https://nepa.gov/sites/default/files/documents/CEQ%20EIS%20Timelines%20Report%20Release_01_13_2025.pdf"
+resolution_mode = "DirectAppE"
+publisher = "Council on Environmental Quality"
+terms_url = "https://nepa.gov/node/735"
+dialect_id = "ceq_report_pdf_v1"
+cadence = "Once"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "All federal environmental impact statements, few of them quarries; mean and median differ"
+mor_case_refs = ["R16"]
+
+[[sources]]
+source_id = "ceq.eis_timelines_2020"
+priority_group = "dr3.agency"
+canonical_url = "https://nepa.gov/sites/default/files/documents/CEQ_EIS_Timeline_Report_2020-6-12.pdf"
+resolution_mode = "DirectAppE"
+publisher = "Council on Environmental Quality"
+terms_url = "https://nepa.gov/node/735"
+dialect_id = "ceq_report_pdf_v1"
+cadence = "Once"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "All federal environmental impact statements, few of them quarries; mean and median differ"
+mor_case_refs = ["R16"]
+
+[[sources]]
+source_id = "usc.t26_s613"
+priority_group = "dr3.statute"
+canonical_url = "https://www.govinfo.gov/content/pkg/USCODE-2023-title26/html/USCODE-2023-title26-subtitleA-chap1-subchapI-partI-sec613.htm"
+resolution_mode = "DirectAppE"
+publisher = "Office of the Law Revision Counsel / GPO"
+terms_url = "https://www.govinfo.gov/about/policies"
+dialect_id = "gpo_uscode_html_v1"
+cadence = "Once"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "The rates, the uses at five percent and the limit by taxable income; no tax advice (NONGOAL-2)"
+mor_case_refs = ["R18", "E457"]
