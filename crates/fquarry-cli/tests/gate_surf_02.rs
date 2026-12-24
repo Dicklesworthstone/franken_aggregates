@@ -43,6 +43,7 @@ use fquarry_wire::noclaim::NoClaimFlags;
 use fquarry_wire::{FQUARRY_REF_491, FQUARRY_REF_491_EXIT, WireDigest, WorldRef};
 use proptest::prelude::*;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 
@@ -53,6 +54,9 @@ struct ExitClassRoster {
     milestone: String,
     gate: String,
     classes: Vec<ExitClassEntry>,
+    /// The gate's case `intake-exits` runs these.
+    #[serde(rename = "intake")]
+    _intake: IgnoredAny,
 }
 
 #[derive(Debug, Deserialize)]

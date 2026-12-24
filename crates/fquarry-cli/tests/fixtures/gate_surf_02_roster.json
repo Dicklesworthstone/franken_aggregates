@@ -66,5 +66,42 @@
       "expected_code": "FQUARRY-REF-310",
       "description": "Paired lost acknowledgement after publication on BD-010 Sim intake with original-occurrence recovery"
     }
-  ]
+  ],
+  "intake": {
+    "examples": [
+      {
+        "exit": 5,
+        "route": "intake",
+        "fixture_id": "missing-cell",
+        "expected_code": "FQUARRY-REF-235",
+        "description": "Request to a cell that does not exist"
+      },
+      {
+        "exit": 7,
+        "route": "intake",
+        "fixture_id": "scenario-not-synthetic",
+        "expected_code": "FQUARRY-REF-301",
+        "description": "Scenario that says it is not synthetic"
+      },
+      {
+        "exit": 8,
+        "route": "intake",
+        "fixture_id": "damaged-frame",
+        "expected_code": "FQUARRY-REF-232",
+        "description": "Request to a cell whose newest journal frame was overwritten"
+      }
+    ],
+    "gaps": [
+      {
+        "exit": 3,
+        "code": "FQUARRY-REF-102",
+        "why": "No error that this command returns has this code: it converts no unit or basis"
+      },
+      {
+        "exit": 4,
+        "code": "FQUARRY-REF-309",
+        "why": "No error that this command returns has this code: it reads no source cut"
+      }
+    ]
+  }
 }
