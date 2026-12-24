@@ -160,6 +160,7 @@ case "${1:-}" in
       [[ " ${STEPS[*]} " == *" $step "* ]] || { echo "bd-001.04: unknown step $step" >&2; exit 2; }
     done
     [[ "$(source_digest)" == "$DIGEST" ]] || { echo "bd-001.04: these files are not the named commit" >&2; exit 8; }
+    type b3sum jq >/dev/null || { echo "bd-001.04: b3sum and jq are needed for the records" >&2; exit 5; }
     unset RUSTUP_TOOLCHAIN
     JOBS="${JOBS:-2}" FAILED=0
     RUN_ID="${RUN_ID:-bd-001.04-$(date -u +%Y%m%dT%H%M%SZ)}"

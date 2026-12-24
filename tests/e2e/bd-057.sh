@@ -124,7 +124,9 @@ run() {
   local run
   run="$dir.run-$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir "$run"
-  toolchain="$(cd "$dir/tree" && dirname "$(dirname "$(rustup which rustc)")")" || stop "no pinned toolchain" 5
+  toolchain="$(cd "$dir/tree" && rustup which rustc)" || stop "no pinned toolchain" 5
+  toolchain="${toolchain%/bin/rustc}"
+  [[ -x "$toolchain/bin/cargo" ]] || stop "no pinned toolchain in $toolchain" 5
   for path in bin sbin lib lib64; do [[ ! -L "/$path" ]] || binds+=(-p "BindReadOnlyPaths=/usr/$path:/$path"); done
   # What the programs of /usr need of /etc: users, sudo, the linker's cache and the C compiler's alternatives.
   for path in passwd group shadow sudoers sudoers.d pam.d security login.defs nsswitch.conf ld.so.cache alternatives \

@@ -42,11 +42,12 @@ PY
 
 # step NAME EXPECTED_EXIT INPUT_FILE [logger options...] -- PROGRAM ARGUMENT...
 step() {
-  local name="$1" expected="$2" input="$3" status
+  local name="$1" expected="$2" input status
+  input="$(python3 -I tests/e2e/lib/b3sum.py "$3")" || exit 5
   shift 3
   status="$("$XTASK" e2e-log run --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --step "$name" --world Replay \
     --expect-exit "$expected" --stdout-file "$OUT/$name.out" --stderr-file "$OUT/$name.err" \
-    --detail-json "{\"inputs_digest\":\"$(python3 -I tests/e2e/lib/b3sum.py "$input")\"}" "$@")" || {
+    --detail-json "{\"inputs_digest\":\"$input\"}" "$@")" || {
     echo "$name differed: $status" >&2
     cat "$OUT/$name.out" "$OUT/$name.err" >&2 || true
     exit 8

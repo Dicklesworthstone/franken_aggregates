@@ -53,7 +53,7 @@ export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 GIT_CONFIG_GLOBAL=/dev/null G
 
 # checkout REPO COMMIT [ARCHIVE]: the tree of that commit in $WORK/REPO. Sets SOURCE to where it came from.
 checkout() {
-  local dir="$WORK/$1" commit="$2" archive="${3:-}"
+  local dir="$WORK/$1" commit="$2" archive="${3:-}" head changes
   git init -q "$dir"
   if git -C "$dir" fetch -q --depth 1 --no-tags "$GITHUB/$1.git" "$commit"; then
     SOURCE="$GITHUB/$1.git"
@@ -65,8 +65,9 @@ checkout() {
     stop "$1 $commit: neither the remote nor an archive has it" 5
   fi
   git -C "$dir" checkout -q --detach "$commit" || stop "$1 has no commit $commit" 8
-  [[ "$(git -C "$dir" rev-parse HEAD)" == "$commit" && -z "$(git -C "$dir" status --porcelain)" ]] ||
-    stop "the tree of $1 is not $commit" 8
+  head="$(git -C "$dir" rev-parse HEAD)" || stop "$1 has no HEAD" 8
+  changes="$(git -C "$dir" status --porcelain)" || stop "the state of $1 cannot be read" 8
+  [[ "$head" == "$commit" && -z "$changes" ]] || stop "the tree of $1 is not $commit" 8
 }
 
 for sibling in ${SIBLINGS[@]+"${SIBLINGS[@]}"}; do
