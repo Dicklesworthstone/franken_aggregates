@@ -28,8 +28,8 @@ wp = "WP-04"
 bead = "BD-066"
 fallback = "narrow: recorded nightly fallback (ADJ-P-2)"
 kind = "deterministic"
-expected_roster = "crates/xtask/tests/fixtures/bd066_native_roster.json, crates/xtask/tests/fixtures/bd066_admit_roster.json"
-mutated_controls = "nc-other-graph, nc-no-witness, nc-feature-drift, nc-two-runtimes, nc-short-pin, nc-fallback-without-witness, nc-unregistered-runner"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-sub-stable-01/stage.json, crates/xtask/tests/fixtures/bd066_native_roster.json"
+mutated_controls = "3af91cf2a3e85188aaaf624029f2d590bbc9170cf196cdfb8799393ab395060c"
 
 [[stages]]
 stage_key = "3604cc94207c3b7d25409d2059c54bd417ae7c7f2a577261c7f47d05c56b40ad"
@@ -40,8 +40,8 @@ wp = "WP-04"
 bead = "BD-066"
 fallback = "date moves on a required row without a witnessed fallback; narrow: optional row not admitted, or `asupersync` not admitted with witnessed std supervision (KILL-SUB-RUNTIME)"
 kind = "deterministic"
-expected_roster = "crates/xtask/tests/fixtures/bd066_native_roster.json, crates/xtask/tests/fixtures/bd066_admit_roster.json"
-mutated_controls = "nc-other-graph, nc-no-witness, nc-feature-drift, nc-two-runtimes, nc-short-pin, nc-fallback-without-witness, nc-unregistered-runner"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-stack-use-01/stage.json, crates/xtask/tests/fixtures/bd066_native_roster.json"
+mutated_controls = "3af91cf2a3e85188aaaf624029f2d590bbc9170cf196cdfb8799393ab395060c"
 
 [[stages]]
 stage_key = "8ef3251b05270a5d971b40f9486d104f47ded5fb8fb52f38ad0811c39684006f"
@@ -124,8 +124,8 @@ wp = "WP-06"
 bead = "BD-013"
 fallback = "date moves"
 kind = "deterministic"
-expected_roster = "crates/fquarry-verify/tests/fixtures/bd013_roster.json"
-mutated_controls = "verify-omitted-step, verify-reordered-step, verify-duplicate-step, verify-wrong-cut, verify-extra-step, verify-unregistered-runner, verify-substituted-principal, verify-missing-bundle, verify-group-writable-trust-root, verify-unreadable-trust-root, verify-unpinned-build, verify-stand-in-fixture, verify-same-principal, verify-missing-clean-manifest, verify-principal-override, verify-steplog-gap, verify-steplog-reorder, verify-steplog-duplicate, verify-steplog-broken-link"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-verify-01/stage.json, crates/fquarry-verify/tests/fixtures/bd013_roster.json"
+mutated_controls = "79460b002a47adacf9c64389a6431c7574c3a63a25d730d09646d84a276e7a36"
 
 [[stages]]
 stage_key = "88321ff6bafc6a27ce71e7b0bcfe658ef397dc98a50e55f1707605ffb3f78be7"
