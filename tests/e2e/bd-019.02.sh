@@ -184,14 +184,16 @@ def remedies():
     verbs = {"251": "data license-check", "252": "data license-check", "253": "data notice", "264": "data export"}
     ran = Counter()
     for case, path in documents.items():
-        exit_code, envelope = run("data", "license-check", "--export-path", path)
+        exit_code, envelope = run("data", "license-check", "--export-path", path, **env)
         if not exit_code:
             continue
         code = envelope["refusal"]["code"]
         name, *remedy = envelope["next_actions"][0]["argv"]
         verb = verbs.get(code[-3:], "robot-docs refusal")
+        if envelope["refusal"]["reason"] == "uncovered_source_grant":  # no command writes the owner's grant
+            verb = "robot-docs schemas"
         expect(name == "fquarry" and " ".join(remedy[:2]) == verb, case, remedy)
-        expect(verb.startswith("data") or remedy[2:] == [code], case, remedy)
+        expect(verb != "robot-docs refusal" or remedy[2:] == [code], case, remedy)
         expect("raw" not in remedy, case, remedy)
         done, shown = run(*remedy, **env)
         expect(done == 0 and not shown.get("refusal"), case, remedy, shown)
