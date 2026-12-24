@@ -491,13 +491,14 @@ fn pinned_stream_manifests_verify_length_digest_and_role() {
         .verify_pinned_streams(&dist, &base, &inp)
         .expect("exact pinned streams pass");
 
+    // §11.7: a time proof for different inputs fails intake under 308, and the ledger's importer says the same.
     // Length mismatch on distribution
     let mut dist_extra = dist.clone();
     dist_extra.push(b' ');
     let err = commitment
         .verify_pinned_streams(&dist_extra, &base, &inp)
         .unwrap_err();
-    assert_eq!(err.code.as_deref(), Some(REF_EDITION_ROSTER_OR_CHRONOLOGY));
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
 
     // Same-length 1-byte tamper on baseline
     let mut base_tampered = base.clone();
@@ -505,7 +506,7 @@ fn pinned_stream_manifests_verify_length_digest_and_role() {
     let err = commitment
         .verify_pinned_streams(&dist, &base_tampered, &inp)
         .unwrap_err();
-    assert_eq!(err.code.as_deref(), Some(REF_EDITION_ROSTER_OR_CHRONOLOGY));
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
 
     // Same-length 1-byte tamper on as_of_inputs
     let mut inp_tampered = inp.clone();
@@ -513,7 +514,7 @@ fn pinned_stream_manifests_verify_length_digest_and_role() {
     let err = commitment
         .verify_pinned_streams(&dist, &base, &inp_tampered)
         .unwrap_err();
-    assert_eq!(err.code.as_deref(), Some(REF_EDITION_ROSTER_OR_CHRONOLOGY));
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
 
     // Role swap rejected
     let mut swapped = commitment.clone();
@@ -801,7 +802,7 @@ fn day1_tape_seal_verify_roundtrip_tamper_and_retrospective_only_mode() {
     tampered[0] ^= 0xff;
     fs::write(&base_file, &tampered).unwrap();
     let err = verify_day1_tape(&lanes_path(), &tape_dir, Some(&trust_cfg), true).unwrap_err();
-    assert_eq!(err.code.as_deref(), Some(REF_EDITION_ROSTER_OR_CHRONOLOGY));
+    assert_eq!(err.code.as_deref(), Some(REF_INTAKE_UNWITNESSED_OR_LATE));
     assert_eq!(err.exit_code, 8);
 
     // Real non-synthetic roster with absent owner witness: retrospective-only dispositions seal cleanly

@@ -1224,6 +1224,8 @@ impl ByteManifestDigest {
         })
     }
 
+    /// Other bytes than the pinned ones refuse with FQUARRY-REF-308: a time proof of the commitment is then one for
+    /// different inputs (§11.7).
     pub fn verify_bytes(
         &self,
         expected_role: StreamRole,
@@ -1237,14 +1239,14 @@ impl ByteManifestDigest {
         }
         let actual_len = bytes.len() as u64;
         if actual_len != self.byte_len {
-            return Err(ForecastError::chronology_or_roster(format!(
+            return Err(ForecastError::unwitnessed_or_late(format!(
                 "pinned {:?} stream byte_len mismatch: expected {}, got {}",
                 expected_role, self.byte_len, actual_len
             )));
         }
         let actual_digest = Digest::of_bytes(bytes);
         if actual_digest != self.blake3 {
-            return Err(ForecastError::chronology_or_roster(format!(
+            return Err(ForecastError::unwitnessed_or_late(format!(
                 "pinned {:?} stream digest mismatch: expected {}, got {}",
                 expected_role, self.blake3, actual_digest
             )));

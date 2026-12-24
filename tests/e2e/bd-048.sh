@@ -16,10 +16,24 @@
 #   8. verify-tape                the stored tape itself
 # It stops at the first step that fails, with that step's exit code. A row with neither part stops it at step 7.
 # Needs XTASK_BIN, a prebuilt `xtask` for this host. It never signs and writes no verdict: BD-068 checks the log.
+#
+# `bd-048.sh stage` is the run that earns the receipt of the Day-1 half of GATE-FCST-01. The commands and their answers
+# are in known_answers/gate-fcst-01-day1/. tests/e2e/lib/battery.sh runs them, has the verifier rerun them, and
+# describes the variables that choose the programs, the commit and the OS users.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
+case "${1:-}" in
+  "") ;;
+  stage)
+    export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-048-$(date -u +%Y%m%dT%H%M%SZ)}"
+    BATTERY_PINS="$(bash tests/e2e/lib/ship.sh "xtask=${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-target}/debug}/xtask")"
+    export BATTERY_PINS
+    exec bash tests/e2e/lib/battery.sh run gate-fcst-01-day1 program_case
+    ;;
+  *) echo "usage: bd-048.sh [stage]" >&2; exit 2 ;;
+esac
 XTASK_BIN="${XTASK_BIN:?set XTASK_BIN to a prebuilt xtask}"
 LANES=registries/forecast_lanes.toml
 LANES_DIGEST="59b249eedb483ccad820b331c23adf5f39929309ab7a21a29c4edbb822651d6a"
