@@ -276,6 +276,7 @@ pub fn evaluate_g_data_lic(req: &LicenceCheckRequest<'_>) -> Result<(), DataCont
 #[serde(deny_unknown_fields)]
 pub struct OperationAggregateCell {
     pub cell_id: String,
+    /// What the total covers, named in a refusal. It never keeps two totals from being audited together.
     pub scope_key: String,
     pub operation_ids: BTreeSet<String>,
     pub total_value: i128,
@@ -738,10 +739,11 @@ impl Rat {
 /// Audit California SMARA `PRC §2207(g)` statutory count floor (`>= 3` mining operations) AND
 /// exact rational linear-recovery differencing (`P04-C08`, `ADJ-X2-5`, `FQUARRY-REF-252`, exit 7).
 ///
-/// Uses exact `i128` rational Gauss-Jordan elimination (RREF) over each scope's cell-operation
-/// incidence matrix. By linear algebra, an unknown operation `x_k` is linearly recoverable from
-/// the published + candidate cells and `known_single_operations` iff the unique RREF contains a
-/// unit row `e_k` (exactly one non-zero entry). Catches:
+/// Uses exact `i128` rational Gauss-Jordan elimination (RREF) over the cell-operation incidence matrix
+/// of all totals that share operations, whatever their `scope_key`. By linear algebra, an unknown
+/// operation `x_k` is linearly recoverable from the published + candidate cells and
+/// `known_single_operations` iff the unique RREF contains a unit row `e_k` (exactly one non-zero
+/// entry). Catches:
 /// - Published 3-operation total (`90`) minus two independently known operations (`35`, `25`);
 /// - Pairwise nested/sequential differences (`{1,2,3}` and `{1,2,3,4}`);
 /// - Non-nested linear combinations (`U={1..7}`, `A={1..4}`, `B={4..7}` => `op4 = A + B - U`);
@@ -775,48 +777,53 @@ pub fn audit_ca_prc_2207g_differencing(
         }
     }
 
-    // 2. Group all prior + candidate cells by `scope_key` and run exact rational RREF.
-    let mut by_scope: BTreeMap<&str, Vec<&OperationAggregateCell>> = BTreeMap::new();
-    for cell in prior_released_cells.iter().chain(candidate_cells.iter()) {
-        by_scope
-            .entry(cell.scope_key.as_str())
-            .or_default()
-            .push(cell);
-    }
-
-    for (scope, cells) in by_scope {
-        let mut unknown_ops_set: BTreeSet<&str> = BTreeSet::new();
-        let mut active_cells: Vec<&OperationAggregateCell> = Vec::new();
-        for cell in &cells {
-            let rem: Vec<&str> = cell
-                .operation_ids
-                .iter()
-                .map(String::as_str)
-                .filter(|op| !known_single_operations.contains_key(*op))
-                .collect();
-            if rem.len() == 1 {
-                return Err(DataContractError::new(
-                    FQUARRY_REF_252,
-                    7,
-                    "G-DATA-CONF",
-                    "ca_prc_2207g_differencing_recovery",
-                    format!(
-                        "CA PRC §2207(g) subtraction/differencing audit in scope `{scope}` cell `{}` isolates single operation `{}`",
-                        cell.cell_id, rem[0]
-                    ),
-                    format!("fquarry data license-check --corpus {corpus_id} --check-joint-diff"),
-                    None,
-                ));
-            }
-            if !rem.is_empty() {
-                unknown_ops_set.extend(rem);
-                active_cells.push(*cell);
-            }
-        }
-
-        if active_cells.is_empty() || unknown_ops_set.is_empty() {
+    // 2. Group the totals by the unknown operations that they share, directly or through other totals. Only
+    //    totals of one group can be combined. `scope_key` does not separate them: a county's total and its
+    //    state's total differ by the rest of the state (INV-DATA-2, nested releases).
+    let mut groups: Vec<(BTreeSet<&str>, Vec<&OperationAggregateCell>)> = Vec::new();
+    for cell in prior_released_cells.iter().chain(candidate_cells) {
+        let mut unknown: BTreeSet<&str> = cell
+            .operation_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|op| !known_single_operations.contains_key(*op))
+            .collect();
+        if unknown.is_empty() {
             continue;
         }
+        if unknown.len() == 1 {
+            return Err(DataContractError::new(
+                FQUARRY_REF_252,
+                7,
+                "G-DATA-CONF",
+                "ca_prc_2207g_differencing_recovery",
+                format!(
+                    "CA PRC §2207(g) subtraction/differencing audit in scope `{}` cell `{}` isolates single operation `{}`",
+                    cell.scope_key,
+                    cell.cell_id,
+                    unknown.into_iter().collect::<String>()
+                ),
+                format!("fquarry data license-check --corpus {corpus_id} --check-joint-diff"),
+                None,
+            ));
+        }
+        let mut cells = Vec::new();
+        groups.retain_mut(|(operations, members)| {
+            let apart = operations.is_disjoint(&unknown);
+            if !apart {
+                unknown.append(operations);
+                cells.append(members);
+            }
+            apart
+        });
+        cells.push(cell);
+        groups.push((unknown, cells));
+    }
+
+    // 3. Exact rational RREF over each group.
+    for (unknown_ops_set, active_cells) in groups {
+        let scopes: BTreeSet<&str> = active_cells.iter().map(|c| c.scope_key.as_str()).collect();
+        let scope = scopes.into_iter().collect::<Vec<_>>().join("` and `");
         if unknown_ops_set.len() > MAX_RREF_UNKNOWN_OPS || active_cells.len() > MAX_RREF_CELLS {
             return Err(DataContractError::new(
                 FQUARRY_REF_252,

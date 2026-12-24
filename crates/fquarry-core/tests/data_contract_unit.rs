@@ -1031,32 +1031,66 @@ proptest! {
         prop_assert_eq!(la.join(&la), la.clone());
     }
 
-    /// Property (b): satisfying PII stripping or CA >=3 floor never discharges another
-    /// active predicate in the conjunction.
+    /// Property (b): for every pair of predicate kinds, a release under both is refused exactly when one
+    /// of them alone refuses it, and with the refusal of that one.
     #[test]
     fn prop_satisfying_one_predicate_never_discharges_another(
+        purpose in prop::sample::select(vec![
+            ReleasePurpose::PublicExport,
+            ReleasePurpose::TenantInternalAnalysis,
+            ReleasePurpose::CleanRoomReviewerValuation,
+        ]),
         pii_stripped in any::<bool>(),
-        other_idx in 0u8..3u8,
+        own_tenant in any::<bool>(),
+        admitted in any::<bool>(),
+        operations in 1usize..=5,
+        client_count in 1u64..=4,
+        reporting_tonnage_count in 0u64..=3,
     ) {
-        let other = match other_idx {
-            0 => tenant_pred("tenant-a", "TenantOperatorOnly", "mvc-2"),
-            1 => agency_supp_pred("W", "bls.qcew"),
-            _ => dcr_pred("deal-1", "target"),
+        let kinds = [
+            ca_pred("ca"),
+            toarc_pred("toarc"),
+            agency_supp_pred("W", "usgs"),
+            pii_pred("fmcsa"),
+            tenant_pred("tenant-a", "TenantOperatorOnly", "mvc-2"),
+            dcr_pred("deal-1", "target"),
+        ];
+        let tenant = TenantId::new(if own_tenant { "tenant-a" } else { "tenant-b" }).unwrap();
+        let admission = CleanRoomAdmission {
+            clean_room_id: "deal-1".to_owned(),
+            open_cap_4_enabled: true,
+            active_not_withdrawn: true,
+            admitted_reviewer_principals: BTreeSet::from(["public-recipient".to_owned()]),
         };
-        let preds = ConfidentialityPredicateSet::empty()
-            .with_artifact_predicate(pii_pred("fmcsa"))
-            .with_artifact_predicate(ca_pred("ca"))
-            .with_artifact_predicate(other);
-        let safe_ca = [op_cell("c", "s", &["op-1", "op-2", "op-3"], 90)];
-        let empty_known = BTreeMap::new();
-        let mut req = base_conf_req(&preds, ReleasePurpose::PublicExport, &empty_known);
-        req.pii_stripped_clean = pii_stripped;
-        req.candidate_cells = &safe_ca;
-        let err = evaluate_g_data_conf(&req).unwrap_err();
-        if other_idx == 2 {
-            prop_assert_eq!(err.code, FQUARRY_REF_462);
-        } else {
-            prop_assert_eq!(err.code, FQUARRY_REF_252);
+        let pits = ["op-1", "op-2", "op-3", "op-4", "op-5"];
+        let cells = [op_cell("c", "s", &pits[..operations], 90)];
+        let clients = [ToarcMunicipalCell {
+            municipality: "Synthetic Township".to_owned(),
+            client_count,
+            reporting_tonnage_count,
+        }];
+        let known = BTreeMap::new();
+        let refusal = |active: [&ConfidentialityPredicate; 2]| {
+            let preds = ConfidentialityPredicateSet::empty()
+                .with_artifact_predicate(active[0].clone())
+                .with_artifact_predicate(active[1].clone());
+            let mut req = base_conf_req(&preds, purpose, &known);
+            req.recipient_tenant = Some(&tenant);
+            req.recipient_compartment = Some("TenantOperatorOnly");
+            req.pii_stripped_clean = pii_stripped;
+            req.candidate_cells = &cells;
+            req.toarc_cells = &clients;
+            req.clean_room_admission = admitted.then_some(&admission);
+            let refused = evaluate_g_data_conf(&req).err()?;
+            Some((refused.code.clone(), refused.reason.clone()))
+        };
+        for one in &kinds {
+            for other in &kinds {
+                let alone = [refusal([one, one]), refusal([other, other])];
+                let both = refusal([one, other]);
+                prop_assert_eq!(both.is_some(), alone.iter().any(Option::is_some));
+                prop_assert!(both.is_none() || alone.contains(&both), "{:?} of {:?}", both, alone);
+            }
         }
     }
 
@@ -1086,39 +1120,38 @@ proptest! {
         prop_assert_eq!(err.exit_code, 7);
     }
 
-    /// Property (d): for any generated nested or paired release of 1..=20 operations with
-    /// integer values in [0, 10^6], whenever subtraction isolates a single operation's value,
-    /// G-DATA-CONF refuses FQUARRY-REF-252.
+    /// Property (d): among the totals of 1 to 20 operations, two whose difference is one operation are
+    /// never both released, whichever came first, whatever their scopes are called and whatever else
+    /// was released before.
     #[test]
     fn prop_ca_differencing_catches_any_isolated_operation(
-        values in prop::collection::vec(0i128..=1_000_000i128, 3usize..=20usize),
-        drop_idx in 0usize..20usize,
+        values in prop::collection::vec(0i128..=1_000_000i128, 1usize..=20usize),
+        target in any::<prop::sample::Index>(),
+        members in any::<u32>(),
+        further in prop::collection::vec(any::<u32>(), 0..4),
+        scopes in prop::collection::vec("[a-c]", 6),
+        larger_first in any::<bool>(),
     ) {
-        let n = values.len();
-        let target = drop_idx % n;
-        let all_ops: BTreeSet<String> = (0..n).map(|i| format!("op-{i}")).collect();
-        let all_sum: i128 = values.iter().sum();
-        let mut sub_ops = all_ops.clone();
-        sub_ops.remove(&format!("op-{target}"));
-        let sub_sum: i128 = all_sum - values[target];
-
-        let history = [OperationAggregateCell {
-            cell_id: "hist-sub".to_owned(),
-            scope_key: "ca-county".to_owned(),
-            operation_ids: sub_ops,
-            total_value: sub_sum,
-        }];
-        let candidate = [OperationAggregateCell {
-            cell_id: "cand-all".to_owned(),
-            scope_key: "ca-county".to_owned(),
-            operation_ids: all_ops,
-            total_value: all_sum,
-        }];
+        let target = 1u32 << target.index(values.len());
+        let total = |number: usize, members: u32| {
+            let counted = (0..values.len()).filter(|each| members & (1 << each) != 0);
+            OperationAggregateCell {
+                cell_id: format!("total-{number}"),
+                scope_key: scopes[number].clone(),
+                operation_ids: counted.clone().map(|each| format!("op-{each}")).collect(),
+                total_value: counted.map(|each| values[each]).sum(),
+            }
+        };
+        let (smaller, larger) = (total(0, members & !target), total(1, members | target));
+        let (earlier, candidate) = if larger_first { (larger, smaller) } else { (smaller, larger) };
+        let mut history: Vec<_> =
+            further.iter().enumerate().map(|(number, members)| total(number + 2, *members)).collect();
+        history.push(earlier);
         let preds = ConfidentialityPredicateSet::empty().with_artifact_predicate(ca_pred("ca"));
         let empty_known = BTreeMap::new();
         let mut req = base_conf_req(&preds, ReleasePurpose::PublicExport, &empty_known);
         req.prior_released_cells = &history;
-        req.candidate_cells = &candidate;
+        req.candidate_cells = std::slice::from_ref(&candidate);
         let err = evaluate_g_data_conf(&req).unwrap_err();
         prop_assert_eq!(err.code, FQUARRY_REF_252);
         prop_assert_eq!(err.exit_code, 7);
@@ -1127,33 +1160,23 @@ proptest! {
     /// Property (e): FMT-NOTICE-1 output is byte-identical across any input order of the same LicenceSet.
     #[test]
     fn prop_fmt_notice_1_order_invariant(
-        entries in prop::collection::vec(("[a-z]{3,6}", "[A-Z0-9-]{3,8}", "[a-z][a-z ]{4,19}"), 1..8),
+        (entries, shuffled) in
+            prop::collection::vec(("[a-z]{3,6}", "[A-Z0-9-]{3,8}", "[a-z][a-z ]{4,19}"), 1..8)
+                .prop_flat_map(|entries| (Just(entries.clone()), Just(entries).prop_shuffle())),
     ) {
-        let mut set_fwd = LicenceSet::empty();
-        set_fwd.tiers.insert(LicenceTierKey::T2);
-        let mut set_rev = LicenceSet::empty();
-        set_rev.tiers.insert(LicenceTierKey::T2);
-
-        for (src, lic, txt) in &entries {
-            set_fwd.notices.push(NoticeEntry {
+        let build = |entries: &[(String, String, String)]| {
+            let mut set = LicenceSet::empty();
+            set.tiers.insert(LicenceTierKey::T2);
+            set.notices.extend(entries.iter().map(|(src, lic, txt)| NoticeEntry {
                 source_id: src.clone(),
                 record_licence_id: lic.clone(),
                 attribution_text: txt.clone(),
                 terms_url: format!("https://example.org/{src}"),
                 change_note: None,
-            });
-        }
-        for (src, lic, txt) in entries.iter().rev() {
-            set_rev.notices.push(NoticeEntry {
-                source_id: src.clone(),
-                record_licence_id: lic.clone(),
-                attribution_text: txt.clone(),
-                terms_url: format!("https://example.org/{src}"),
-                change_note: None,
-            });
-        }
-        let b1 = NoticeBundle::build("prop-notice", "public", &set_fwd).unwrap();
-        let b2 = NoticeBundle::build("prop-notice", "public", &set_rev).unwrap();
+            }));
+            NoticeBundle::build("prop-notice", "public", &set).unwrap()
+        };
+        let (b1, b2) = (build(&entries), build(&shuffled));
         prop_assert_eq!(&b1.notice_txt, &b2.notice_txt);
         prop_assert_eq!(&b1.attribution_map_json, &b2.attribution_map_json);
         prop_assert_eq!(b1.bundle_digest, b2.bundle_digest);
@@ -1294,6 +1317,39 @@ fn planted_negatives_defect2_scoped_predicates_and_rref_linear_differencing() {
     let err_big = evaluate_g_data_conf(&r_big).unwrap_err();
     assert_eq!(err_big.code, FQUARRY_REF_252);
     assert_eq!(err_big.reason, "ca_prc_2207g_differencing_budget_exceeded");
+}
+
+/// Totals that share operations are compared whatever their scopes are called: a state's total less its
+/// county's gives away the only operation elsewhere (INV-DATA-2, nested releases).
+#[test]
+fn a_county_total_is_subtracted_from_its_states_total() {
+    let preds = ConfidentialityPredicateSet::empty().with_artifact_predicate(ca_pred("ca.dmr"));
+    let known = BTreeMap::new();
+    let refusal = |earlier: &OperationAggregateCell, candidate: &OperationAggregateCell| {
+        let mut req = base_conf_req(&preds, ReleasePurpose::PublicExport, &known);
+        req.prior_released_cells = std::slice::from_ref(earlier);
+        req.candidate_cells = std::slice::from_ref(candidate);
+        let refused = evaluate_g_data_conf(&req).err()?;
+        assert_eq!(
+            (refused.code.as_str(), refused.exit_code),
+            (FQUARRY_REF_252, 7)
+        );
+        assert_eq!(refused.reason, "ca_prc_2207g_linear_differencing_recovery");
+        Some(refused.message.to_string())
+    };
+    let county = op_cell("c", "county", &["op-1", "op-2", "op-3"], 90);
+    let state = op_cell("s", "state", &["op-1", "op-2", "op-3", "op-4"], 130);
+    for (earlier, candidate) in [(&county, &state), (&state, &county)] {
+        let message = refusal(earlier, candidate).expect("must refuse");
+        assert!(message.contains("`county` and `state`"), "{message}");
+        assert!(message.ends_with("`op-4`"), "{message}");
+    }
+
+    // The rest of a larger state is three operations, and another county shares none.
+    let rest = ["op-1", "op-2", "op-3", "op-4", "op-5", "op-6"];
+    assert_eq!(refusal(&county, &op_cell("s", "state", &rest, 190)), None);
+    let other = op_cell("o", "county", &["op-7", "op-8", "op-9"], 60);
+    assert_eq!(refusal(&county, &other), None);
 }
 
 /// A table over `cells` whose lines are `(printed or withheld cells, printed total)`. `0` stands for a

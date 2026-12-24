@@ -482,6 +482,8 @@ counts as exposed. A table without a withheld cell passes unaudited. `fquarry da
 
 No claim: `Wide` covers the sums the caller lists and nothing else a reader may know, such as a producer's own
 figure. It does not replace the three-operation floor of California's PRC §2207(g), which `data_contract` checks.
+That check compares all totals that share operations, whatever their `scope_key` says. It refuses when the totals
+give one operation away. A difference that leaves the sum of two operations is not refused.
 
 ## Claims from stored tables (`data_contract::table_claim`)
 
