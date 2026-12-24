@@ -12,7 +12,7 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "80baa95590673380753803a3085d7a86dc31c310d72899659faf559be6f2ce24",
+        "expected_roster": "8c2bcb2725af90a41588bd42038a20a786f27f13082d8d953a15c267a9f3eddb",
         "mutated_controls": "c4b6e2b10d8e3914395c9693165f375caa4f4cc903db4b99d8d68604535fd1f6"
       }
     },
@@ -22,6 +22,13 @@
       "steps": [
         {
           "step": "exit-classes",
+          "world": "Replay",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "intake-exits",
           "world": "Replay",
           "required_detail_fields": [
             "cut"
@@ -100,6 +107,12 @@
         "expected_exit_code": 0
       },
       {
+        "step": "intake-exits",
+        "expected_cut": "cut.m0.gate_surf_02.v1",
+        "expected_world": "Replay",
+        "expected_exit_code": 0
+      },
+      {
         "step": "flag-mutations",
         "expected_cut": "cut.m0.gate_surf_02.v1",
         "expected_world": "Replay",
@@ -154,7 +167,7 @@
         "expected_exit_code": 0
       }
     ],
-    "terminal_position": "10",
+    "terminal_position": "11",
     "comparison_rule": {
       "kind": "exact_digest"
     },
@@ -181,6 +194,10 @@
       {
         "name": "exit-classes",
         "digest": "7bd7267c6fde2e3813fb704573ebc6df45822e40ae8d0218c034237cd6ab1c3d"
+      },
+      {
+        "name": "intake-exits",
+        "digest": "46de639178b547e034f115161d5fed2a88a47c3bcd2b9a6eed679055d49e77de"
       },
       {
         "name": "flag-mutations",

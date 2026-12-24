@@ -1,0 +1,964 @@
+# GATE-DATA-03, the M0 exit of the corpus (BD-019.03): quarantine, custody, typed lineage and the compiled manifest.
+#
+# Two kinds of input. Every row, name and figure under `made` and in a case is invented. `captured` says what the ten
+# sources of MVC-0 that our readers can read hold: tests/e2e/bd-019.03.sh adopts them on the mirror's host and builds
+# their manifest, `captured.json`, which has digests and counts and no row. The cases audit that manifest and changed
+# copies of it. The figures of the publishers themselves are checked by the script, in steps of its own.
+#
+# The files, the fields of a case and the words of a command are those of gate-data-03-readers/cases.toml. More here:
+# - `change`: a copy of a JSON file, or of a folder with one (`file`), with other values at the places in `set`. In
+#   `to`, `{}` is the name of the case. `seal` gives a changed manifest its right digest again.
+# - `damage.missing`: the file with that digest is not there at all.
+# - `tells`: texts that the answer must hold by themselves.
+#
+# Derivation. No answer is written here except what a refusal is called. derive_stages.py works them out: rows, sums,
+# twins and withheld cells by its own reading of the rows; each split by its own judge of the graph; the digest of a
+# proof from its definition in CONTRACT.md of `fquarry-ingest`, "Split proofs"; dialects from the registry.
+
+[shows.quarantine]
+rows = "/data/report/rows_accepted"
+excluded = "/data/report/rows_excluded"
+quarantined = "/data/report/rows_quarantined"
+dropped = "/data/report/rows_dropped"
+subtotals = "/data/report/structural_subtotals_tagged"
+twins = "/data/report/duplicate_candidates_flagged"
+personal = "/data/report/pii_tokens_detected"
+tons = "/data/accepted_tons_sum"
+unit = "/data/unit_native"
+withheld = "/data/suppressed_cells_count"
+reason = "/refusal/reason"
+
+[shows.dialects]
+count = "/data/count"
+dialects = "/data/dialects/*/dialect_id"
+
+[shows.split]
+promoted = "/promoted"
+calibration = "/checked_calibration_nodes"
+holdout = "/checked_holdout_nodes"
+score = "/residual_score"
+proof = "/proof_digest"
+reason = "/reason"
+
+[shows.capture]
+source = "/receipt/source_id"
+status = "/endpoint_status"
+terms = "/receipt/outcome/Live/terms_sha256"
+
+[shows.adopt]
+source = "/record/request/source_id"
+origin = "/record/origin"
+rows = "/record/summary/report/rows_accepted"
+dropped = "/record/summary/report/rows_dropped"
+twins = "/record/summary/report/duplicate_candidates_flagged"
+
+[shows.stage]
+staged = "/staged/*"
+synthetic = "/synthetic"
+
+[shows.build]
+sources = "/data/source_count"
+synthetic = "/data/synthetic"
+reason = "/refusal/reason"
+
+[shows.verify]
+sources = "/data/source_count"
+files = "/data/verified_cas_blobs"
+changed_manifest_found = "/data/perturb_controls/manifest_tamper_detected"
+changed_file_found = "/data/perturb_controls/cas_object_tamper_detected"
+missing_file_found = "/data/perturb_controls/missing_blob_detected"
+reason = "/refusal/reason"
+
+[shows.audit]
+sources = "/data/source_count"
+synthetic = "/data/synthetic"
+withheld = "/data/suppressed_cells_total"
+proof = "/data/lineage_proof"
+reason = "/refusal/reason"
+
+[shows.exposure]
+exact = "/exact"
+narrow = "/narrow"
+wide = "/wide"
+
+# `fquarry` reads text itself. With `--worker-bin` the isolated parser of `ingest/` does, which is other code.
+[asks.permits]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --dialect pa_dep_im_xlsx_v1 --source pa.dep_im
+  --emit-report --check-pii --json"""
+read = ["{}.txt", "/data/content_digest"]
+
+[asks.permits-worker]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --dialect pa_dep_im_xlsx_v1 --source pa.dep_im
+  --worker-bin &/fquarry-ingest --emit-report --check-pii --json"""
+read = ["{}.txt", "/data/content_digest"]
+
+[asks.carriers]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --dialect fmcsa_census_csv_v1 --source fmcsa.census
+  --emit-report --check-pii --json"""
+read = ["{}.txt", "/data/content_digest"]
+
+[asks.carriers-worker]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --dialect fmcsa_census_csv_v1 --source fmcsa.census
+  --worker-bin &/fquarry-ingest --emit-report --check-pii --json"""
+read = ["{}.txt", "/data/content_digest"]
+
+[asks.parcels]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --dialect state_parcel_csv_v1 --source wa.parcels_2026
+  --emit-report --check-pii --json"""
+read = ["{}.txt", "/data/content_digest"]
+
+[asks.parcels-worker]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --dialect state_parcel_csv_v1 --source wa.parcels_2026
+  --worker-bin &/fquarry-ingest --emit-report --check-pii --json"""
+read = ["{}.txt", "/data/content_digest"]
+
+[asks.tonnage]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --dialect usgs_agg_ts_xlsx_v1 --source usgs.agg_ts
+  --emit-report --check-pii --json"""
+read = ["{}.txt", "/data/content_digest"]
+
+[asks.tonnage-worker]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.txt --dialect usgs_agg_ts_xlsx_v1 --source usgs.agg_ts
+  --worker-bin &/fquarry-ingest --emit-report --check-pii --json"""
+read = ["{}.txt", "/data/content_digest"]
+
+[asks.split]
+shows = "split"
+words = "fquarry-ingest split --input %/{}.json"
+
+# `corpus build` finds the folder `stage` beside the file that it writes.
+[asks.changed-build]
+shows = "build"
+words = "fquarry corpus build --tier mvc-0 --out %/{}/mvc0.json --json"
+
+[asks.real-build]
+shows = "build"
+words = "fquarry corpus build --tier mvc-0 --real-only --out %/{}/mvc0.json --json"
+
+[asks.audit]
+shows = "audit"
+words = "fquarry corpus audit --manifest %/{}.json --require-noncircular --check-absences --json"
+
+[made.pages]
+terms = "Invented terms"
+"msha.mines" = [
+  "MINE_ID|CURRENT_MINE_NAME|CURRENT_MINE_STATUS|STATE|PRIMARY_CANVASS|PRIMARY_SIC_CD",
+  '3600001|"Invented North Quarry"|Active|PA|Stone|142200',
+  '4400002|"Invented South Quarry"|Active|VA|Stone|142200',
+]
+# "Total" in a company's name does not make its row a total. The last two rows are twins, and nobody has decided
+# whether they are one quarry.
+"pa.dep_im" = [
+  ["Company", "Permit", "Production", "Hours"],
+  ["Total Invented Corp", "P1", 700, 10],
+  ["Invented Quarry", "P2", 50001, 2500],
+  ["Invented Quarry North", "P3", 50001, 2500],
+]
+"va.dmm" = [["COMPANY NAME", "PERMIT", "TYPE", "TONNAGE"], ["Invented Stone", "V1", "Crushed Stone", 500]]
+
+[made.selections.pa]
+sheet = "2025"
+header_row = 1
+first_data_row = 2
+last_data_row = 4
+columns = [
+  { column = "A", expected_header = "Company", output_header = "OPERATOR_NAME" },
+  { column = "B", expected_header = "Permit", output_header = "PERMIT_ID" },
+  { column = "C", expected_header = "Production", output_header = "PRODUCTION_TONS" },
+  { column = "D", expected_header = "Hours", output_header = "HOURS" },
+]
+
+[made.selections.va]
+sheet = "2025"
+header_row = 1
+first_data_row = 2
+last_data_row = 2
+columns = [
+  { column = "A", expected_header = "COMPANY NAME", output_header = "COMPANY" },
+  { column = "B", expected_header = "PERMIT", output_header = "PERMIT_NO" },
+  { column = "C", expected_header = "TYPE", output_header = "COMMODITY" },
+  { column = "D", expected_header = "TONNAGE", output_header = "SOURCE_TONS" },
+]
+
+# The captures, each by the SHA-256 of its receipt. `rows` are accepted and excluded; none is quarantined or dropped.
+# `table` is what the parser is told about the layout, from ingest/crates/fquarry-ingest/tests/fixtures/. The counts
+# come from separate Python readers of the files, or were read by eye from the page (USGS: Delaware, Louisiana and
+# Nebraska withhold ten figures each). `run` is the SHA-256 of the mirror's Week-1 run that GATE-DATA-02 audits.
+
+[captured]
+run = "96e4b534a35e1c6f3868c9761c13fc0c52820ead5d8382183ad5fc4f5d01a10f"
+
+[captured.sources."bls.ppi"]
+receipt = "0a284d7b8bb9c88e01558b946e608c7fa470dc31fbab34c7b12d738d019c8bc4"
+dialect = "bls_api_json_v1"
+table = ["json-table", "bls_series_table"]
+rows = [37, 0]
+
+[captured.sources."bls.qcew"]
+receipt = "ff7fc02aadd1bb8158e5b55cf122542ee945982db2b5497352b73b3013e63130"
+dialect = "bls_qcew_csv_v1"
+rows = [762, 0]
+withheld = 20125
+
+[captured.sources."msha.hours"]
+receipt = "7df60a065985bb430b2bc2a1a3434ea78856688bcd179d6be6b73e642479e5ce"
+dialect = "msha_pipe_zip_v1"
+rows = [659493, 0]
+
+[captured.sources."msha.mines"]
+receipt = "0404a6a0f248ec66d0abbad53bc9dc8f80e43b8c7a22e9235079a3c781fecc63"
+dialect = "msha_pipe_zip_v1"
+rows = [92167, 0]
+
+# The rows add up to one ton more than the printed total, which the rounding of twelve figures explains.
+[captured.sources."ok.dom"]
+receipt = "34aba140ea3b91ea6a77cb705ed20717ae47be9cdb20b612855bcdcc42f299a0"
+dialect = "ok_dom_pdf_v1"
+table = ["pdf-table", "ok_dom_2025_table"]
+rows = [11, 1]
+tons = { rows = 89110303, printed = 89110302 }
+
+# The subtotals that Pennsylvania prints are 2,000 tons short in one county. "Total Recycling Corp" holds the Fullerton
+# Slag Bank, and Gettysburg Quarry and Gettysburg Quarry North report the same tons and hours.
+[captured.sources."pa.dep_im"]
+receipt = "f8d4a90c8233044c5931eec9a3141deb6aea26bbc597f764cee46e8984d2d2f4"
+dialect = "pa_dep_im_xlsx_v1"
+table = ["workbook-table", "pa_dep_im_2025_tables"]
+rows = [898, 0]
+twins = 29
+tons = { rows = 103947203, printed = 103945203 }
+
+[captured.sources."txdot.brsqc"]
+receipt = "e299fda767d0fa5e9d4e048e7c4722b49bb9e08459d5eabac1df319f55d216c9"
+dialect = "txdot_rsqc_pdf_v1"
+table = ["pdf-table", "txdot_brsqc_2026_tables_1_9"]
+rows = [122, 0]
+
+[captured.sources."txdot.crsqc"]
+receipt = "a30ecf2b026bde9c7b5600dcc67807e6cc83d365b907a6b6849bc9997f3fb3f7"
+dialect = "txdot_rsqc_pdf_v1"
+table = ["pdf-table", "txdot_crsqc_2026_table"]
+rows = [205, 0]
+
+[captured.sources."usgs.mis_conagg"]
+receipt = "fbf0418a69e840533eddb5da1d5006747e28828c4f6901d89834b92afe19b903"
+dialect = "usgs_mis_pdf_v1"
+table = ["pdf-table", "usgs_mis_2026q2_table_2"]
+rows = [50, 1]
+withheld = 30
+
+[captured.sources."va.dmm"]
+receipt = "27b65419416f2e214eb569fcc9ff548b2105629ff86ff24027b574080be2b889"
+dialect = "va_dmm_xls_biff8_v1"
+table = ["workbook-table", "va_dmm_2025_table"]
+rows = [422, 0]
+tons = { rows = 68927119 }
+
+# Virginia calibrates and the other two states hold out. The date is the UTC day of the capture.
+[captured.split]
+calibration = ["va.dmm:2026-12-22:source_tons"]
+holdout = ["ok.dom:2026-12-23:source_tons", "pa.dep_im:2026-12-22:source_tons"]
+
+# Quarantine (INV-DATA-4): no row is lost, whatever becomes of it.
+
+# A company named "Total", two twins, a subtotal by its place in the sheet, and a row without its last two cells.
+[[cases]]
+name = "permits"
+ask = "permits"
+made.text = """
+ROW_KIND,PERMIT_ID,OPERATOR_NAME,MINE_NAME,PRODUCTION_TONS,HOURS,MINERAL
+DETAIL,P1,Total Invented Corp,Invented Slag Bank,700,10,Slag
+DETAIL,P2,Invented Stone,Invented Quarry,50001,2500,Limestone
+DETAIL,P3,Invented Stone,Invented Quarry North,50001,2500,Limestone
+SUBTOTAL,,Invented County,,100702,,
+DETAIL,P4,Invented Stone,Invented Short Row,9
+"""
+
+[[cases]]
+name = "permits-worker"
+ask = "permits-worker"
+file = "permits"
+
+[[cases]]
+name = "unregistered-dialect"
+shows = "quarantine"
+words = "fquarry data quarantine --file %/permits.txt --dialect bogus_v9 --source pa.dep_im --emit-report --json"
+refused = ["FQUARRY-REF-260", "unregistered_dialect"]
+
+# Only the isolated parser may open a workbook. Without it nothing is read, and nothing is reported as if it had been.
+[[cases]]
+name = "workbook-without-worker"
+shows = "quarantine"
+words = "fquarry data quarantine --file %/va.dmm --dialect va_dmm_xls_biff8_v1 --source va.dmm --emit-report --json"
+refused = ["FQUARRY-REF-531", "FQUARRY-REF-531"]
+
+[[cases]]
+name = "registered-dialects"
+shows = "dialects"
+words = "fquarry data dialect list --source pa.dep_im --json"
+
+# Personal data (FQUARRY-REF-265). The contact columns go, and no token of them may stay anywhere else.
+
+[[cases]]
+name = "carriers"
+ask = "carriers"
+hidden = ["(214) 555-0147", "555-0147", "2145550147", "office@carrier.example"]
+made.text = """
+DOT_NUMBER,LEGAL_NAME,DBA_NAME,PHY_CITY,PHY_STATE,POWER_UNITS,TELEPHONE,EMAIL_ADDRESS
+9000001,Invented Haulage LLC,Invented Trucks,Springfield,TX,12,(214) 555-0147,office@carrier.example
+"""
+
+[[cases]]
+name = "carriers-worker"
+ask = "carriers-worker"
+file = "carriers"
+hidden = ["(214) 555-0147", "555-0147", "2145550147", "office@carrier.example"]
+
+[[cases]]
+name = "carrier-phone-left"
+ask = "carriers"
+hidden = ["(214) 555-0147", "555-0147", "2145550147", "office@carrier.example"]
+made.text = """
+DOT_NUMBER,LEGAL_NAME,DBA_NAME,PHY_CITY,PHY_STATE,POWER_UNITS,TELEPHONE,EMAIL_ADDRESS
+9000001,Invented Haulage LLC,Call 555-0147,Springfield,TX,12,(214) 555-0147,office@carrier.example
+"""
+refused = ["FQUARRY-REF-265", "pii_residual_token_survived_quarantine"]
+
+[[cases]]
+name = "carrier-phone-left-worker"
+ask = "carriers-worker"
+file = "carrier-phone-left"
+hidden = ["(214) 555-0147", "555-0147", "2145550147", "office@carrier.example"]
+refused = ["FQUARRY-REF-265", "pii_residual_token_survived_quarantine"]
+
+[[cases]]
+name = "parcels"
+ask = "parcels"
+hidden = ["Quillon", "Vandermeer"]
+made.text = """
+PARCEL_ID,COUNTY,LAND_USE,ACRES,OWNER_NAME,PARCEL_NOTE
+7000001,Invented,Gravel pit,40,Quillon Vandermeer,Closed since 2019
+"""
+
+[[cases]]
+name = "parcels-worker"
+ask = "parcels-worker"
+file = "parcels"
+hidden = ["Quillon", "Vandermeer"]
+
+[[cases]]
+name = "parcel-owner-left"
+ask = "parcels"
+hidden = ["Quillon", "Vandermeer"]
+made.text = """
+PARCEL_ID,COUNTY,LAND_USE,ACRES,OWNER_NAME,PARCEL_NOTE
+7000001,Invented,Gravel pit,40,Quillon Vandermeer,Leased from Vandermeer
+"""
+refused = ["FQUARRY-REF-265", "pii_residual_token_survived_quarantine"]
+
+[[cases]]
+name = "parcel-owner-left-worker"
+ask = "parcels-worker"
+file = "parcel-owner-left"
+hidden = ["Quillon", "Vandermeer"]
+refused = ["FQUARRY-REF-265", "pii_residual_token_survived_quarantine"]
+
+# Withheld figures (INV-DATA-6): `W` and `x` stay absences, and neither becomes 0 or comes back out of the totals.
+
+[[cases]]
+name = "tonnage"
+ask = "tonnage"
+made.text = """
+STATE,END_USE,TONS,STATUS_FLAG
+Invented North,Road base,W,SUPPRESSED
+Invented South,Road base,1200,
+Invented West,Riprap,x,SUPPRESSED
+"""
+
+[[cases]]
+name = "tonnage-worker"
+ask = "tonnage-worker"
+file = "tonnage"
+
+[[cases]]
+name = "withheld-as-zero"
+ask = "tonnage"
+made.text = """
+STATE,END_USE,TONS,STATUS_FLAG
+Invented North,Road base,0,SUPPRESSED
+Invented South,Road base,1200,
+"""
+refused = ["FQUARRY-REF-254", "suppressed_cell_coerced_to_zero"]
+
+[[cases]]
+name = "withheld-as-zero-worker"
+ask = "tonnage-worker"
+file = "withheld-as-zero"
+refused = ["FQUARRY-REF-254", "suppressed_cell_coerced_to_zero"]
+
+# The first row and the first column each withhold one cell: 6,000,030 less 1,000,010 is 5,000,020.
+[[cases]]
+name = "withheld-from-margins"
+shows = "exposure"
+words = "range-audit table %/{}.json"
+hidden = ["5000020"]
+made.values = [[5000020, 1000010], [2000040, 3000050]]
+made.withheld = [[0, 0]]
+refused = ["FQUARRY-REF-252"]
+
+# KA-AGG-33 (§38.9): what may validate what. A node is one measurement, an edge what it was made from or shares, and
+# the group the site or the instrument. `ancestry_complete` says that its whole ancestry is known.
+
+[[cases]]
+name = "independent-states"
+ask = "split"
+made.json = '''{"split_id": "states", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["va.dmm:2025"], "holdout_nodes": ["pa.dep_im:2025", "ok.dom:2025"], "lineage_graph": [
+{"field": "va.dmm:2025", "measurement_group": "va", "ancestry_complete": true},
+{"field": "pa.dep_im:2025", "measurement_group": "pa", "ancestry_complete": true},
+{"field": "ok.dom:2025", "measurement_group": "ok", "ancestry_complete": true}]}'''
+
+# (1) USGS estimates tons from the hours that MSHA collects.
+[[cases]]
+name = "ka-agg-33-1"
+ask = "split"
+made.json = '''{"split_id": "hours", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["msha.hours:2025"], "holdout_nodes": ["usgs.agg_ts:2025"], "lineage_graph": [
+{"field": "msha.hours:2025", "measurement_group": "msha", "ancestry_complete": true},
+{"field": "usgs.agg_ts:2025", "measurement_group": "usgs", "ancestry_complete": true,
+ "edges": [{"target": "msha.hours:2025", "role": "EstimatorInput"}]}]}'''
+refused = ["FQUARRY-REF-270", "circular_dependency_path"]
+
+# (2) A belt scale and a truck scale weigh the same stone. Only a contract of its own says what that shows.
+[[cases]]
+name = "ka-agg-33-2"
+ask = "split"
+made.json = '''{"split_id": "scales", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["quarry.belt_scale"], "holdout_nodes": ["quarry.truck_scale"], "lineage_graph": [
+{"field": "quarry.belt_scale", "measurement_group": "belt", "ancestry_complete": true},
+{"field": "quarry.truck_scale", "measurement_group": "truck", "ancestry_complete": true,
+ "edges": [{"target": "quarry.belt_scale", "role": "CommonPhysicalDriver"}]}]}'''
+refused = ["FQUARRY-REF-270", "common_physical_driver_requires_contract"]
+
+[[cases]]
+name = "ka-agg-33-2-contract"
+ask = "split"
+[cases.change]
+copy = "ka-agg-33-2.json"
+to = "{}.json"
+[cases.change.set]
+"/purpose" = { purpose = "common_physical_driver_contract", contract_id = "belt-against-truck" }
+
+# (3) One agency copies the report of another.
+[[cases]]
+name = "ka-agg-33-3"
+ask = "split"
+made.json = '''{"split_id": "copies", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["agency_a.report"], "holdout_nodes": ["agency_b.report"], "lineage_graph": [
+{"field": "agency_a.report", "measurement_group": "a", "ancestry_complete": true},
+{"field": "agency_b.report", "measurement_group": "b", "ancestry_complete": true,
+ "edges": [{"target": "agency_a.report", "role": "ExactArithmeticDependency"}]}]}'''
+refused = ["FQUARRY-REF-270", "circular_dependency_path"]
+
+# (4) Only the coordinates were joined.
+[[cases]]
+name = "ka-agg-33-4"
+ask = "split"
+made.json = '''{"split_id": "coordinates", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["va.dmm:2025"], "holdout_nodes": ["pa.dep_im:2025"], "lineage_graph": [
+{"field": "va.dmm:2025", "measurement_group": "va", "ancestry_complete": true},
+{"field": "pa.dep_im:2025", "measurement_group": "pa", "ancestry_complete": true,
+ "edges": [{"target": "va.dmm:2025", "role": "MetadataOnly"}]}]}'''
+
+# (5) Y = X + Z, in thousand source tons: X = 900 was observed, Z = 100 came later and 80 was predicted for it. A
+# score of Y would credit the model with the 900. The two digests of the witness are invented.
+[[cases]]
+name = "ka-agg-33-5"
+ask = "split"
+made.json = '''{"split_id": "residual", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["state.x"], "holdout_nodes": ["state.y"], "lineage_graph": [
+{"field": "state.x", "measurement_group": "x", "ancestry_complete": true},
+{"field": "state.z", "measurement_group": "z", "ancestry_complete": true},
+{"field": "state.y", "measurement_group": "y", "ancestry_complete": true,
+ "edges": [{"target": "state.x", "role": "ExactArithmeticDependency"},
+  {"target": "state.z", "role": "ExactArithmeticDependency"}],
+ "residual_witness": {"witness_id": "z-came-later", "observed_component_node": "state.x",
+  "independent_residual_node": "state.z", "total_node": "state.y",
+  "subtraction_witness_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+  "residual_independence_digest": "2222222222222222222222222222222222222222222222222222222222222222"}}]}'''
+refused = ["FQUARRY-REF-270", "circular_dependency_path"]
+
+[[cases]]
+name = "ka-agg-33-5-residual"
+ask = "split"
+[cases.change]
+copy = "ka-agg-33-5.json"
+to = "{}.json"
+[cases.change.set."/purpose"]
+purpose = "witnessed_residual"
+witness_id = "z-came-later"
+x_observed = "900"
+z_actual = "100"
+z_hat = "80"
+
+# (6) Two permits repeat the tons and hours of one site, so its rows may not stand on both sides.
+[[cases]]
+name = "ka-agg-33-6"
+ask = "split"
+made.json = '''{"split_id": "one-site", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["pa.gettysburg_quarry"], "holdout_nodes": ["pa.gettysburg_quarry_north"], "lineage_graph": [
+{"field": "pa.gettysburg_quarry", "measurement_group": "gettysburg", "ancestry_complete": true},
+{"field": "pa.other_quarry", "measurement_group": "other", "ancestry_complete": true},
+{"field": "pa.gettysburg_quarry_north", "measurement_group": "gettysburg", "ancestry_complete": true,
+ "edges": [{"target": "pa.gettysburg_quarry", "role": "SharedSamplingUnit"}]}]}'''
+refused = ["FQUARRY-REF-270", "shared_sampling_unit_unblocked_split"]
+
+[[cases]]
+name = "ka-agg-33-6-blocked"
+ask = "split"
+[cases.change]
+copy = "ka-agg-33-6.json"
+to = "{}.json"
+[cases.change.set]
+"/purpose" = { purpose = "blocked_sampling_group", group_blocked_verified = true }
+"/calibration_nodes" = ["pa.gettysburg_quarry", "pa.gettysburg_quarry_north"]
+"/holdout_nodes" = ["pa.other_quarry"]
+
+# (7) A state return and a tenant's shipments come from the tickets of one scale, and share its error.
+[[cases]]
+name = "ka-agg-33-7"
+ask = "split"
+made.json = '''{"split_id": "one-scale", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["state.return"], "holdout_nodes": ["tenant.shipments"], "lineage_graph": [
+{"field": "state.return", "measurement_group": "scale", "ancestry_complete": true},
+{"field": "tenant.shipments", "measurement_group": "scale", "ancestry_complete": true,
+ "edges": [{"target": "state.return", "role": "SharedMeasurementError"}]}]}'''
+refused = ["FQUARRY-REF-270", "shared_measurement_group_unblocked"]
+
+[[cases]]
+name = "ka-agg-33-7-covariance"
+ask = "split"
+[cases.change]
+copy = "ka-agg-33-7.json"
+to = "{}.json"
+[cases.change.set]
+"/purpose" = { purpose = "shared_error_covariance_carried", covariance_carried = true }
+
+# Two series of USGS rest on the same annual base.
+[[cases]]
+name = "usgs-annual-base"
+ask = "split"
+made.json = '''{"split_id": "annual-base", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["usgs.agg_ts:2025"], "holdout_nodes": ["usgs.mis:2025q4"], "lineage_graph": [
+{"field": "usgs.annual_base:2024", "measurement_group": "canvass", "ancestry_complete": true},
+{"field": "usgs.agg_ts:2025", "measurement_group": "yearbook", "ancestry_complete": true,
+ "edges": [{"target": "usgs.annual_base:2024", "role": "EstimatorInput"}]},
+{"field": "usgs.mis:2025q4", "measurement_group": "survey", "ancestry_complete": true,
+ "edges": [{"target": "usgs.annual_base:2024", "role": "EstimatorInput"}]}]}'''
+refused = ["FQUARRY-REF-270", "shared_estimator_or_arithmetic_ancestor"]
+
+# The model between the hours and the tons does not make them independent.
+[[cases]]
+name = "two-steps-away"
+ask = "split"
+made.json = '''{"split_id": "two-steps", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["msha.hours:2025"], "holdout_nodes": ["twin.tons:2025"], "lineage_graph": [
+{"field": "msha.hours:2025", "measurement_group": "msha", "ancestry_complete": true},
+{"field": "twin.hours_model:2025", "measurement_group": "model", "ancestry_complete": true,
+ "edges": [{"target": "msha.hours:2025", "role": "EstimatorInput"}]},
+{"field": "twin.tons:2025", "measurement_group": "twin", "ancestry_complete": true,
+ "edges": [{"target": "twin.hours_model:2025", "role": "ExactArithmeticDependency"}]}]}'''
+refused = ["FQUARRY-REF-270", "circular_dependency_path"]
+
+[[cases]]
+name = "unknown-quarterly-ancestry"
+ask = "split"
+tells = ["usgs.mis:2026q3"]
+made.json = '''{"split_id": "quarter", "purpose": {"purpose": "independent_physical_validation"},
+"calibration_nodes": ["va.dmm:2025"], "holdout_nodes": ["usgs.mis:2026q3"], "lineage_graph": [
+{"field": "va.dmm:2025", "measurement_group": "va", "ancestry_complete": true},
+{"field": "usgs.mis:2026q3", "measurement_group": "survey", "ancestry_complete": false}]}'''
+refused = ["FQUARRY-REF-270", "unproved_ancestry"]
+
+# Custody and the manifest, on three invented captures from a server on this computer. Each case below changes one
+# thing in what `made-build` accepts.
+
+[[cases]]
+name = "made-capture-mines"
+shows = "capture"
+words = """fquarry-mirror fetch --manifest %/manifest.toml --source msha.mines --config %/config.toml
+  --mirror-dir %/mirror"""
+read = ["msha.mines", "/receipt/outcome/Live/content_sha256"]
+
+[[cases]]
+name = "made-capture-pa"
+shows = "capture"
+words = """fquarry-mirror fetch --manifest %/manifest.toml --source pa.dep_im --config %/config.toml
+  --mirror-dir %/mirror"""
+read = ["pa.dep_im", "/receipt/outcome/Live/content_sha256"]
+
+[[cases]]
+name = "made-capture-va"
+shows = "capture"
+words = """fquarry-mirror fetch --manifest %/manifest.toml --source va.dmm --config %/config.toml
+  --mirror-dir %/mirror"""
+read = ["va.dmm", "/receipt/outcome/Live/content_sha256"]
+
+[[cases]]
+name = "made-adopt-mines"
+shows = "adopt"
+words = "fquarry-ingest adopt --mirror-dir %/mirror --store %/store --source msha.mines"
+needs = ["made-capture-mines"]
+read = ["msha.mines", "/record/request/content_sha256"]
+
+[[cases]]
+name = "made-adopt-pa"
+shows = "adopt"
+words = """fquarry-ingest adopt --mirror-dir %/mirror --store %/store --source pa.dep_im
+  --workbook-table-json <%/pa.json"""
+needs = ["made-capture-pa"]
+read = ["pa.dep_im", "/record/request/content_sha256"]
+
+[[cases]]
+name = "made-adopt-va"
+shows = "adopt"
+words = """fquarry-ingest adopt --mirror-dir %/mirror --store %/store --source va.dmm
+  --workbook-table-json <%/va.json"""
+needs = ["made-capture-va"]
+read = ["va.dmm", "/record/request/content_sha256"]
+
+[[cases]]
+name = "made-stage"
+shows = "stage"
+words = "fquarry-ingest stage --store %/store --out %/stage"
+needs = ["made-adopt-mines", "made-adopt-pa", "made-adopt-va"]
+
+[[cases]]
+name = "made-build"
+shows = "build"
+words = "fquarry corpus build --tier mvc-0 --out %/mvc0.json --json"
+needs = ["made-stage"]
+
+[[cases]]
+name = "no-adopted-files"
+ask = "changed-build"
+refused = ["FQUARRY-REF-267", "missing_adopted_corpus_inputs"]
+
+[[cases]]
+name = "no-corpus"
+shows = "verify"
+words = "fquarry data verify --corpus mvc-0 --perturb-check --json"
+refused = ["FQUARRY-REF-267", "no_compiled_manifest_or_cas_store"]
+
+[[cases]]
+name = "files-verified"
+shows = "verify"
+words = "fquarry data verify --manifest %/mvc0.json --ref %/store --perturb-check --json"
+needs = ["made-build"]
+
+[[cases]]
+name = "changed-file"
+shows = "verify"
+words = "fquarry data verify --manifest %/mvc0.json --ref %/changed-store --perturb-check --json"
+needs = ["made-build"]
+damage = { copy = "store", to = "changed-store", digest = ["made-adopt-pa", "/record/request/content_sha256"] }
+refused = ["FQUARRY-REF-267", "cas_object_missing_or_tampered"]
+
+[[cases]]
+name = "missing-file"
+shows = "verify"
+words = "fquarry data verify --manifest %/mvc0.json --ref %/short-store --perturb-check --json"
+needs = ["made-build"]
+refused = ["FQUARRY-REF-267", "cas_object_missing_or_tampered"]
+[cases.damage]
+copy = "store"
+to = "short-store"
+digest = ["made-adopt-pa", "/record/request/content_sha256"]
+missing = true
+
+[[cases]]
+name = "changed-terms"
+shows = "verify"
+words = "fquarry data verify --manifest %/mvc0.json --ref %/other-terms --perturb-check --json"
+needs = ["made-build"]
+damage = { copy = "store", to = "other-terms", digest = ["made-adopt-pa", "/record/terms_sha256"] }
+refused = ["FQUARRY-REF-267", "cas_terms_missing_or_tampered"]
+
+# The report of Pennsylvania's rows in other words. The first one says the same as the adopted report, and shows that
+# a changed report is refused for what it says.
+
+[[cases]]
+name = "same-report"
+ask = "changed-build"
+needs = ["made-stage"]
+made.json = '''{"source_id": "pa.dep_im", "dialect_id": "pa_dep_im_xlsx_v1", "rows_in": 3, "rows_accepted": 3,
+"rows_quarantined": 0, "rows_excluded": 0, "rows_dropped": 0, "structural_subtotals_tagged": 0,
+"duplicate_candidates_flagged": 2, "pii_tokens_detected": 0,
+"quarantine_sha256": "62806653dc51a1778a14cdabd569c63859c7a7dd4f8a10a75aa121fd541854c3"}'''
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/sources/1/quarantine_report_file" = "../../same-report.json"
+
+[[cases]]
+name = "dropped-row"
+ask = "changed-build"
+needs = ["made-stage"]
+made.json = '''{"source_id": "pa.dep_im", "dialect_id": "pa_dep_im_xlsx_v1", "rows_in": 3, "rows_accepted": 2,
+"rows_quarantined": 0, "rows_excluded": 0, "rows_dropped": 1, "structural_subtotals_tagged": 0,
+"duplicate_candidates_flagged": 2, "pii_tokens_detected": 0,
+"quarantine_sha256": "fd247a0961613772e041e67771651721b0a44276fddac9ea185dff752a17de7c"}'''
+refused = ["FQUARRY-REF-261", "invalid_or_tampered_quarantine_report"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/sources/1/quarantine_report_file" = "../../dropped-row.json"
+
+[[cases]]
+name = "row-not-accounted-for"
+ask = "changed-build"
+needs = ["made-stage"]
+made.json = '''{"source_id": "pa.dep_im", "dialect_id": "pa_dep_im_xlsx_v1", "rows_in": 3, "rows_accepted": 2,
+"rows_quarantined": 0, "rows_excluded": 0, "rows_dropped": 0, "structural_subtotals_tagged": 0,
+"duplicate_candidates_flagged": 2, "pii_tokens_detected": 0,
+"quarantine_sha256": "092e09770a047e4a7b1edfb5502be4b484514bb33f381a7a1fba4e12cef7c34d"}'''
+refused = ["FQUARRY-REF-261", "invalid_or_tampered_quarantine_report"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/sources/1/quarantine_report_file" = "../../row-not-accounted-for.json"
+
+# Its counts add up, but its digest is that of `same-report`.
+[[cases]]
+name = "report-of-another-digest"
+ask = "changed-build"
+needs = ["made-stage"]
+made.json = '''{"source_id": "pa.dep_im", "dialect_id": "pa_dep_im_xlsx_v1", "rows_in": 2, "rows_accepted": 2,
+"rows_quarantined": 0, "rows_excluded": 0, "rows_dropped": 0, "structural_subtotals_tagged": 0,
+"duplicate_candidates_flagged": 2, "pii_tokens_detected": 0,
+"quarantine_sha256": "62806653dc51a1778a14cdabd569c63859c7a7dd4f8a10a75aa121fd541854c3"}'''
+refused = ["FQUARRY-REF-261", "invalid_or_tampered_quarantine_report"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/sources/1/quarantine_report_file" = "../../report-of-another-digest.json"
+
+[[cases]]
+name = "personal-data-left"
+ask = "changed-build"
+needs = ["made-stage"]
+made.json = '''{"source_id": "pa.dep_im", "dialect_id": "pa_dep_im_xlsx_v1", "rows_in": 3, "rows_accepted": 3,
+"rows_quarantined": 0, "rows_excluded": 0, "rows_dropped": 0, "structural_subtotals_tagged": 0,
+"duplicate_candidates_flagged": 2, "pii_tokens_detected": 1,
+"quarantine_sha256": "acab2bc95ddc9f2ca40696adff794de341ad452d7c88c13e94656f296d88f55e"}'''
+refused = ["FQUARRY-REF-265", "pii_residual_in_quarantine_report"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/sources/1/quarantine_report_file" = "../../personal-data-left.json"
+
+[[cases]]
+name = "staged-zero"
+ask = "changed-build"
+needs = ["made-stage"]
+refused = ["FQUARRY-REF-254", "zero_coerced_suppression"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/sources/1/zero_coerced_suppressions" = 1
+
+# Pennsylvania's return would be estimated from Virginia's.
+[[cases]]
+name = "staged-circular"
+ask = "changed-build"
+needs = ["made-stage"]
+refused = ["FQUARRY-REF-270", "circular_or_unproved_lineage"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/calibration_nodes" = ["va"]
+"/holdout_nodes" = ["pa"]
+"/lineage_graph" = [
+  { field = "va", measurement_group = "va", ancestry_complete = true, edges = [] },
+  { field = "pa", measurement_group = "pa", ancestry_complete = true, edges = [
+    { target = "va", role = "EstimatorInput" },
+  ] },
+]
+
+[[cases]]
+name = "staged-unknown-ancestry"
+ask = "changed-build"
+needs = ["made-stage"]
+refused = ["FQUARRY-REF-270", "circular_or_unproved_lineage"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/calibration_nodes" = ["va"]
+"/holdout_nodes" = ["pa"]
+"/lineage_graph" = [
+  { field = "va", measurement_group = "va", ancestry_complete = true, edges = [] },
+  { field = "pa", measurement_group = "pa", ancestry_complete = false, edges = [] },
+]
+
+# The real gate (FQUARRY-REF-259). The four stages differ in what is not real about them.
+
+[[cases]]
+name = "real-only"
+shows = "build"
+words = "fquarry corpus build --tier mvc-0 --real-only --out %/mvc0-real.json --json"
+needs = ["made-stage"]
+leaves_no = "mvc0-real.json"
+refused = ["FQUARRY-REF-259", "synthetic_or_non_real_in_real_only_build"]
+
+[[cases]]
+name = "real-only-synthetic-flag"
+ask = "real-build"
+needs = ["made-stage"]
+leaves_no = "real-only-synthetic-flag/mvc0.json"
+refused = ["FQUARRY-REF-259", "synthetic_or_non_real_in_real_only_build"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/sources/0/origin" = "RealPublicCapture"
+"/sources/1/origin" = "RealPublicCapture"
+"/sources/2/origin" = "RealPublicCapture"
+
+[[cases]]
+name = "real-only-analog"
+ask = "real-build"
+needs = ["made-stage"]
+leaves_no = "real-only-analog/mvc0.json"
+refused = ["FQUARRY-REF-259", "synthetic_or_non_real_in_real_only_build"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/synthetic" = false
+"/sources/0/origin" = "RealPublicCapture"
+"/sources/1/origin" = "RealEntityAnalog"
+"/sources/2/origin" = "RealPublicCapture"
+
+[[cases]]
+name = "real-only-oracle"
+ask = "real-build"
+needs = ["made-stage"]
+leaves_no = "real-only-oracle/mvc0.json"
+refused = ["FQUARRY-REF-259", "synthetic_or_non_real_in_real_only_build"]
+[cases.change]
+copy = "stage"
+to = "{}/stage"
+file = "corpus_inputs.json"
+[cases.change.set]
+"/synthetic" = false
+"/sources/0/origin" = "RealPublicCapture"
+"/sources/1/origin" = "OracleLaneTransferred"
+"/sources/2/origin" = "RealPublicCapture"
+
+[[cases]]
+name = "synthetic"
+ask = "audit"
+file = "mvc0"
+needs = ["made-build"]
+refused = ["FQUARRY-REF-259", "synthetic_or_non_real_in_real_gate"]
+
+# The manifest of the captured sources, and copies of it with one thing changed. `seal` makes the digest right again,
+# so the audit has to find the thing itself.
+
+[[cases]]
+name = "corpus-audit"
+ask = "audit"
+file = "captured"
+
+[[cases]]
+name = "captured-circular"
+ask = "audit"
+refused = ["FQUARRY-REF-270", "circular_or_unproved_lineage"]
+[cases.change]
+copy = "captured.json"
+to = "{}.json"
+seal = true
+[cases.change.set]
+"/lineage_graph" = [
+  { field = "va.dmm:2026-12-22:source_tons", measurement_group = "va", ancestry_complete = true, edges = [] },
+  { field = "ok.dom:2026-12-23:source_tons", measurement_group = "ok", ancestry_complete = true, edges = [] },
+  { field = "pa.dep_im:2026-12-22:source_tons", measurement_group = "pa", ancestry_complete = true, edges = [
+    { target = "va.dmm:2026-12-22:source_tons", role = "EstimatorInput" },
+  ] },
+]
+
+# What the refusal of `captured-circular` tells its reader to run, here on the manifest that is in order.
+[[cases]]
+name = "remedy"
+shows = "audit"
+words = "fquarry corpus audit --manifest %/captured.json --require-noncircular --json"
+
+[[cases]]
+name = "captured-other-proof"
+ask = "audit"
+refused = ["FQUARRY-REF-270", "lineage_proof_digest_mismatch"]
+[cases.change]
+copy = "captured.json"
+to = "{}.json"
+seal = true
+[cases.change.set]
+"/lineage_proof" = "1111111111111111111111111111111111111111111111111111111111111111"
+
+# The ninth source is USGS, which withholds figures.
+[[cases]]
+name = "captured-zero"
+ask = "audit"
+refused = ["FQUARRY-REF-254", "zero_coerced_suppression"]
+[cases.change]
+copy = "captured.json"
+to = "{}.json"
+seal = true
+[cases.change.set]
+"/sources/8/zero_coerced_suppressions" = 1
+
+[[cases]]
+name = "captured-synthetic"
+ask = "audit"
+refused = ["FQUARRY-REF-259", "synthetic_or_non_real_in_real_gate"]
+[cases.change]
+copy = "captured.json"
+to = "{}.json"
+seal = true
+[cases.change.set]
+"/synthetic" = true
+
+[[cases]]
+name = "captured-not-sealed"
+ask = "audit"
+refused = ["FQUARRY-REF-491", "FQUARRY-REF-491"]
+[cases.change]
+copy = "captured.json"
+to = "{}.json"
+[cases.change.set]
+"/corpus_id" = "mvc-1"

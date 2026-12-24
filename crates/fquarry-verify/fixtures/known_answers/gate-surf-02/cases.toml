@@ -114,6 +114,26 @@ run = { route = "intake", options = ["--cell", "%", "--input", "@", "--withhold-
 says = "FQUARRY-REF-310"
 next = ["action", "status", "--cell", "%", "--occurrence=reserve-1", "--json"]
 
+# BD-010 asks what `intake` itself says for the exits 3, 4, 5, 7 and 8. The roster names 3 and 4 as gaps: no input to
+# this command reaches FQUARRY-REF-102 or FQUARRY-REF-309. Here there is no cell yet.
+[[intake]]
+exit = 5
+run = { route = "intake", options = ["--cell", "%", "--input", "@"], input = "reservation" }
+says = "FQUARRY-REF-235"
+
+[[intake]]
+exit = 7
+run = { route = "intake", options = ["--cell", "%", "--initialize", "@"], input = "scenario" }
+change = { from = '"synthetic":true', to = '"synthetic":false' }
+says = "FQUARRY-REF-301"
+
+[[intake]]
+exit = 8
+after = ["initialize", "reserve"]
+run = { route = "intake", options = ["--cell", "%", "--input", "@"], input = "reservation" }
+damaged = true
+says = "FQUARRY-REF-232"
+
 # The envelope that `plain` gets, changed. Each no-claim flag is also set to true, one at a time.
 [envelopes]
 flags = 6

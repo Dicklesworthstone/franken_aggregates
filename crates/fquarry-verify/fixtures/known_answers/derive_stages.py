@@ -6164,11 +6164,19 @@ def surf_02(load, _digest):
         raise AssertionError(f"{change} breaks nothing")
 
     roster = "crates/fquarry-cli/tests/fixtures/gate_surf_02_roster.json"
-    exits, frozen = refusal_exits(), json.loads((REPO / roster).read_text())["classes"]
-    classes = [(each["exit"], each["run"]["route"], each["says"]) for each in given["classes"]]
-    assert [(each["exit"], each["route"], each["expected_code"]) for each in frozen] == [
-        (exit_code, route, says if says in exits else None) for exit_code, route, says in classes]
+    exits, frozen = refusal_exits(), json.loads((REPO / roster).read_text())
+    classes, intake = ([(each["exit"], each["run"]["route"], each["says"]) for each in given[key]]
+                       for key in ("classes", "intake"))
+    for recorded, examples in ((frozen["classes"], classes), (frozen["intake"]["examples"], intake)):
+        assert [(each["exit"], each["route"], each["expected_code"]) for each in recorded] == [
+            (exit_code, route, says if says in exits else None) for exit_code, route, says in examples]
     assert [exit_code for exit_code, *_ in classes] == [exits.get(says, 0) for *_, says in classes] == [0, *range(2, 10)]
+    # BD-010 names five exits of `intake`. The roster says which of them no input reaches.
+    asked = [*intake, *((gap["exit"], "intake", gap["code"]) for gap in frozen["intake"]["gaps"])]
+    assert sorted(exit_code for exit_code, *_ in asked) == [3, 4, 5, 7, 8]
+    assert all(route == "intake" and exits[says] == exit_code for exit_code, route, says in asked)
+    [not_synthetic] = (each["change"] for each in given["intake"] if "change" in each)
+    assert strict_json(changed(inputs["scenario"], not_synthetic))["synthetic"] is False
 
     reservation = strict_json(inputs["reservation"])
     original = reservation["identity"]["occurrence"]
@@ -6214,7 +6222,8 @@ def surf_02(load, _digest):
         "controls": ["flag-mutations", "malformed", "decoder-negatives", "strict-json", "wrong-route",
                      "substituted-identity"],
         "steps": [
-            step("exit-classes", ", ".join(f"{exit_code} {says}" for exit_code, _, says in classes)),
+            *(step(name, ", ".join(f"{exit_code} {says}" for exit_code, _, says in examples))
+              for name, examples in (("exit-classes", classes), ("intake-exits", intake))),
             step("flag-mutations", refused_all(flags), codec),
             step("malformed", refused_all(malformed), codec),
             step("round-trips", f"{unsafe}, {least}, {smallest}"),
