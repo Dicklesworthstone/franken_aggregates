@@ -276,6 +276,24 @@ Load failures are typed `RegistryLoadError` values; the loader introduces no new
 `ActiveScope` strictly parses `registries/scope.toml` (or explicit milestone fixtures) into `(ScopeMilestone,
 bound_verbs, cut_digest)` for INV-SURF-11 route-availability gating.
 
+## Verb registry (`fquarry-core::verbs`)
+
+BD-002, plan §34.3 and §34.7, ADR-SURF-11, FMT-VERBS-1.
+
+- **Input:** the texts of `registries/verbs.toml` and `registries/scope.toml`, at most 1 MiB each and 1,024 rows.
+- **Output:** `VerbRegistry`, the rows that are active, bound by the scope and not above its milestone, in the order
+  of their ids. An option value above the milestone is left out like a row. `future_verbs` lists the `fquarry` rows
+  above the milestone, which only `robot-docs verb` shows, and `missing_bindings` the bound ids without a row.
+- **Effective digest:** BLAKE3 over the RFC 8785 JCS bytes of both editions, the milestone, the bindings and every
+  admitted row, the rows of `fquarry-verify` and `fquarry-mirror` included. Comments and row order do not change it.
+- **Refused as a whole, with the reason as text:** another schema, an unknown or missing field, a repeated id, two
+  commands with one path or alias in the same program, an empty or unknown world, a milestone outside M0 to M4, an
+  alias of an absent row, an invalid argument schema.
+- `VerbRegistry::from_table` takes the parts of a generated table and checks only that its digest is one. Whether the
+  table is the one of the registries is what `xtask gen-verbs --check` answers.
+- **No claim:** a row says that a command is planned for a milestone and names its gate. It is no evidence that the
+  gate passed.
+
 ## Refusal catalogue and projection (`fquarry-core::refusal`)
 
 DESIGN: WP-02 / BD-007, plan §§12.4–12.5, §34.4, App. H.1, App. I, ADR-SURF-01..04, INV-SURF-1..3, INV-SURF-11,

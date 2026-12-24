@@ -15,5 +15,6 @@ pub mod refusal;
 pub mod registry;
 pub mod time;
 pub mod units;
+pub mod verbs;
 
 pub use money::ExactRatio;
