@@ -5478,6 +5478,23 @@ def data_02(load, _digest):
         "status-table": blake3(jcs([[name, row["status"], row["receipt"]] for name, row in rows.items()])),
     }
     assert all(whole["outcomes"].values())
+
+    # The chain of runs as the mirror writes it: one line, no spaces, the fields in this order.
+    chain, at, runs = given["chain"], dict(zip(names, lines)), []
+    assert [entry["source_id"] for entry in tomllib.loads(chain["roster"])["sources"]] == chain["sources"]
+    for number, (start, end) in enumerate(chain["spans"], 1):
+        span_of_run = {"kind": "Run", "roster_digest": sha256(chain["roster"].encode()), "started_utc": start,
+                       "ended_utc": end}
+        manifest = {"schema": run["schema"], "sequence": number, "previous": runs[-1] if runs else None,
+                    "span": span_of_run,
+                    "receipts": [{"source_id": name, "receipt": sha256(at[name])} for name in chain["sources"]]}
+        runs.append(sha256(json.dumps(manifest, separators=(",", ":")).encode()))
+    chained = {"receipts": len(runs) * len(chain["sources"]), "runs": runs}
+    first = at[chain["sources"][0]]
+
+    def broken(each):
+        return each["refused"].replace("@", sha256(first)).replace("#", sha256(first + b" "))
+
     sec = given["sec"]
     paced = {"requests": sec["processes"] * sec["workers"] * sec["each"], "processes": sec["processes"]}
     made, read = (partial(external_step, cut, world=world) for world in ("Sim", "Reality"))
@@ -5499,6 +5516,8 @@ def data_02(load, _digest):
             made("sec-budget", jcs(paced).decode()),
             made("sec-without-budget", "more_than_the_budget", "FQUARRY-REF-255"),
             *(made(each["name"], each["kind"], each.get("refused")) for each in given["stand_ins"]),
+            made("run-chain", jcs(chained).decode()),
+            *(made(each["name"], broken(each), "FQUARRY-REF-267") for each in chain["changed"]),
             *(made(each["name"], each["refused"][1], each["refused"][0]) for each in given["altered"]),
             *(read(name, jcs(row).decode()) for name, row in rows.items()),
         ],

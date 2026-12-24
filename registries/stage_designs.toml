@@ -221,7 +221,7 @@ bead = "BD-018"
 fallback = "date moves on failed audit; hold unavailable lanes whose attempts were verified"
 kind = "deterministic"
 expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-data-02/stage.json, ingest/crates/fquarry-mirror/tests/fixtures/bd018_03_roster.json, ingest/crates/fquarry-mirror/tests/fixtures/bd018_04_roster.json"
-mutated_controls = "ccb1198088d0d7ebde57958dc9a25eeee2cce04e3e78cf653d54e160e2885a78"
+mutated_controls = "bf49ac760ecc773246b3488c8906f55ac022712e5067b2affea94c265cd70ffa"
 
 [[stages]]
 stage_key = "3f58d284e6068232c780fdc48dd5ff01df4103e0538930409a906c07d71ffcbf"
