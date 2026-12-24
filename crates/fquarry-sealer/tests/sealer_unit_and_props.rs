@@ -21,8 +21,8 @@ use fquarry_sealer::custody::{
     AuthorizedPrincipal, IpcRequestPayload, IpcResponse, IpcTrustTable, OsLayoutKind, OsLayoutSpec,
     OsPrincipalIdentity, PrincipalRole, ReleaseGrid, SignedIpcEnvelope, audit_inherited_fds,
     bind_ipc_listener, check_os_layout, handle_ipc_request, probe_denied_file_read,
-    send_signed_ipc_request, send_unauthenticated_ipc_probe, serve_one_connection,
-    validate_launchd_plist,
+    send_signed_ipc_request, send_unauthenticated_ipc_probe, serve_connections,
+    serve_one_connection, validate_launchd_plist,
 };
 #[cfg(unix)]
 use fquarry_sealer::custody::{current_effective_uid, peer_effective_uid};
@@ -913,6 +913,108 @@ fn layout_checks_catch_shared_groups_world_readable_dir_and_validate_macos_plist
             "single-user self-check on own 0600 file must never report os_denied=true"
         );
     }
+
+    // macOS puts every account into groups 12, 61 and 100: they pass there and stay in the witness.
+    let label = "com.frankenaggregates.fquarry-sealer";
+    let mut macos = spec.clone();
+    macos.layout_kind = OsLayoutKind::MacOsLaunchdDaemon;
+    macos.sealer.username = "_fquarry_sealer".to_owned();
+    macos.sealer.supplementary_gids = BTreeSet::from([12, 61, 100]);
+    macos.agent.supplementary_gids = BTreeSet::from([12, 61, 100]);
+    macos.launchd_label = Some(label.to_owned());
+    macos.launchd_plist_path = Some(plist_path.clone());
+    let macos_witness = check_os_layout(&macos, true).unwrap();
+    assert_eq!(macos_witness.shared_groups_with_agent, [12, 61, 100]);
+    assert_eq!(macos_witness.launchd_label.as_deref(), Some(label));
+
+    // On Linux those numbers are ordinary groups, and `staff` (20) is an assigned group on macOS too.
+    let mut linux_group = macos.clone();
+    linux_group.layout_kind = OsLayoutKind::LinuxSeparateUid;
+    let mut staff = macos.clone();
+    staff.sealer.supplementary_gids.insert(20);
+    staff.agent.supplementary_gids.insert(20);
+    // Without a path the installed property list counts, and this one is not installed.
+    let mut not_installed = macos.clone();
+    not_installed.launchd_label = Some(format!("{label}.not-installed"));
+    not_installed.launchd_plist_path = None;
+    for (wrong, why) in [
+        (linux_group, "share OS group(s) [12, 61, 100]"),
+        (staff, "share OS group(s) [20]"),
+        (not_installed, "cannot read macOS launchd plist"),
+    ] {
+        let refused = check_os_layout(&wrong, true).unwrap_err();
+        assert_eq!((refused.code(), refused.exit_code()), (FQUARRY_REF_605, 8));
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
+
+    // A property list that holds the right words behind another key starts the sealer as somebody else.
+    let shipped = fs::read_to_string(&plist_path).unwrap();
+    let altered = tmp.path().join("altered.plist");
+    for (right, wrong, why) in [
+        (
+            "<key>UserName</key>\n    <string>_fquarry_sealer</string>",
+            "<key>UserName</key>\n    <string>root</string>",
+            "UserName",
+        ),
+        (
+            "<key>UMask</key>\n    <integer>63</integer>",
+            "<key>UMask</key>\n    <integer>18</integer>\n    <key>Nice</key>\n    <integer>63</integer>",
+            "UMask",
+        ),
+        (
+            "<key>Label</key>\n    <string>com.frankenaggregates.fquarry-sealer</string>",
+            "<key>Label</key>\n    <string>other</string>\n    <key>Program</key>\n    \
+             <string>com.frankenaggregates.fquarry-sealer</string>",
+            "Label",
+        ),
+    ] {
+        assert_eq!(shipped.matches(right).count(), 1, "{right}");
+        fs::write(&altered, shipped.replace(right, wrong)).unwrap();
+        let refused = validate_launchd_plist(&altered, Some(label), "_fquarry_sealer").unwrap_err();
+        assert_eq!((refused.code(), refused.exit_code()), (FQUARRY_REF_605, 8));
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_restarted_sealer_binds_its_old_socket_and_outlives_a_peer_that_hangs_up() {
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let tmp = TempDir::new().unwrap();
+    let engine = SealerEngine::open(
+        tmp.path().join("sealed"),
+        "fqsealer",
+        "k-sealer",
+        key_from_byte(0x51),
+        AdmissionAllowlist::m0_fixture_default(),
+    )
+    .unwrap();
+    let trust = make_trust_table(&key_from_byte(1), &key_from_byte(2), &key_from_byte(3));
+
+    // Another file at the socket's place stays, and so does the socket of a sealer that still listens.
+    let taken = tmp.path().join("notes.txt");
+    fs::write(&taken, b"somebody's notes").unwrap();
+    assert_eq!(bind_ipc_listener(&taken, false).unwrap_err().exit_code(), 5);
+    assert_eq!(fs::read(&taken).unwrap(), b"somebody's notes");
+    let socket = tmp.path().join("s.sock");
+    let ended = UnixListener::bind(&socket).unwrap();
+    assert_eq!(
+        bind_ipc_listener(&socket, false).unwrap_err().exit_code(),
+        5
+    );
+    drop(ended);
+    assert!(socket.exists(), "an ended sealer leaves its socket behind");
+
+    let listener = bind_ipc_listener(&socket, false).unwrap();
+    let server =
+        thread::spawn(move || serve_connections(&listener, &engine, &trust, Some(2)).unwrap());
+    drop(UnixStream::connect(&socket).unwrap());
+    match send_unauthenticated_ipc_probe(&socket, b"no envelope").unwrap() {
+        IpcResponse::Refused { refusal } => assert_eq!(refusal.exit_code, 7),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    server.join().unwrap();
 }
 
 #[cfg(unix)]

@@ -19,9 +19,11 @@ modules:
   `SealerEngine`s, asks each over a Unix socket and compares what the pair's channel shows. On each
   channel one more pair runs behind a faulty sealer as the positive control.
 - `custody` — OS principal layout verification (Linux separate UID with no shared group and `0700`
-  sealed directory; macOS `launchd` daemon under its own user), inherited file-descriptor audit,
-  denied-read witness, and bounded challenge-response authenticated local Unix domain socket IPC,
-  whose answers leave on a fixed time grid (`ReleaseGrid`). The crate builds on Unix only.
+  sealed directory; macOS `launchd` daemon under its own user, whose installed property list is read),
+  inherited file-descriptor audit, denied-read witness, and bounded challenge-response authenticated
+  local Unix domain socket IPC, whose answers leave on a fixed time grid (`ReleaseGrid`). A sealer that
+  serves without a limit outlives a peer that hangs up, and a restarted one replaces only its own dead
+  socket. The crate builds on Unix only.
 
 M1 production policy execution (`BD-041`), hiding commitments (`GATE-SEAL-02`, `BD-060`), and
 world generation inside the sealer (`BD-036`) are out of scope for this M0 crate slice.
@@ -81,6 +83,10 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
   across the six registered channels (`envelope_output`, `event_order`, `timing`, `diagnostics`,
   `logs`, `release_projection`) are deterministic regression coverage, **not** a statistical
   leak-rate proof or cryptographic zero-knowledge bound.
+- **What the macOS layout check does not show.** It reads the installed property list, not the running
+  process: which process answers on the socket, and whether `launchd` started it, is not in the witness.
+  Groups 12, 61 and 100 hold every macOS account; the witness lists them, and they do not count as a
+  shared group.
 - **What the timing channel does not show.** The M0 fixture has no interpreter, so a sleep of the hidden
   length stands for work whose run time depends on sealed content. The harness compares answer times in
   100 ms buckets and takes the shortest of three answers; it says nothing about finer differences, CPU

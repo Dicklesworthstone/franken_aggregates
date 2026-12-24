@@ -247,25 +247,37 @@ fn build_registered_pair(
 struct ScratchDir(PathBuf);
 
 impl ScratchDir {
+    /// In the temporary folder of the process, else in `/var/tmp`: the `TMPDIR` of a sealer that another OS user
+    /// started can name a folder that is closed to the sealer's own user.
     fn create() -> Result<Self, SealerError> {
+        Self::create_in(&[std::env::temp_dir(), PathBuf::from("/var/tmp")])
+    }
+
+    /// In the first of `parents` in which this OS user can create a folder.
+    fn create_in(parents: &[PathBuf]) -> Result<Self, SealerError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        loop {
-            let path = std::env::temp_dir().join(format!(
-                "fquarry-sealer-pair-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            // `create` fails on anything that already has this name, a symlink included.
-            match fs::DirBuilder::new().mode(0o700).create(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-                Err(e) => {
-                    return Err(SealerError::io(format!(
-                        "cannot create the scratch folder of a pair check: {e}"
-                    )));
+        let mut reason = "no temporary folder was named".to_owned();
+        for parent in parents {
+            loop {
+                let path = parent.join(format!(
+                    "fquarry-sealer-pair-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                // `create` fails on anything that already has this name, a symlink included.
+                match fs::DirBuilder::new().mode(0o700).create(&path) {
+                    Ok(()) => return Ok(Self(path)),
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                    Err(e) => {
+                        reason = e.to_string();
+                        break;
+                    }
                 }
             }
         }
+        Err(SealerError::io(format!(
+            "cannot create the scratch folder of a pair check: {reason}"
+        )))
     }
 }
 
@@ -1074,4 +1086,34 @@ fn decode_hex_vec(hex_str: &str) -> Result<Vec<u8>, SealerError> {
         out.push((hi << 4) | lo);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn a_scratch_folder_is_private_and_skips_a_temporary_folder_that_cannot_be_used() {
+        let usable = tempfile::tempdir().expect("temporary folder");
+        let missing = usable.path().join("missing");
+
+        let parents = [missing.clone(), usable.path().to_path_buf()];
+        let scratch = ScratchDir::create_in(&parents).expect("the second folder is usable");
+        let path = scratch.0.clone();
+        assert_eq!(path.parent(), Some(usable.path()));
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        drop(scratch);
+        assert!(!path.exists());
+
+        let refused = ScratchDir::create_in(&[missing])
+            .map(|scratch| scratch.0.clone())
+            .expect_err("no usable folder");
+        assert_eq!(
+            (refused.code(), refused.exit_code()),
+            ("FQUARRY-REF-235", 5)
+        );
+    }
 }

@@ -18,11 +18,15 @@
         <string>--sealed-dir</string>
         <string>/var/lib/fquarry-sealer</string>
         <string>--socket</string>
-        <string>/var/run/fquarry-sealer/sealer.sock</string>
+        <string>/var/lib/fquarry-sealer-run/sealer.sock</string>
         <string>--trust</string>
         <string>/var/lib/fquarry-sealer/ipc_trust.json</string>
         <string>--sealer-key</string>
         <string>/var/lib/fquarry-sealer/sealer.key</string>
+        <string>--sealer-principal</string>
+        <string>fqsealer</string>
+        <string>--key-id</string>
+        <string>k-sealer</string>
         <string>--allow-cross-uid</string>
     </array>
     <key>RunAtLoad</key>

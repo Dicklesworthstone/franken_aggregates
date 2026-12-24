@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 
@@ -48,6 +48,10 @@ pub const IPC_AUTH_DOMAIN: &str = "fquarry.sealer.ipc-auth.sig.v1";
 pub const IPC_AUTH_PURPOSE: &str = "sealer_ipc_peer_auth_v1";
 
 static CHALLENGE_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// `everyone`, `localaccounts` and `_lpoperator`: macOS puts every account into them, so sharing them says nothing
+/// about two users. The layout witness still lists them.
+const MACOS_GROUPS_OF_EVERY_ACCOUNT: [u32; 3] = [12, 61, 100];
 
 /// Admitted M0 OS principal layout kind (`ADR-SEAL-01`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,26 +183,36 @@ pub fn check_os_layout(
     let sealer_groups = spec.sealer.all_gids();
     let agent_groups = spec.agent.all_gids();
     let shared_groups: Vec<u32> = sealer_groups.intersection(&agent_groups).copied().collect();
-    if distinct_uids && !shared_groups.is_empty() {
+    let macos = spec.layout_kind == OsLayoutKind::MacOsLaunchdDaemon;
+    let assigned_groups: Vec<u32> = shared_groups
+        .iter()
+        .copied()
+        .filter(|gid| !(macos && MACOS_GROUPS_OF_EVERY_ACCOUNT.contains(gid)))
+        .collect();
+    if distinct_uids && !assigned_groups.is_empty() {
         return Err(SealerError::witness_unavailable(format!(
-            "sealer and agent share OS group(s) {:?}; ADR-SEAL-01 forbids shared groups",
-            shared_groups
+            "sealer and agent share OS group(s) {assigned_groups:?}; ADR-SEAL-01 forbids shared groups"
         )));
     }
 
-    // 3. macOS launchd plist validation when MacOsLaunchdDaemon or explicit plist supplied.
-    if spec.layout_kind == OsLayoutKind::MacOsLaunchdDaemon {
+    // 3. The property list that starts the sealer on macOS. Without a path it is the installed one. The witness of a
+    // single user, who has no daemon, names no label unless a property list was read.
+    let mut launchd_label = None;
+    if macos {
         let Some(label) = spec
             .launchd_label
             .as_deref()
-            .filter(|s| !s.trim().is_empty())
+            .filter(|label| !label.trim().is_empty() && !label.contains('/'))
         else {
             return Err(SealerError::witness_unavailable(
-                "macOS launchd layout requires a non-empty launchd_label",
+                "macOS launchd layout requires a launchd_label, without `/`",
             ));
         };
-        if let Some(ref plist_path) = spec.launchd_plist_path {
-            validate_launchd_plist(plist_path, Some(label), &spec.sealer.username)?;
+        let installed =
+            distinct_uids.then(|| PathBuf::from(format!("/Library/LaunchDaemons/{label}.plist")));
+        if let Some(plist_path) = spec.launchd_plist_path.clone().or(installed) {
+            validate_launchd_plist(&plist_path, Some(label), &spec.sealer.username)?;
+            launchd_label = Some(label.to_owned());
         }
     }
 
@@ -230,7 +244,7 @@ pub fn check_os_layout(
         } else {
             Vec::new()
         },
-        launchd_label: spec.launchd_label.clone(),
+        launchd_label,
         witness_digest: domain_digest("fquarry.sealer.layout-placeholder.v1", b""),
     };
     let canonical = to_jcs_bytes(&witness, SEALER_BUDGET).map_err(|e| {
@@ -249,22 +263,24 @@ pub fn validate_launchd_plist(
     let text = fs::read_to_string(plist_path).map_err(|_| {
         SealerError::witness_unavailable("cannot read macOS launchd plist for sealer daemon")
     })?;
-    if !text.contains("<key>UserName</key>")
-        || !text.contains(&format!("<string>{expected_user}</string>"))
-    {
+    // The value must follow its own key: a file that starts the sealer as root can name its user elsewhere.
+    let binds = |key: &str, value: &str| {
+        text.split_once(&format!("<key>{key}</key>"))
+            .is_some_and(|(_, after)| after.trim_start().starts_with(value))
+    };
+    if !binds("UserName", &format!("<string>{expected_user}</string>")) {
         return Err(SealerError::witness_unavailable(
             "launchd plist does not bind expected dedicated sealer UserName",
         ));
     }
     if let Some(label) = expected_label
-        && (!text.contains("<key>Label</key>")
-            || !text.contains(&format!("<string>{label}</string>")))
+        && !binds("Label", &format!("<string>{label}</string>"))
     {
         return Err(SealerError::witness_unavailable(
             "launchd plist does not match expected Label",
         ));
     }
-    if !text.contains("<key>UMask</key>") || !text.contains("<integer>63</integer>") {
+    if !binds("UMask", "<integer>63</integer>") {
         return Err(SealerError::witness_unavailable(
             "launchd plist must enforce UMask 63 (octal 0077)",
         ));
@@ -986,6 +1002,45 @@ pub(crate) fn serve_on_grid(
     Ok(response)
 }
 
+/// Serve connections one after the other: `limit` of them, or without a limit until the process is stopped. A peer
+/// that hangs up or stalls ends its own connection, never the sealer.
+#[cfg(unix)]
+pub fn serve_connections(
+    listener: &UnixListener,
+    engine: &SealerEngine,
+    trust: &IpcTrustTable,
+    limit: Option<usize>,
+) -> Result<(), SealerError> {
+    for incoming in listener.incoming().take(limit.unwrap_or(usize::MAX)) {
+        let mut stream =
+            incoming.map_err(|e| SealerError::io(format!("IPC accept failed: {e}")))?;
+        if let Err(error) = serve_one_connection(&mut stream, engine, trust) {
+            eprintln!("fquarry-sealer: a connection ended early: {error}");
+        }
+    }
+    Ok(())
+}
+
+/// Remove the socket that an ended sealer of this OS user left at `path`, so that a restarted daemon can bind it
+/// again. Anything else that is there stays and refuses: another file, a link, the socket of another user, or one on
+/// which a sealer still listens.
+#[cfg(unix)]
+fn remove_ended_socket(path: &Path) -> Result<(), SealerError> {
+    let Ok(found) = fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    let ended = found.file_type().is_socket()
+        && found.uid() == current_effective_uid()
+        && UnixStream::connect(path).is_err_and(|e| e.kind() == ErrorKind::ConnectionRefused);
+    if !ended {
+        return Err(SealerError::io(
+            "IPC socket path already exists; refusing to unlink or clobber an existing file",
+        ));
+    }
+    fs::remove_file(path)
+        .map_err(|e| SealerError::io(format!("cannot remove the socket of an ended sealer: {e}")))
+}
+
 /// Bind a local Unix domain socket listener with bounded permissions (`0600` or `0660`
 /// for authorized cross-UID local IPC; never world-writable `0666` unless explicitly
 /// bounded in test setups — here restricted to `0666` ONLY when distinct principals have
@@ -996,11 +1051,7 @@ pub fn bind_ipc_listener(
     socket_path: &Path,
     allow_cross_uid_connect: bool,
 ) -> Result<UnixListener, SealerError> {
-    if socket_path.exists() {
-        return Err(SealerError::io(
-            "IPC socket path already exists; refusing to unlink or clobber an existing file",
-        ));
-    }
+    remove_ended_socket(socket_path)?;
     let listener = UnixListener::bind(socket_path)
         .map_err(|e| SealerError::io(format!("failed to bind sealer Unix socket: {e}")))?;
     let mode = if allow_cross_uid_connect {

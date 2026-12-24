@@ -19,7 +19,7 @@ use fquarry_ledger::witness::{
 use fquarry_sealer::custody::{
     IpcRequestPayload, IpcResponse, IpcTrustTable, OsLayoutSpec, audit_inherited_fds,
     bind_ipc_listener, check_os_layout, probe_denied_file_read, send_signed_ipc_request,
-    send_unauthenticated_ipc_probe, serve_one_connection,
+    send_unauthenticated_ipc_probe, serve_connections,
 };
 use fquarry_sealer::open::{
     extract_bundle_occurrences, run_registered_pair_suite, scan_surfaces_for_secrets,
@@ -185,9 +185,10 @@ fn cmd_serve(args: &[String]) -> Result<(), SealerError> {
     let signing_key_path = opt_value(args, "--sealer-key")?;
     let principal = opt_value_optional(args, "--sealer-principal").unwrap_or("sealer-m0");
     let key_id = opt_value_optional(args, "--key-id").unwrap_or("sealer-key-m0");
-    let max_requests: usize = opt_value_optional(args, "--max-requests")
-        .unwrap_or("1")
-        .parse()
+    // Without a limit the sealer serves until it is stopped, as the `launchd` daemon does.
+    let max_requests: Option<usize> = opt_value_optional(args, "--max-requests")
+        .map(str::parse)
+        .transpose()
         .map_err(|_| SealerError::usage("invalid --max-requests"))?;
     let allow_cross_uid = has_flag(args, "--allow-cross-uid");
 
@@ -207,17 +208,7 @@ fn cmd_serve(args: &[String]) -> Result<(), SealerError> {
             .map_err(|e| SealerError::io(format!("failed writing ready marker: {e}")))?;
     }
 
-    let mut served = 0usize;
-    for incoming in listener.incoming() {
-        let mut stream =
-            incoming.map_err(|e| SealerError::io(format!("IPC accept failed: {e}")))?;
-        let _ = serve_one_connection(&mut stream, &engine, &trust)?;
-        served += 1;
-        if served >= max_requests {
-            break;
-        }
-    }
-    Ok(())
+    serve_connections(&listener, &engine, &trust, max_requests)
 }
 
 #[cfg(not(unix))]
