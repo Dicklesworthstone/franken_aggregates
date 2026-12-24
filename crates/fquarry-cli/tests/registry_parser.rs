@@ -342,11 +342,13 @@ fn standard_input_marker_is_an_explicit_input_value() {
 fn help_is_declared_and_usable_without_required_positionals() {
     let registry = load();
     for row in registry.verbs() {
-        let mut input: Vec<String> = row.path.split(' ').map(str::to_owned).collect();
-        input.push("--help".into());
-        let parsed = registry.parse(&input).unwrap();
-        assert_eq!(parsed.id, row.id);
-        assert!(parsed.flags.contains("help"));
+        for path in std::iter::once(&row.path).chain(&row.aliases) {
+            let mut input: Vec<String> = path.split(' ').map(str::to_owned).collect();
+            input.push("--help".into());
+            let parsed = registry.parse(&input).unwrap();
+            assert_eq!(parsed.id, row.id);
+            assert!(parsed.flags.contains("help"));
+        }
     }
     assert!(registry.parse(&args(&["robot-docs", "verb"])).is_err());
     assert!(
@@ -472,4 +474,188 @@ fn bd049_03_m1_obligation_verbs_absent_at_m0_and_admitted_at_m1() {
     assert_eq!(p_req.id, "evidence.request");
     assert!(p_req.flags.contains("draft"));
     assert_eq!(p_req.options["case"], "obl:held-01");
+}
+
+/// `verbs.toml` with another row for `doctor`.
+fn doctor_with(edit: impl Fn(&mut toml::Table)) -> String {
+    mutated(|document| {
+        let rows = document["verbs"].as_array_mut().unwrap();
+        let doctor = rows
+            .iter_mut()
+            .find(|row| row["id"].as_str() == Some("doctor"));
+        edit(doctor.unwrap().as_table_mut().unwrap());
+    })
+}
+
+#[test]
+fn the_program_holds_the_table_of_the_registries() {
+    assert_eq!(load(), Registry::from_toml(VERBS, SCOPE).unwrap());
+}
+
+#[test]
+fn a_row_without_a_required_field_is_rejected() {
+    for field in [
+        "id",
+        "command",
+        "unlock_milestone",
+        "active",
+        "owner",
+        "proof",
+        "summary",
+        "binary",
+        "worlds",
+        "handler_available",
+        "effects",
+        "input_schema",
+        "output_schema",
+    ] {
+        let without = doctor_with(|row| assert!(row.remove(field).is_some(), "{field}"));
+        let why = Registry::from_toml(&without, SCOPE).unwrap_err();
+        assert!(
+            why.contains(&format!("missing field `{field}`")),
+            "{field}: {why}"
+        );
+    }
+}
+
+#[test]
+fn the_digest_binds_every_field_of_a_row_and_of_the_scope() {
+    let digest = |verbs: &str, scope: &str| Registry::from_toml(verbs, scope).unwrap().digest();
+    let right = digest(VERBS, SCOPE);
+    // Another valid value for each field. `output_schema` has only one.
+    let others: toml::Table = toml::from_str(
+        r#"
+        id = "doctor.other"
+        command = "check"
+        unlock_milestone = "M1"
+        active = false
+        owner = "WP-99/BD-999"
+        proof = "GATE-OTHER-01"
+        summary = "Other."
+        binary = "fquarry-verify"
+        worlds = ["Sim"]
+        handler_available = false
+        effects = ["stdout"]
+        input_schema = "other.v1"
+        flags = ["--json"]
+        options = []
+        positionals = { name = "x", minimum = 0, maximum = 1 }
+        aliases = ["check"]
+        mutually_exclusive = [["json", "cell"]]
+        examples = []
+        "#,
+    )
+    .unwrap();
+    doctor_with(|row| {
+        let missing: Vec<_> = row.keys().filter(|k| !others.contains_key(*k)).collect();
+        assert_eq!(missing, ["output_schema"]);
+    });
+    for (field, value) in &others {
+        let changed = doctor_with(|row| {
+            let old = row.insert(field.clone(), value.clone());
+            assert_ne!(old.as_ref(), Some(value), "{field}");
+        });
+        assert_ne!(digest(&changed, SCOPE), right, "{field}");
+    }
+    for option in [
+        r#"{ name = "other", value_name = "DIR" }"#,
+        r#"{ name = "cell", value_name = "OTHER" }"#,
+        r#"{ name = "cell", value_name = "DIR", required = true }"#,
+        r#"{ name = "cell", value_name = "DIR", aliases = ["other"] }"#,
+        r#"{ name = "cell", value_name = "DIR", values = [{ value = "a", milestone = "M0" }] }"#,
+    ] {
+        let options: toml::Table = toml::from_str(&format!("options = [{option}]")).unwrap();
+        let changed = doctor_with(|row| {
+            row.insert("options".into(), options["options"].clone());
+        });
+        assert_ne!(digest(&changed, SCOPE), right, "{option}");
+    }
+
+    let edition = VERBS.replacen("edition = \"", "edition = \"other-", 1);
+    assert_ne!(digest(&edition, SCOPE), right);
+    for (from, to) in [
+        ("edition = \"", "edition = \"other-"),
+        ("verbs = [", "verbs = [\n    \"not.yet-described\","),
+        ("milestone = \"M0\"", "milestone = \"M1\""),
+    ] {
+        let scope = SCOPE.replacen(from, to, 1);
+        assert_ne!(scope, SCOPE);
+        assert_ne!(digest(VERBS, &scope), right, "{to}");
+    }
+}
+
+#[test]
+fn a_row_of_m1_is_admitted_at_m1_only_with_its_own_binding() {
+    let verbs = mutated(|document| {
+        let rows = document["verbs"].as_array_mut().unwrap();
+        let simulate = rows
+            .iter_mut()
+            .find(|row| row["id"].as_str() == Some("action.simulate"));
+        simulate.unwrap()["active"] = true.into();
+    });
+    let unbound = SCOPE.replacen("milestone = \"M0\"", "milestone = \"M1\"", 1);
+    let bound = unbound.replacen("verbs = [", "verbs = [\n    \"action.simulate\",", 1);
+    let asked = args(&["action", "simulate", "--json"]);
+    let at = |scope: &str| Registry::from_toml(&verbs, scope).unwrap();
+    assert_eq!(at(&bound).parse(&asked).unwrap().id, "action.simulate");
+    assert!(at(&unbound).find("action.simulate").is_none());
+    assert!(at(&unbound).parse(&asked).is_err());
+    // The same row and binding do nothing before M1.
+    let early = SCOPE.replacen("verbs = [", "verbs = [\n    \"action.simulate\",", 1);
+    assert!(at(&early).parse(&asked).is_err());
+}
+
+/// One or two words over a small alphabet, so that paths often share a beginning.
+fn path() -> impl Strategy<Value = String> {
+    "[a-c]{1,2}( [a-c]{1,2})?"
+}
+
+proptest! {
+    #[test]
+    fn only_the_paths_of_the_table_reach_a_command(
+        rows in proptest::collection::vec(
+            (path(), proptest::collection::vec(path(), 0..3), 0..5_usize, any::<bool>(), any::<bool>()),
+            1..=64,
+        ),
+        asked in proptest::collection::vec(path(), 1..16),
+        active in 0..5_usize,
+    ) {
+        let (mut verbs, mut bound) = (String::from("schema = \"fquarry.verbs.v1\"\nedition = \"made\"\n"), Vec::new());
+        // Path to row id, or None for a row that the table must not hold.
+        let mut expected = std::collections::BTreeMap::new();
+        for (n, (command, aliases, milestone, is_active, is_bound)) in rows.into_iter().enumerate() {
+            if expected.contains_key(&command) {
+                continue;
+            }
+            let id = format!("row{n}");
+            let reached = (is_active && is_bound && milestone <= active).then(|| id.clone());
+            expected.insert(command.clone(), reached.clone());
+            let mut own = Vec::new();
+            for alias in aliases {
+                if !expected.contains_key(&alias) {
+                    expected.insert(alias.clone(), reached.clone());
+                    own.push(alias);
+                }
+            }
+            verbs += &format!(
+                "\n[[verbs]]\nid = \"{id}\"\ncommand = \"{command}\"\nunlock_milestone = \"M{milestone}\"\n\
+                 active = {is_active}\nowner = \"made\"\nproof = \"made\"\nsummary = \"made\"\n\
+                 binary = \"fquarry\"\nworlds = [\"Sim\"]\nhandler_available = true\neffects = []\n\
+                 input_schema = \"made\"\noutput_schema = \"fquarry.envelope.v1\"\naliases = {own:?}\n"
+            );
+            if is_bound {
+                bound.push(id);
+            }
+        }
+        let scope = format!(
+            "milestone = \"M{active}\"\nedition = \"made\"\napproved_change = \"made\"\nverbs = {bound:?}\n\
+             required_exit_stages = []\npackages = []\n"
+        );
+        let registry = Registry::from_toml(&verbs, &scope).unwrap();
+        for path in expected.keys().cloned().chain(asked) {
+            let words: Vec<_> = path.split(' ').map(str::to_owned).collect();
+            let found = registry.parse(&words).ok().map(|command| command.id);
+            prop_assert_eq!(&found, expected.get(&path).unwrap_or(&None), "{}", path);
+        }
+    }
 }

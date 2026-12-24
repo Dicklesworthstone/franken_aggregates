@@ -300,14 +300,13 @@ Cargo built beside them.
 
 ## Registry and argv
 
-`registries/verbs.toml` supplies typed command metadata. `Registry::embedded()` validates it
-and joins it to `registries/scope.toml`. The parser and robot documentation consume that same
-effective view.
+`registries/verbs.toml` joined to `registries/scope.toml` gives the commands (`fquarry_core::verbs`). `xtask gen-verbs`
+writes that view as `src/registry/generated.rs`, and the program is built with this table: the parser, the robot
+documentation, the completions and the remedies read it, and neither registry is parsed when a command starts.
+`xtask gen-verbs --check` and `xtask check-allowlist` refuse a table that differs from the registries in one byte.
 
-The current implementation compiles the view from embedded TOML when invoked. It does not yet
-provide `xtask gen-verbs`, a generated source artifact or its drift check; BD-002 remains open.
-The registry's broad world masks describe planned route scope. Current local computation
-handlers require explicitly synthetic Sim inputs; the masks do not widen that admission.
+The registry's broad world masks describe planned route scope. Current local computation handlers require explicitly
+synthetic Sim inputs; the masks do not widen that admission.
 
 - Future milestones, unbound rows and other binaries are absent from the `fquarry` parser.
   In particular, `action simulate` is unavailable at M0.
