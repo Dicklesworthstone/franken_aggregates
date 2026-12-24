@@ -271,35 +271,37 @@ def _target_milestone_matches(row_milestone: str, target_milestone: str) -> bool
     return False
 
 
-def read_roster(entry: dict, gate: str, repo_root: pathlib.Path) -> tuple[str, dict | None]:
-    """Why the roster of a design does not hold ("" if it does), and the stage registration it names, if any.
+def read_roster(entry: dict, gate: str, repo_root: pathlib.Path) -> tuple[str, list[dict]]:
+    """Why the roster of a design does not hold ("" if it does), and the stage registrations that it names.
 
-    `expected_roster` names committed step-roster files, separated by commas. One of them may be a `stage.json`.
-    `mutated_controls` then repeats the digest that its registration gives the controls, and otherwise names steps.
+    `expected_roster` names committed step-roster files, separated by commas. Any of them may be a `stage.json`; a row
+    that several beads share has one for each. `mutated_controls` then repeats, in the same order, the digest that each
+    registration gives its controls, and otherwise names steps.
     """
     steps: set[str] = set()
-    registration = None
+    registrations: list[dict] = []
     for rel in (part.strip() for part in entry.get("expected_roster", "").split(",")):
         try:
             roster = json.loads((repo_root / rel).read_text(encoding="utf-8"))
         except (OSError, ValueError) as err:
-            return f"cannot read roster `{rel}`: {type(err).__name__}", None
+            return f"cannot read roster `{rel}`: {type(err).__name__}", []
         if "registration" in roster:
             registration = roster["registration"]
             if registration["gate"] != gate:
-                return f"`{rel}` registers {registration['gate']}", None
+                return f"`{rel}` registers {registration['gate']}", []
+            registrations.append(registration)
             roster = registration["expected_roster"]
         listed = {step["step"] for step in roster.get("steps", [])}
         if not listed - steps:
-            return f"`{rel}` adds no step", None
+            return f"`{rel}` adds no step", []
         steps |= listed
-    controls = entry.get("mutated_controls", "")
-    if registration is not None:
-        if controls != registration["operating_characteristic"]["Deterministic"]["mutated_controls"]:
-            return "mutated_controls is not the digest in the registration", None
-        return "", registration
-    missing = [name for name in (part.strip() for part in controls.split(",")) if name not in steps]
-    return (f"mutated controls that are no step of the roster: {', '.join(missing)}" if missing else ""), None
+    controls = [part.strip() for part in entry.get("mutated_controls", "").split(",")]
+    if registrations:
+        if controls != [each["operating_characteristic"]["Deterministic"]["mutated_controls"] for each in registrations]:
+            return "mutated_controls is not the digest in each registration", []
+        return "", registrations
+    missing = [name for name in controls if name not in steps]
+    return (f"mutated controls that are no step of the roster: {', '.join(missing)}" if missing else ""), []
 
 
 def lint_stages(
@@ -345,9 +347,9 @@ def lint_stages(
 
         kind = entry.get("kind", "")
         is_target = _target_milestone_matches(ms, milestone)
-        registration = None
+        registrations: list[dict] = []
         if is_target and kind in ("deterministic", "producer_registered"):
-            problem, registration = read_roster(entry, r["gate"], repo_root)
+            problem, registrations = read_roster(entry, r["gate"], repo_root)
             if problem:
                 invalid_designs.append(f"{r['gate']} ({k}): {problem}")
         elif kind == "deterministic" and not (entry.get("expected_roster") and entry.get("mutated_controls")):
@@ -383,8 +385,9 @@ def lint_stages(
                 prod = str(entry.get("producer", "")).strip()
                 if not prod:
                     invalid_designs.append(f"{r['gate']} ({k}): producer_registered slot missing producer")
-                if trust_root_stages is not None and (registration is None or not any(
-                    all(stage.get(name) == value for name, value in registration.items()) for stage in trust_root_stages
+                if trust_root_stages is not None and not (registrations and all(
+                    any(all(stage.get(name) == value for name, value in each.items()) for stage in trust_root_stages)
+                    for each in registrations
                 )):
                     missing_producer_registrations.append(f"{r['gate']} ({k}, producer={prod})")
                 counts_by_milestone[ms]["producer_registered"] += 1
