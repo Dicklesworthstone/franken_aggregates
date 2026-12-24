@@ -7,6 +7,7 @@
     "evidence": "pinned_empirical",
     "fa-build": "pinned_empirical",
     "frankensim-build": "pinned_empirical",
+    "fquarry-oracles-build": "pinned_empirical",
     "crsqc.adoption.json": "pinned_empirical",
     "crsqc.rows": "pinned_empirical",
     "brsqc.adoption.json": "pinned_empirical",
@@ -748,7 +749,7 @@
       },
       {
         "name": "rerun-bd-021.15",
-        "digest": "71521e53b142bb701d4da4931ea224f178d6d38ee11c0030246924b0b2739211"
+        "digest": "29b127d552b1959275ccd08967e4b934d60a79121f12d0446d0ac5d01092c82e"
       },
       {
         "name": "rerun-bd-016",

@@ -34,7 +34,6 @@ use crate::known_answers::dep::rerun_gate_dep_01_v1;
 use crate::known_answers::disp::rerun_gate_disp_01_v1;
 use crate::known_answers::geo_m0::rerun_gate_geo_04_m0_v1;
 use crate::known_answers::haul::rerun_gate_haul_01_v1;
-use crate::known_answers::int_num::rerun_int_num_001_v1;
 use crate::known_answers::logi::rerun_gate_logi_01_v1;
 use crate::known_answers::logi_int::rerun_gate_logi_02_v1;
 use crate::known_answers::mkt::rerun_gate_mkt_02_v1;
@@ -394,7 +393,6 @@ pub fn verify_bundle(
             | RegisteredEntryPoint::BuiltinGatePlant01V1
             | RegisteredEntryPoint::BuiltinGateTally01V1
             | RegisteredEntryPoint::BuiltinGateTwin01V1
-            | RegisteredEntryPoint::BuiltinIntNum001V1
             | RegisteredEntryPoint::BuiltinGateWall01V1
             | RegisteredEntryPoint::BuiltinGateGym03M0V1
             | RegisteredEntryPoint::BuiltinGateGeo04M0V1
@@ -1103,9 +1101,6 @@ fn execute_registered_rerun(
         }
         RegisteredEntryPoint::BuiltinGateTwin01V1 => {
             rerun_gate_twin_01_v1(&bundle.inputs, &bundle.argv)
-        }
-        RegisteredEntryPoint::BuiltinIntNum001V1 => {
-            rerun_int_num_001_v1(&bundle.inputs, &bundle.argv)
         }
         RegisteredEntryPoint::BuiltinGateWall01V1 => {
             rerun_gate_wall_01_v1(&bundle.inputs, &bundle.argv)

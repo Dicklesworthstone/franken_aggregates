@@ -14,13 +14,11 @@
 //! - Tolerance comparison (at, strictly inside, and strictly outside registered rational bounds),
 //!   BLAKE3 thread-triple comparison and `NarrowFallbackDisposition`, Part P serial-reference
 //!   disposition, and explicit pre-dispatch oracle closure refusals (`FQUARRY-REF-531` exit 4 when
-//!   unavailable; `FQUARRY-REF-530` exit 8 on pin/feature mismatch);
-//! - Registered BD-013 offline entry point `rerun_int_num_001_v1` (`BuiltinIntNum001V1`) executing
-//!   all 53 verifier-side fixtures, Part P disposition, and all 7 registered controls (emitting 61
-//!   canonical JCS `OutputDigest`s and failing closed if any case or control fails).
+//!   unavailable; `FQUARRY-REF-530` exit 8 on pin/feature mismatch).
 //!
 //! Parts H (1/4/16 threads) and L (HiGHS), and the comparison with SciPy, run in the `oracle` closure's
-//! `fquarry-oracles`. `tests/int_num_001_oracle_exchange.rs` checks its recorded reports against this module.
+//! `fquarry-oracles`. The registered stage reruns them and this module together through the xtask example
+//! `int_num_case`; `tests/int_num_001_oracle_exchange.rs` checks the recorded reports against this module.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,12 +30,11 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::to_jcs_bytes;
 use serde::{Deserialize, Serialize};
 
-use crate::gates::bundle::{FixtureProvenance, OutputDigest, PinnedInput, VERIFY_BUDGET};
-use crate::gates::verdict::VerifyFailure;
+use crate::gates::bundle::{OutputDigest, VERIFY_BUDGET};
+use crate::known_answers::blake3_wire_digest;
 use crate::known_answers::tally::{
     BigRat, BigUint, Fp, chi2_df1_sf, chi2_df2_sf, evaluate_normal_power, fp_exp_neg, fp_inv_normal,
 };
-use crate::known_answers::{blake3_wire_digest, require_pinned_inputs};
 
 // ============================================================================
 // Constants, Refusal Codes, and Pinned Verifier-Side Fixtures
@@ -45,10 +42,6 @@ use crate::known_answers::{blake3_wire_digest, require_pinned_inputs};
 
 /// Canonical gate id for BD-021.15 (`INT-NUM-001` M0).
 pub const INT_NUM_001_GATE_ID: &str = "INT-NUM-001";
-/// Canonical verifier-side roster id.
-pub const INT_NUM_001_ROSTER_ID: &str = "int-num-001-m0-verifier-v1";
-/// Canonical build/evidence cut bound in the trust root.
-pub const INT_NUM_001_CUT: &str = "m0-int-num-001-cut-001";
 /// Fixture schema identifier.
 pub const INT_NUM_001_FIXTURE_SCHEMA_V1: &str = "fquarry.int_num_001.fixture.v1";
 
@@ -73,7 +66,8 @@ pub const INT_NUM_001_STEP_IDS: [&str; 53] = [
     "int-q-05", "int-q-06", "int-q-07", "int-q-08", "int-q-09",
 ];
 
-/// Registered mutated and refusal controls executed inside `rerun_int_num_001_v1` (7 total).
+/// Mutated and refusal controls of this module (7 total). The registered stage runs the first four; for the other
+/// three it alters or withholds the real oracles.
 pub const INT_NUM_001_CONTROLS: [&str; 7] = [
     "mut-tail-p-089",
     "mut-dropped-case",
@@ -2401,14 +2395,13 @@ pub fn run_case(fixtures_dir: &Path, step_id: &str) -> Result<IntNumCaseReport, 
 }
 
 // ============================================================================
-// Mutated & Refusal Controls (Executed Inside `rerun_int_num_001_v1`!)
+// Mutated & Refusal Controls
 // ============================================================================
 
 /// Execute one named `INT-NUM-001` mutated or refusal control from an in-memory fixture map.
 ///
-/// Used both by [`run_control`] (filesystem) and directly by
-/// [`evaluate_int_num_001_outputs_from_map`] / [`rerun_int_num_001_v1`] so the offline verifier
-/// executes every registered control and fails closed if any control regresses.
+/// Used both by [`run_control`] (filesystem) and by [`evaluate_int_num_001_outputs_from_map`], which
+/// fails closed if any control regresses.
 pub fn run_control_from_map(
     fixtures: &BTreeMap<&str, &str>,
     control_id: &str,
@@ -2679,29 +2672,10 @@ pub fn run_control(
 }
 
 // ============================================================================
-// BD-013 Stage Registration & Registered Entry Point (`BuiltinIntNum001V1`)
+// All Answers at Once
 // ============================================================================
 
-/// Pinned offline inputs for `RegisteredEntryPoint::BuiltinIntNum001V1` (53 frozen fixtures).
-pub fn int_num_001_pinned_inputs() -> Vec<PinnedInput> {
-    PINNED_INT_NUM_001_FIXTURES
-        .iter()
-        .map(|(step_id, raw)| PinnedInput {
-            name: (*step_id).to_string(),
-            digest: blake3_wire_digest(raw.as_bytes()),
-            provenance: FixtureProvenance::ProtocolControl,
-        })
-        .collect()
-}
-
-/// Digest of the registered control roster names (used solely in `OperatingCharacteristic::Deterministic`).
-pub fn int_num_001_mutated_controls_digest() -> WireDigest {
-    let payload = to_jcs_bytes(&INT_NUM_001_CONTROLS, VERIFY_BUDGET)
-        .expect("INT-NUM-001 control roster serializes cleanly");
-    blake3_wire_digest(&payload)
-}
-
-/// Execute all 7 registered controls from `fixture_map` and return one canonical JCS `OutputDigest`
+/// Execute all 7 controls from `fixture_map` and return one canonical JCS `OutputDigest`
 /// per executed `IntNumControlReport`. Fails closed if any control returns `passed_as_expected == false`.
 pub fn evaluate_int_num_001_controls_from_map(
     fixture_map: &BTreeMap<&str, &str>,
@@ -2762,32 +2736,4 @@ pub fn evaluate_int_num_001_outputs_from_map(
     });
     outputs.extend(evaluate_int_num_001_controls_from_map(fixture_map)?);
     Ok(outputs)
-}
-
-/// Evaluate all 53 pinned fixtures, Part P disposition, and all 7 executed controls (61 outputs).
-pub fn int_num_001_expected_outputs() -> Result<Vec<OutputDigest>, IntNumRefusal> {
-    let fixture_map: BTreeMap<&str, &str> = PINNED_INT_NUM_001_FIXTURES.iter().copied().collect();
-    evaluate_int_num_001_outputs_from_map(&fixture_map)
-}
-
-/// Registered offline verifier entry point for `RegisteredEntryPoint::BuiltinIntNum001V1`
-/// (BD-013 / BD-021.15 verifier-side slice).
-///
-/// Requires every fixture in `inputs` with its pinned digest (the bundle also pins its oracle's output),
-/// recomputes all 53 Parts Z/T/S/R/C/Q cases from first principles (zero floats), emits the M0
-/// Part P serial-reference disposition, executes all 7 mutated & refusal controls, and returns all
-/// 61 canonical JCS `OutputDigest` entries.
-pub fn rerun_int_num_001_v1(
-    inputs: &[PinnedInput],
-    argv: &[String],
-) -> Result<Vec<OutputDigest>, VerifyFailure> {
-    if argv.len() != 2 || argv[0] != "--cut" || argv[1] != INT_NUM_001_CUT {
-        return Err(VerifyFailure::DisallowedArgument {
-            arg: argv.join(" "),
-        });
-    }
-    require_pinned_inputs(inputs, int_num_001_pinned_inputs())?;
-    int_num_001_expected_outputs().map_err(|e| VerifyFailure::RerunExecutionFailed {
-        detail: e.to_string(),
-    })
 }

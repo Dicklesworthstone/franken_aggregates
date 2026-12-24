@@ -3166,16 +3166,33 @@ def num_printed(ends, places):
     return printed.pop() if len(printed) == 1 else None
 
 
+def num_campaigns():
+    """The exact answers of the eleven linear programs: the campaigns of GATE-PLANT-01, then D and E with another cost of
+    a ton over its cap, and E with an hour more and an hour less."""
+    given = {case: dep_read(tomllib.loads((HERE / f"gate-plant-01/lp-case-{case}.toml").read_text())["inputs"])
+             for case in "abcde"}
+    for case, base, cost in (("d0", "d", 0), ("d500", "d", 500), ("e0", "e", 0), ("e500", "e", 500)):
+        given[case] = given[base] | {"overflow_costs_usd_per_st": [Fraction(cost)] * 4}
+    for case, hours in (("e-plus", 1), ("e-minus", -1)):
+        given[case] = given["e"] | {"hours_limit": given["e"]["hours_limit"] + hours}
+    return {f"int-l-{case}": plant_solved(each) for case, each in given.items()}
+
+
 def num_001(load, digest):
-    """Binomial chances and spending sums are exact fractions here, and the rest is worked out to 60 digits with
-    Python's decimal arithmetic. Two things cannot be calculated: the statement of part P and the two refusals for an
-    oracle that is missing or has another pin are plan §35.7's rules."""
-    cut = "m0-int-num-001-cut-001"
+    """Binomial chances and spending sums are exact fractions here, the linear programs are solved as for GATE-PLANT-01,
+    and the rest is worked out to 60 digits with Python's decimal arithmetic. Three things are records and not
+    calculations: the builds of the oracles, the digest of what the pinned fsci crates give with one thread, and the
+    statement of part P. Plan §35.7 says how each control is refused."""
+    cut = "m0-int-num-001-cut-002"
+    step = partial(external_step, cut)
+    reports = {f"{part}-report": f"oracle/fixtures/int-num-001/{part}-report.json"
+               for part in ("part-h", "part-l-highs", "scipy-diff")}
+    builds = [json.loads((REPO / path).read_text())["oracle_build"] for path in reports.values()]
     sys.set_int_max_str_digits(0)  # exact chances of 2,000 tries have thousands of digits
     names = [f"int-{part}-{i:02}" for part, numbers in (
         ("z", range(1, 9)), ("t", range(1, 8)), ("s", range(1, 11)), ("r", range(4)), ("c", range(1, 16)),
         ("q", range(1, 10))) for i in numbers]
-    exits, rows, steps = refusal_exits(), [], []
+    rows, figures, own = [], {}, {}
     for name in names:
         fixture = load(name)
         expected, places = fixture["expected"], fixture["expected"]["plan_places"]
@@ -3203,24 +3220,64 @@ def num_001(load, digest):
                 derived[key] = f"{num_printed([100 * end for end in ends], len(value.split('.')[1]) - 1)}%"
             if key != "plan_places":
                 rows.append((f"{name}, {key}", derived[key], value))
-        steps.append(Step(name, {
+        figures[name] = derived["plan_printed"]
+        own[name] = step(name, jcs({
             "gate_id": "INT-NUM-001", "part": fixture["part"], "case_id": fixture["case_id"], "step_id": name,
             "synthetic": True, "comparison_class": fixture["comparison_class"], "fixture_digest": digest(name),
-            "exit_code": 0, "refusal_code": None, "computed_values": says}))
-    serial = "int-p-00-serial-reference-retained"
-    steps.append(Step(serial, {
-        "gate_id": "INT-NUM-001", "step_id": serial, "synthetic": True, "proposed_at_m0": False,
-        "serial_reference_retained": True, "claims_parallel_admission": False,
-        "statement": "no ParallelKernelAdmission proposed at M0; serial reference retained"}))
+            "exit_code": 0, "refusal_code": None, "computed_values": says}).decode())
 
-    tail, gap = load("int-t-01"), load("int-q-01")["expected"]
+    # Part L: what HiGHS has to meet is the exact best campaign.
+    programs = []
+    for name, best in num_campaigns().items():
+        money, hours_1, hours_2, more, less, bound = (pair(best[key]) for key in (
+            "objective_usd", "t1_hours", "t2_hours", "pi_h_plus_usd_per_h", "pi_h_minus_usd_per_h",
+            "dual_objective_usd"))
+        figures[name] = fixed(best["objective_usd"], 2)
+        rows.append((f"{name}, proven best dollars", bound, money))
+        programs.append(step(f"{name}-highs", f"{money} USD in {hours_1} h and {hours_2} h; one more hour is worth "
+                                              f"{more} USD, one less {less} USD"))
+
+    # Part H: the roster holds what each case gave with one thread. Four and sixteen have to give the same.
+    roster, threads = load("h-rayon-roster"), []
+    for case in roster["cases"]:
+        name, value = case["step_id"], case["value_decimal"]
+        places = len(figures[name].partition(".")[2])
+        rows += [(f"{name}, figure of part H", figures[name], case["plan_printed"]),
+                 (f"{name}, value of part H", fixed(Fraction(value), places) if places else value, figures[name])]
+        if case["part"] != "L":  # the digest of a linear program also covers its hours, which the roster leaves out
+            rows.append((f"{name}, digest of that value", blake3(jcs({
+                "case_id": case["case_id"], "step_id": name, "part": case["part"], "oracle_crate": case["fsci_crate"],
+                "oracle_version": roster["fsci_version"], "value_decimal": value,
+                "value_f64_bits_hex": struct.pack(">d", float(value)).hex()})), case["thread_1_digest"]))
+        threads += [step(f"{name}-t{count}", f"{figures[name]} {case['thread_1_digest']}") for count in (1, 4, 16)]
+
+    lock = {package["name"]: package["version"]
+            for package in tomllib.loads((REPO / "oracle/Cargo.lock").read_text())["package"]}
+    rows += [("build of part H", f"frankenscipy={lock['fsci-stats']}@{roster['fsci_commit']}", builds[0]),
+             ("build of part L", f"highs-crate={lock['highs']}+highs-sys={lock['highs-sys']}",
+              builds[1].partition("+HiGHS=")[0])]
+
+    def part(letter):
+        """The owned answers of a part, and then SciPy's figures for them."""
+        cases = [name for name in names if name.startswith(f"int-{letter}-")]
+        asked = [name for name in cases if name != "int-r-00"]  # a schedule, which SciPy has no function for
+        return [*(own[name] for name in cases),
+                step(f"scipy-{letter}", ", ".join(f"{name} {figures[name]}" for name in asked))]
+    serial = "int-p-00-serial-reference-retained"
+    steps = [
+        step("oracle-builds", ", ".join(builds)), *threads, *programs,
+        *(each for letter in "ztsrcq" for each in part(letter)),
+        step(serial, jcs({
+            "gate_id": "INT-NUM-001", "step_id": serial, "synthetic": True, "proposed_at_m0": False,
+            "serial_reference_retained": True, "claims_parallel_admission": False,
+            "statement": "no ParallelKernelAdmission proposed at M0; serial reference retained"}).decode())]
+
+    exits, tail, gap = refusal_exits(), load("int-t-01"), load("int-q-01")["expected"]
     n, c = tail["inputs"]["n"], tail["inputs"]["c"]
     registered = Fraction(int(tail["expected"]["exact_num"]), int(tail["expected"]["exact_den"]))
     other = 1 - num_at_most(n, c - 1, Fraction(89, 100))
     shift, tolerance = Fraction(2, 10 ** gap["plan_places"]), Fraction(gap["tolerance"])
     dropped, doubled = names[:-1], [*names, names[0]]
-    thread_1, thread_16 = (blake3(f"int-num-001:synthetic-thread-{t}".encode()) for t in ("1", "16-mutated"))
-    unready = {"closure": "oracle", "counted_as_pass": "false", "counted_as_oracle_mismatch": "false"}
     controls = []
     for control, refusal, caught, about, says in (
         ("mut-tail-p-089", "FQUARRY-REF-439", other != registered, digest("int-t-01"), {
@@ -3232,28 +3289,32 @@ def num_001(load, digest):
             "duplicated_step": names[0], "observed_count": str(len(doubled))}),
         ("mut-tolerance-exceeded", "FQUARRY-REF-439", shift > tolerance, digest("int-q-01"), {
             "residual_exact": pair(shift), "tolerance_exact": pair(tolerance)}),
-        ("mut-thread-triple-divergence", "FQUARRY-REF-439", thread_1 != thread_16, thread_1, {
-            "all_match": "false", "narrowed_to_threads": "1"}),
-        ("ref-531-oracle-closure-unavailable", "FQUARRY-REF-531", True,
-         blake3(b"oracle-closure-unavailable-pre-dispatch"), unready),
-        ("ref-530-oracle-pin-mismatch", "FQUARRY-REF-530", True,
-         blake3(b"oracle-closure-pin-mismatch-pre-dispatch"), unready),
     ):
-        controls.append(Step(control, {
+        controls.append(step(control, jcs({
             "gate_id": "INT-NUM-001", "control_id": control, "synthetic": True, "fixture_digest": about,
             "expected_refusal_code": refusal, "observed_refusal_code": refusal if caught else None,
             "expected_exit_code": exits[refusal], "observed_exit_code": exits[refusal] if caught else 0,
-            "passed_as_expected": caught, "computed_values": says}))
+            "passed_as_expected": caught, "computed_values": says}).decode(), refusal))
+    controls += [
+        step("mut-thread-16-digest", "int-l-a holds for 1 thread only", "FQUARRY-REF-439"),
+        step("mut-lp-objective", "int-l-a objective_usd", "FQUARRY-REF-439"),
+        step("ref-oracle-unavailable", "no comparison", "FQUARRY-REF-531"),
+        step("ref-oracle-pin", "no comparison", "FQUARRY-REF-530"),
+    ]
     return {
         "gate": "INT-NUM-001",
-        "scope": "bd-021.15-int-num-001-m0-verifier-slice",
-        "roster_id": "int-num-001-m0-verifier-v1",
+        "scope": "bd-021.15-int-num-001-m0",
+        "roster_id": "int-num-001-m0-v2",
         "cut": cut,
-        "mode": None,
-        "entrypoint": "builtin_int_num001_v1",
+        "mode": "int-num-001-m0-v2",
+        "entrypoint": "external_binary",
         "oracle": "int-num-001-exact-rational-derivation",
         "oracles": [Derivation(rows)],
-        "fixtures": names,
+        "fixtures": [*names, "h-rayon-roster"],
+        "sources": {"oracle-lock": "oracle/Cargo.lock", **reports, **{
+            f"lp-case-{case}": f"crates/fquarry-verify/fixtures/known_answers/gate-plant-01/lp-case-{case}.toml"
+            for case in "abcde"}},
+        "runner_inputs": ["fquarry-oracles-build"],
         "controls": [step.name for step in controls],
         "steps": steps + controls,
     }
@@ -3813,8 +3874,10 @@ def verify_02(_load, _digest):
         "sources": {
             "designs": "registries/stage_designs.toml",
             "mor-case": "MOR_CASE.md",
+            "oc-suite": "tools/oc/oc_suite.py",
             "plan": "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md",
             "power": "registries/power_register.toml",
+            "second-lint": "tools/oc/plan_lint.py",
         },
         "controls": [each.name for each in controls],
         "steps": [step("lint-m0-plan-cut", "Accepted"), *controls],
@@ -5909,7 +5972,7 @@ def verify_04(load, _digest):
         "oracles": [],
         "fixtures": ["reproduced"],
         "sources": {"stack-lock": "franken-stack.lock", "preparer": "tests/e2e/bd-057.sh"},
-        "runner_inputs": ["evidence", *PINNED_BUILDS, *TXDOT_TABLES],
+        "runner_inputs": ["evidence", *PINNED_BUILDS, "fquarry-oracles-build", *TXDOT_TABLES],
         "controls": [step.name for step in controls],
         "steps": [
             step("assemble-bundle", f"{len(pins)} pins, {len(given['closures'])} builds, {len(batteries)} batteries"),

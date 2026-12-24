@@ -19,8 +19,7 @@ use crate::gates::bundle::{
 };
 use crate::gates::verify::{DEFAULT_RERUN_TIMEOUT, execute_external_binary};
 use crate::known_answers::{
-    acct, blake3_wire_digest, blast, cap, dep, disp, haul, int_num, logi, logi_int, mkt, plant,
-    tally, twin,
+    acct, blake3_wire_digest, blast, cap, dep, disp, haul, logi, logi_int, mkt, plant, tally, twin,
 };
 
 use super::{
@@ -767,8 +766,8 @@ pub fn validate_premises_and_sources(
 }
 
 /// Rerun one battery and compare each output with the registered one. BD-016 runs the pinned `fa`, BD-021.08 the pinned
-/// `matdb-pack`, and BD-021.07 reads tables that stay on the mirror host, so each of these is a program of its own from
-/// `programs`. Every other battery is part of this verifier.
+/// `matdb-pack`, BD-021.15 the program of the `oracle` closure, and BD-021.07 reads tables that stay on the mirror
+/// host, so each of these is a program of its own from `programs`. Every other battery is part of this verifier.
 pub fn reproduce_battery(
     bundle: &PlanEvidenceBundle,
     battery_id: &str,
@@ -799,8 +798,7 @@ pub fn reproduce_battery(
             logi_int::rerun_gate_logi_02_v1(&logi_int::gate_logi_02_pinned_inputs(), argv)
         }
         "BD-021.14" => twin::rerun_gate_twin_01_v1(&twin::gate_twin_01_pinned_inputs(), argv),
-        "BD-021.15" => int_num::rerun_int_num_001_v1(&int_num::int_num_001_pinned_inputs(), argv),
-        "BD-016" | "BD-021.07" | "BD-021.08" => {
+        "BD-016" | "BD-021.07" | "BD-021.08" | "BD-021.15" => {
             let Some(program) = programs.get(battery_id) else {
                 return Err(PlanEvidenceError::BatteryRerunFailed {
                     battery_id: battery_id.into(),

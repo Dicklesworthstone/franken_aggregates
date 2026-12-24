@@ -9,8 +9,8 @@ use fquarry_verify::gates::steplog_verify::compute_roster_digest;
 use fquarry_verify::gates::trust_root::StageRegistration;
 use fquarry_verify::gates::verdict::{OperatingCharacteristic, VerifyFailure};
 use fquarry_verify::known_answers::{
-    acct, blake3_wire_digest, blast, cap, dep, disp, geo_m0, haul, int_num, logi, logi_int, mkt,
-    plant, tally, twin, wall,
+    acct, blake3_wire_digest, blast, cap, dep, disp, geo_m0, haul, logi, logi_int, mkt, plant,
+    tally, twin, wall,
 };
 use fquarry_wire::WireDigest;
 use serde_json::{Map, Value, json};
@@ -129,12 +129,6 @@ const BATTERIES: &[Battery] = &[
         wall::gate_wall_01_pinned_inputs,
         wall::gate_wall_01_mutated_controls_digest,
         wall::rerun_gate_wall_01_v1
-    ),
-    battery!(
-        "int-num-001",
-        int_num::int_num_001_pinned_inputs,
-        int_num::int_num_001_mutated_controls_digest,
-        int_num::rerun_int_num_001_v1
     ),
 ];
 

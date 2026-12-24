@@ -17,12 +17,18 @@ This directory holds the **53** frozen synthetic verifier-side known-answer fixt
 
 The reduced numerators and denominators were worked out in Python (`fractions.Fraction`, `math.comb`) and the other
 figures with 70-digit `decimal.Decimal`. `../derive_stages.py oracle int-num-001` works all of them out again from the
-fixtures' inputs, and `stage.json` holds the digests of the 61 answers it derives (53 cases, part P, 7 controls). No
-value comes from the Rust code.
+fixtures' inputs, and the eleven linear programs of part L from those of GATE-PLANT-01. `stage.json` holds the digests
+of the 230 answers of the whole battery. No value comes from the Rust code.
 
 ## Parts H and L, and SciPy
 
-They need the pinned oracle builds, so they run in `oracle/crates/fquarry-oracles`. `h-rayon-roster.toml` lists the 50
-cases of part H with their digests at 1, 4 and 16 threads, and the reports are in `oracle/fixtures/int-num-001/`. All
-of them were recorded on x86_64 Linux; the runs on aarch64 macOS that bead `fq-qe9` asks for are still missing.
-`tests/int_num_001_oracle_exchange.rs` compares the reports with this module.
+They need the pinned oracle builds, so they run in `oracle/crates/fquarry-oracles`, which the battery's case program
+`crates/xtask/examples/int_num_case.rs` starts. `h-rayon-roster.toml` lists the 50 cases of part H with their digests at
+1, 4 and 16 threads. Those digests, and the names of the three builds, are the only expected values that were recorded
+from a program and not worked out: the digest covers every bit of a result, also the bits that no hand calculation
+gives. The derivation checks the figure, and for all but the linear programs also that the digest is that of the
+recorded value.
+
+The reports of the recorded run are in `oracle/fixtures/int-num-001/`, and `tests/int_num_001_oracle_exchange.rs`
+compares them with this module. The run was on x86_64 Linux; the runs on aarch64 macOS that bead `fq-qe9` asks for are
+still missing.

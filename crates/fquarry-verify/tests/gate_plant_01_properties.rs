@@ -342,7 +342,8 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
     /// (d) INV-PLANT-1, custody: a random sequence of 0 to 10^5 subdivisions, merges, there-and-back transfers and
-    /// retries keeps the exact dry and water totals after every step, and a retry changes nothing at all.
+    /// retries keeps the exact dry and water totals after every step, a retry changes nothing at all, and two
+    /// independent transfers leave the same stock in either order.
     #[test]
     fn prop_inv_plant_1_custody_survives_any_sequence(
         quanta in prop::collection::vec(0u128..=1_000_000_000, 1..=4),
@@ -372,7 +373,7 @@ proptest! {
             let count = custody.dry_by_component.len();
             let at = draw(count);
             let (part, held) = custody.dry_by_component[at].clone();
-            let (other, _) = custody.dry_by_component[(at + 1) % count].clone();
+            let (other, other_held) = custody.dry_by_component[(at + 1) % count].clone();
             let some = held * draw(101) as u128 / 100;
             match draw(4) {
                 0 if count < 8 => custody
@@ -387,6 +388,17 @@ proptest! {
                 1 if count > 1 => custody.merge_components(&part, &other, named(format!("{step}-m"))).unwrap(),
                 2 => {
                     let opening = custody.clone();
+                    // Each of these two draws only on what was there before, so their order cannot matter.
+                    let moves = [(&part, &other, some), (&other, &part, other_held * draw(101) as u128 / 100)];
+                    let [forward, reversed] = [[0, 1], [1, 0]].map(|order| {
+                        let mut moved = opening.clone();
+                        for (from, to, quanta) in order.map(|at| moves[at]) {
+                            moved.transfer_idempotent("once", &mut BTreeSet::new(), from, to.clone(), quanta).unwrap();
+                        }
+                        moved
+                    });
+                    prop_assert_eq!(&forward, &reversed);
+                    prop_assert_eq!(forward.total_dry_quanta().unwrap(), dry);
                     let there = format!("{step}-there");
                     custody.transfer_idempotent(&there, &mut seen, &part, other.clone(), some).unwrap();
                     custody

@@ -3,8 +3,10 @@
   "input_provenance": {
     "designs": "protocol_control",
     "mor-case": "protocol_control",
+    "oc-suite": "protocol_control",
     "plan": "protocol_control",
-    "power": "protocol_control"
+    "power": "protocol_control",
+    "second-lint": "protocol_control"
   },
   "registration": {
     "gate": "GATE-VERIFY-02",

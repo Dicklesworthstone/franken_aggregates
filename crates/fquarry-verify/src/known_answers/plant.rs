@@ -4800,6 +4800,28 @@ pub fn run_case(fixture: &PlantFixture, cut: &str) -> Result<PlantCaseResult, Pl
                 d.subdivide_coarse_b_quanta,
             )?;
             let mut seen_tx = BTreeSet::new();
+            // Two independent transfers, coarse_a -> sand and coarse_b -> sand, leave the same stock in either order.
+            let in_order = |sources: [&MassComponentId; 2]| {
+                let mut moved = custody.clone();
+                for source in sources {
+                    let once = &mut BTreeSet::new();
+                    moved.transfer_idempotent(
+                        &source.0,
+                        once,
+                        source,
+                        sand.clone(),
+                        d.cycle_transfer_quanta,
+                    )?;
+                }
+                Ok::<_, PlantRefusal>(moved)
+            };
+            let moved = in_order([&coarse_a, &coarse_b])?;
+            if moved != in_order([&coarse_b, &coarse_a])? {
+                return Err(PlantRefusal::proof_failed(
+                    "the order of two independent transfers changed the stock",
+                ));
+            }
+            custody = moved;
             // Zero-net cycle with idempotent retry: coarse_a -> sand -> coarse_a
             custody.transfer_idempotent(
                 "tx-1",
