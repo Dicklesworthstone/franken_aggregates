@@ -239,23 +239,26 @@ fn run_records_observed_exit_streams_outputs_inputs_and_program_digest() {
 
 #[test]
 fn run_records_the_observed_truth_and_fails_when_the_expectation_is_not_met() {
-    let f = fixture(&["only"]);
-    let out = run(&f, "only", "0", &[], &[SH, "-c", "exit 3"]);
-    assert_eq!(out.status.code(), Some(8));
-    let status = last_json(&out);
-    assert_eq!(status["expectation"], "mismatch");
-    assert_eq!(status["exit_code"], 3);
+    // The logger itself ends with 8 on a mismatch, so a command's own 8 has to be recorded as that.
+    for exit in [3, 8] {
+        let f = fixture(&["only"]);
+        let out = run(&f, "only", "0", &[], &[SH, "-c", &format!("exit {exit}")]);
+        assert_eq!(out.status.code(), Some(8));
+        let status = last_json(&out);
+        assert_eq!(status["expectation"], "mismatch");
+        assert_eq!(status["exit_code"], exit);
 
-    let recs = records(&f);
-    assert_eq!(recs.len(), 1, "the observed outcome is still recorded");
-    assert_eq!(recs[0].exit_code.as_u8(), 3);
-    assert_eq!(recs[0].detail["observation"]["expectation_met"], false);
+        let recs = records(&f);
+        assert_eq!(recs.len(), 1, "the observed outcome is still recorded");
+        assert_eq!(recs[0].exit_code.as_u8(), exit);
+        assert_eq!(recs[0].detail["observation"]["expectation_met"], false);
 
-    // The chain is intact, so a plain check passes; --require-observed refuses the unmet step.
-    assert_eq!(check(&f, &[]).status.code(), Some(0));
-    let strict = check(&f, &["--require-observed"]);
-    assert_eq!(strict.status.code(), Some(8));
-    assert_eq!(last_json(&strict)["kind"], "ExpectationNotMet");
+        // The chain is intact, so a plain check passes; --require-observed refuses the unmet step.
+        assert_eq!(check(&f, &[]).status.code(), Some(0));
+        let strict = check(&f, &["--require-observed"]);
+        assert_eq!(strict.status.code(), Some(8));
+        assert_eq!(last_json(&strict)["kind"], "ExpectationNotMet");
+    }
 }
 
 #[test]

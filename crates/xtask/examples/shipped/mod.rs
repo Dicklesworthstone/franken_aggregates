@@ -9,6 +9,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use fquarry_runtime::intake::ExecutionControl;
+use fquarry_runtime::supervise::SupervisionOutcome;
 use fquarry_wire::canonical::DecodeBudget;
 use fquarry_wire::envelope::decode_envelope_strict;
 use serde_json::Value;
@@ -36,6 +37,26 @@ impl Shipped {
         Ok(Self(Pins::new(tree, dir)))
     }
 
+    /// Run a program of the folder in `folder`: its exit code, and what it wrote to stdout and to stderr.
+    pub fn output(
+        &self,
+        program: &str,
+        folder: &Path,
+        words: &[String],
+    ) -> Result<(i32, Vec<u8>, Vec<u8>), String> {
+        let argv: Vec<&str> = words.iter().map(String::as_str).collect();
+        let failed = |why: String| format!("`{program} {}`: {why}", argv.join(" "));
+        let outcome = self
+            .0
+            .start(program, &argv, folder, &ExecutionControl::default())
+            .map_err(|e| failed(format!("{e:?}")))?;
+        let (SupervisionOutcome::Completed { stderr, .. }
+        | SupervisionOutcome::Interrupted { stderr, .. }) = &outcome;
+        let stderr = stderr.clone();
+        let (exit, stdout) = ended(outcome).map_err(failed)?;
+        Ok((exit, stdout, stderr))
+    }
+
     /// Run a program of the folder in `folder`: its exit code and the one line that it wrote.
     pub fn line(
         &self,
@@ -43,36 +64,16 @@ impl Shipped {
         folder: &Path,
         words: &[String],
     ) -> Result<(i32, Vec<u8>), String> {
-        let argv: Vec<&str> = words.iter().map(String::as_str).collect();
-        let failed = |why: String| format!("`{program} {}`: {why}", argv.join(" "));
-        let outcome = self
-            .0
-            .start(program, &argv, folder, &ExecutionControl::default())
-            .map_err(|e| failed(format!("{e:?}")))?;
-        let (exit, mut stdout) = ended(outcome).map_err(failed)?;
-        if stdout.pop() != Some(b'\n') || stdout.contains(&b'\n') {
-            return Err(failed("stdout is not one line".into()));
-        }
-        Ok((exit, stdout))
+        let (exit, stdout, _) = self.output(program, folder, words)?;
+        let line =
+            one_line(&stdout).map_err(|why| format!("`{program} {}`: {why}", words.join(" ")))?;
+        Ok((exit, line.to_vec()))
     }
 
     /// The answer of `fquarry` to a command.
     pub fn answer(&self, folder: &Path, words: &[String]) -> Result<Value, String> {
-        let failed = |why: String| format!("`{PROGRAM} {}`: {why}", words.join(" "));
         let (exit, line) = self.line(PROGRAM, folder, words)?;
-        let (_, canonical) = decode_envelope_strict::<Value>(&line, DecodeBudget::standard())
-            .map_err(|e| failed(e.message))?;
-        if canonical != line {
-            return Err(failed("the answer is not in its canonical form".into()));
-        }
-        let answer: Value = serde_json::from_slice(&line).map_err(|e| failed(e.to_string()))?;
-        if answer["exit"] != exit {
-            return Err(failed(format!(
-                "ended with {exit} and says {}",
-                answer["exit"]
-            )));
-        }
-        Ok(answer)
+        envelope(exit, &line).map_err(|why| format!("`{PROGRAM} {}`: {why}", words.join(" ")))
     }
 
     /// Overwrite the journal frame at the head of a sound cell.
@@ -90,6 +91,28 @@ impl Shipped {
             .and_then(|mut file| file.write_all(b"damaged"))
             .map_err(|e| format!("{}: {e}", frame.display()))
     }
+}
+
+/// The one line in `stdout`, without its end.
+pub fn one_line(stdout: &[u8]) -> Result<&[u8], String> {
+    match stdout.strip_suffix(b"\n") {
+        Some(line) if !line.contains(&b'\n') => Ok(line),
+        _ => Err("stdout is not one line".into()),
+    }
+}
+
+/// The line that `fquarry` wrote before it ended with `exit`, if that is an answer.
+pub fn envelope(exit: i32, line: &[u8]) -> Result<Value, String> {
+    let (_, canonical) =
+        decode_envelope_strict::<Value>(line, DecodeBudget::standard()).map_err(|e| e.message)?;
+    if canonical != line {
+        return Err("the answer is not in its canonical form".into());
+    }
+    let answer: Value = serde_json::from_slice(line).map_err(|e| e.to_string())?;
+    if answer["exit"] != exit {
+        return Err(format!("ended with {exit} and says {}", answer["exit"]));
+    }
+    Ok(answer)
 }
 
 /// The code of the refusal or of the first warning.

@@ -29,7 +29,7 @@ use fquarry_ledger::forecast_registry::{
     ResolutionReceipt, TapeEntryIndex, TapeTrustStatus, TimeProofSource,
     WITNESS_KEY_PREFIX_ED25519, WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature,
     WitnessTrustConfig, audit_roster_coverage, canonical_forecast_lanes_digest,
-    load_external_witness_trust_config, read_bd048_tape_dir,
+    load_external_witness_trust_config, read_bd048_tape_dir, register_gate_fcst_03_dot_monitor,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::commitment_log::{
@@ -47,6 +47,7 @@ use xtask::external_case::{self, Cases, Finding, Options};
 const GIVEN: &str = "crates/fquarry-verify/fixtures/known_answers/gate-fcst-01/cases.toml";
 const PROOF: &str = "crates/fquarry-ledger/examples/gate_fcst_01_time_proof.json";
 const PROVISIONED: &str = "provisioned-tape";
+const MONITOR: &str = "dot-monitor";
 const TRUST: &str = "trust.json";
 const TAPE: &str = "tape";
 const STORE: &str = "store";
@@ -62,6 +63,7 @@ struct Given {
     roster: Value,
     commitment: Says,
     forecasts: Vec<Forecast>,
+    monitor: Monitor,
     tapes: Vec<Dates>,
     releases: BTreeMap<String, Release>,
     cases: Vec<Case>,
@@ -88,7 +90,8 @@ struct Stamp {
 struct Says {
     schema: String,
     author: String,
-    segment: String,
+    /// By lead class.
+    segments: BTreeMap<String, String>,
     model: String,
     inputs: String,
     known_from: String,
@@ -102,10 +105,18 @@ struct Forecast {
     baseline: String,
 }
 
+/// The plan's other numbers for the monitor are for whoever derives the answer. The registry has to know them itself.
+#[derive(Deserialize)]
+struct Monitor {
+    audited_items: u64,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Dates {
     name: String,
+    /// For all its forecasts, in place of those in `Says`.
+    segment: Option<String>,
     intake_deadline: String,
     earliest_disclosure: String,
     known_until: String,
@@ -283,7 +294,7 @@ struct Battery {
     cut: EvidenceCutId,
     key: SigningKey,
     trust: WitnessTrustConfig,
-    /// The commitments of all four tapes, which is what was stamped.
+    /// The commitments of all tapes, which is what was stamped.
     manifest: CommitmentManifest,
     proof: TimeAnchorProof,
 }
@@ -670,6 +681,45 @@ impl Battery {
         })
     }
 
+    /// GATE-FCST-03: where the claim of skill in the DOT lane stands, and what the monitor answers to a promotion and to
+    /// a score that nobody witnessed. No tape is involved.
+    fn monitor(&self) -> Result<Finding, String> {
+        let audited = self.given.monitor.audited_items;
+        let monitor = register_gate_fcst_03_dot_monitor(audited).map_err(text)?;
+        let answer = |witnessed| match monitor.evaluate_promotion_eligibility(witnessed) {
+            Ok(()) => "granted",
+            Err(error) => error.code(),
+        };
+        Ok(Finding {
+            exit_code: 0,
+            refusal_code: None,
+            found: format!(
+                "skill claim {}: {} of {} effective items audited, at least {} a month for {} months needed; \
+                 promotion {}, score without a witness {}; a panel of {} passes with at most {}, then {}",
+                monitor.skill_claim_status,
+                monitor.audited_effective_items,
+                monitor.target_effective_items,
+                monitor.min_monthly_items_required,
+                monitor.horizon_months,
+                answer(true),
+                answer(false),
+                monitor.first_panel_n,
+                monitor.first_panel_cutoff_j1,
+                monitor.first_panel_cutoff_j2
+            ),
+            holds: (&*monitor.gate_id, &*monitor.lane, &*monitor.kill_rule)
+                == ("GATE-FCST-03", "RL-AGG-04", "KILL-FCST-1")
+                && !monitor.monitor_blocks_milestone,
+            report: json!({
+                "roster_digest": null,
+                "commitment_digest": null,
+                "witness_id": null,
+                "evidence_cut_id": self.cut,
+                "monitor": monitor,
+            }),
+        })
+    }
+
     /// For the log. No digest covers it.
     fn report(
         &self,
@@ -717,13 +767,16 @@ fn documents(given: &Given, dates: &Dates) -> Result<(Value, Vec<Value>), String
         roster["rows"].as_array().ok_or("no rows")?,
     );
     let commitments = rows.iter().zip(&given.forecasts).map(|(row, forecast)| {
+        let of_its_class = row["lead_class"]
+            .as_str()
+            .and_then(|class| says.segments.get(class));
         json!({
             "schema": says.schema,
             "roster_digest": digest,
             "opportunity": row["opportunity"],
             "author": says.author,
             "lane": row["lane"],
-            "segment": says.segment,
+            "segment": dates.segment.as_ref().or(of_its_class),
             "lead_class": row["lead_class"],
             "unit": row["publisher_unit"],
             "target_vintage": row["outcome_vintage"],
@@ -780,12 +833,15 @@ impl Cases for Battery {
         let cases = self.given.cases.iter().map(|case| case.name.clone());
         std::iter::once(PROVISIONED.to_owned())
             .chain(cases)
+            .chain([MONITOR.to_owned()])
             .collect()
     }
 
     fn run(&self, name: &str) -> Result<Finding, String> {
-        if name == PROVISIONED {
-            return self.provisioned();
+        match name {
+            PROVISIONED => return self.provisioned(),
+            MONITOR => return self.monitor(),
+            _ => {}
         }
         let case = self.given.cases.iter().find(|case| case.name == name);
         let case = case.ok_or_else(|| format!("no case `{name}`"))?;

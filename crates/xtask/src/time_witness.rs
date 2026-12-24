@@ -10,7 +10,7 @@
 
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -167,12 +167,21 @@ impl ServiceState {
             return Ok(None);
         }
 
+        // Copied and not renamed: the unit makes the two folders separate mounts, which no rename crosses. Whoever
+        // handed a file in cannot change the copy either. What cannot be read stays where it is.
         let inbox = self.root.join("inbox");
+        let mut turned_down = Vec::new();
         for name in file_names(drop_dir)? {
-            rename(&drop_dir.join(&name), &inbox.join(&name))?;
+            let from = drop_dir.join(&name);
+            match read_file(&from, SUBMISSION_BUDGET.max_encoded_bytes as u64) {
+                Ok(raw) => {
+                    write_replacing(&inbox.join(&name), &raw)?;
+                    fs::remove_file(&from).map_err(|e| io_error("remove", &from, &e))?;
+                }
+                Err(reason) => turned_down.push((name, reason.message)),
+            }
         }
         let mut waiting = Vec::new();
-        let mut turned_down = Vec::new();
         for name in file_names(&inbox)? {
             let path = inbox.join(&name);
             match read_submission(&path, principal) {
@@ -577,9 +586,17 @@ fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
             path.display()
         )));
     }
+    let file = File::open(path).map_err(|e| io_error("open", path, &e))?;
+    let opened = file.metadata().map_err(|e| io_error("stat", path, &e))?;
+    if (opened.dev(), opened.ino()) != (meta.dev(), meta.ino()) {
+        return Err(refuse(format!(
+            "`{}` was replaced while it was opened",
+            path.display()
+        )));
+    }
     let mut raw = Vec::new();
-    File::open(path)
-        .and_then(|file| file.take(max + 1).read_to_end(&mut raw))
+    file.take(max + 1)
+        .read_to_end(&mut raw)
         .map_err(|e| io_error("read", path, &e))?;
     if raw.len() as u64 > max {
         return Err(refuse(format!("`{}` is too long", path.display())));

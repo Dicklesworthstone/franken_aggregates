@@ -6,6 +6,7 @@
 mod mined_chain;
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -426,13 +427,43 @@ fn the_witness_cannot_be_the_author_and_bad_files_are_kept_apart() {
         .iter()
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(refused, ["junk.json", "link.json", "own.json"]);
+    assert_eq!(refused, ["link.json", "junk.json", "own.json"]);
+    assert!(report.refused[0].1.contains("not a regular file"));
     assert!(report.refused[2].1.contains("cannot witness its own"));
 
     let state = service.dir.path().join("state");
-    assert_eq!(names(&state.join("refused")), refused);
-    assert_eq!(names(&service.drop_dir()), [".unfinished"]);
+    assert_eq!(names(&state.join("refused")), ["junk.json", "own.json"]);
+    assert_eq!(names(&service.drop_dir()), [".unfinished", "link.json"]);
     assert!(names(&state.join("inbox")).is_empty());
+}
+
+/// On 2026-12-24 the service could not take anything: its unit makes the drop folder and the state folder two mounts,
+/// and it renamed from one to the other. A renamed file also stays the one that its author still holds open.
+#[test]
+fn a_submission_is_copied_out_of_the_drop_folder() {
+    let service = Service::new();
+    let submission = service.submit("open", "author-a");
+    let mut held = fs::OpenOptions::new()
+        .append(true)
+        .open(service.drop_dir().join("open.json"))
+        .unwrap();
+    let before = fs::read(service.drop_dir().join("open.json")).unwrap();
+
+    assert_eq!(service.cut("2026-12-22").unwrap().entry_count, 1);
+    held.write_all(b"later").unwrap();
+    let filed = format!("state/entries/000001/{}.json", submission.entry());
+    let filed = service.dir.path().join(filed);
+    assert_eq!(fs::read(&filed).unwrap(), before);
+    assert!(names(&service.drop_dir()).is_empty());
+
+    // A run that stopped between the copy and the removal leaves the file for the next day, which must not count it
+    // again.
+    fs::write(service.drop_dir().join("open.json"), &before).unwrap();
+    let next = service.cut("2026-12-23").unwrap();
+    assert_eq!((next.sequence, next.entry_count), (2, 0));
+    assert_eq!(next.refused, []);
+    assert_eq!(fs::read(&filed).unwrap(), before);
+    assert!(names(&service.drop_dir()).is_empty());
 }
 
 #[test]
