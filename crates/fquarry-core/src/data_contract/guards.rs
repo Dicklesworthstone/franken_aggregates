@@ -29,6 +29,7 @@ use crate::data_contract::rights::{
     LicenceTierKey, NoticeBundle, TOARC_MIN_CLIENTS, TOARC_MIN_REPORTING,
 };
 use crate::ids::TenantId;
+use crate::refusal::RefusalCode;
 
 /// Export mode requested at `G-DATA-LIC` (§38.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -603,7 +604,7 @@ pub fn evaluate_g_data_conf(req: &ConfCheckRequest<'_>) -> Result<(), DataContra
             ConfidentialityPredicateKind::PiiStripRequired => {
                 if !req.pii_stripped_clean {
                     return Err(DataContractError::new(
-                        "FQUARRY-REF-265",
+                        RefusalCode::Ref265.as_str(),
                         7,
                         "G-DATA-CONF",
                         "pii_strip_not_verified",

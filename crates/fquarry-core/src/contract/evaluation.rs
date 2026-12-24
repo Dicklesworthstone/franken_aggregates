@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use super::identity::{EffectiveInterval, PrincipalRoleRef};
 pub use crate::data_contract::rights::SupportScopeRef;
 use crate::ids::opaque_ids;
+use crate::refusal::RefusalCode;
 
-pub const FQUARRY_REF_461: &str = "FQUARRY-REF-461";
+pub const FQUARRY_REF_461: &str = RefusalCode::Ref461.as_str();
 
 opaque_ids! {
     /// Paired simulator scenarios that differ only in the policy under test.

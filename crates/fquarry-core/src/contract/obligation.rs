@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::authority::{AuthorityScope, HoldState, PrincipalId};
 use crate::ids::{ClaimId, EntityId, EvidenceCutId, IdError, RevisionId, WorldRef};
+use crate::refusal::RefusalCode;
 use crate::time::{AvailabilityBound, HalfOpenInterval};
 
 const MAX_SCOPES: usize = 256;
@@ -459,11 +460,11 @@ pub enum ObligationError {
 impl ObligationError {
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::Invalid(_) => "FQUARRY-REF-305",
-            Self::Integrity => "FQUARRY-REF-234",
-            Self::WorldEffectDenied => "FQUARRY-REF-301",
-            Self::ScopeUnavailable => "FQUARRY-REF-307",
-            Self::StaleBasis => "FQUARRY-REF-302",
+            Self::Invalid(_) => RefusalCode::Ref305.as_str(),
+            Self::Integrity => RefusalCode::Ref234.as_str(),
+            Self::WorldEffectDenied => RefusalCode::Ref301.as_str(),
+            Self::ScopeUnavailable => RefusalCode::Ref307.as_str(),
+            Self::StaleBasis => RefusalCode::Ref302.as_str(),
         }
     }
 

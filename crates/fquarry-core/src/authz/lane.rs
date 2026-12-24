@@ -25,8 +25,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::authz::arbiter::{AllocationLane, FallbackLane, MissedDenominator, StratumDisposition};
 use crate::ids::EvidenceCutId;
+use crate::refusal::RefusalCode;
 
-pub const FQUARRY_REF_491: &str = "FQUARRY-REF-491";
+pub const FQUARRY_REF_491: &str = RefusalCode::Ref491.as_str();
 const LANE_RECORD_DOMAIN_TAG: &[u8] = b"fquarry.bd049.admitted-lane.v1\0";
 
 /// Gate verdict recorded on a child stage or stratum receipt (§40.5).

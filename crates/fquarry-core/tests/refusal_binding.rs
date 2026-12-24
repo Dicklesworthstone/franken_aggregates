@@ -4,11 +4,17 @@
 //! negative controls (WP-02 / BD-007 AC #6 & #13).
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use fquarry_core::authz::arbiter::ArbiterError;
+use fquarry_core::authz::lane::LaneSelectionError;
+use fquarry_core::authz::obligation::PackError;
 use fquarry_core::contract::authority::AuthorityError;
+use fquarry_core::contract::obligation::ObligationError;
+use fquarry_core::contract::uncertainty::UncertaintyError;
 use fquarry_core::contract::{
-    ClaimError, FQUARRY_REF_101, FQUARRY_REF_201, FQUARRY_REF_203, FQUARRY_REF_234, FQUARRY_REF_307,
+    ClaimError, EconomicEventError, EvaluationDesign, EvaluationMismatch, EvidenceValueError,
+    FQUARRY_REF_101, FQUARRY_REF_201, FQUARRY_REF_203, FQUARRY_REF_234, FQUARRY_REF_307,
 };
 use fquarry_core::data_contract::rider::{
     FQUARRY_REF_269, FQUARRY_REF_269_EXIT, FQUARRY_REF_269_REMEDY,
@@ -203,6 +209,140 @@ fn bd004_bd005_bd006_and_bd019_01_core_emitters_match_generated_registry_rows() 
     )
     .expect("G-LIC-RIDER FQUARRY_REF_269 must match generated RefusalCode::Ref269");
     assert_eq!(rider_code, RefusalCode::Ref269);
+}
+
+/// `code()` and `exit_code()` are separate matches in these types, so an exit can still drift from
+/// the code even though the code itself comes from the catalogue.
+#[test]
+fn every_other_core_error_type_emits_its_registered_exit() {
+    let economic = [
+        EconomicEventError::InvalidEvent("invalid"),
+        EconomicEventError::Money(MoneyError::Overflow),
+        EconomicEventError::Wire("wire".to_owned()),
+    ];
+    let evidence_value = [
+        EvidenceValueError::InvalidModel("invalid"),
+        EvidenceValueError::UnsupportedCriterion,
+        EvidenceValueError::BudgetExceeded("budget"),
+        EvidenceValueError::Money(MoneyError::Overflow),
+    ];
+    let uncertainty = [
+        UncertaintyError::InvalidRoot("invalid"),
+        UncertaintyError::Claim(ClaimError::ConflictOrStale),
+    ];
+    let obligation = [
+        ObligationError::Invalid("invalid"),
+        ObligationError::Integrity,
+        ObligationError::WorldEffectDenied,
+        ObligationError::ScopeUnavailable,
+        ObligationError::StaleBasis,
+    ];
+    let arbiter = [
+        ArbiterError::InvalidTrace("invalid"),
+        ArbiterError::Overflow("overflow"),
+        ArbiterError::BatchTooLargeForExactOracle {
+            batch_id: "batch-1".to_owned(),
+            count: 21,
+        },
+        ArbiterError::Wire("wire".to_owned()),
+    ];
+    let lane = [
+        LaneSelectionError::InvalidInput("invalid"),
+        LaneSelectionError::BuildOrCutMismatch("mismatch".to_owned()),
+        LaneSelectionError::Wire("wire".to_owned()),
+    ];
+    let pack = [
+        PackError::WorldEffectDenied("denied".to_owned()),
+        PackError::ObligationEvidenceRequired {
+            case: None,
+            reason: "missing".to_owned(),
+        },
+        PackError::SourceCutUnavailable("cut".to_owned()),
+        PackError::LegalConstraintPricedAway("priced".to_owned()),
+        PackError::InvalidPack("invalid".to_owned()),
+        PackError::Overflow("overflow"),
+    ];
+    let mismatch = [EvaluationMismatch {
+        declared: EvaluationDesign::OperatorRandomizedTrial,
+        supplied: EvaluationDesign::ObservationalConcordance,
+    }];
+
+    let emitted = economic
+        .iter()
+        .map(|e| (e.code(), e.exit_code()))
+        .chain(evidence_value.iter().map(|e| (e.code(), e.exit_code())))
+        .chain(uncertainty.iter().map(|e| (e.code(), e.exit_code())))
+        .chain(obligation.iter().map(|e| (e.code(), e.exit_code())))
+        .chain(arbiter.iter().map(|e| (e.code(), e.exit_code())))
+        .chain(lane.iter().map(|e| (e.code(), e.exit_code())))
+        .chain(pack.iter().map(|e| (e.code(), e.exit_code())))
+        .chain(mismatch.iter().map(|e| (e.code(), e.exit_code())));
+    for (code, exit) in emitted {
+        check_constant_binding(code, exit, None).unwrap_or_else(|msg| panic!("{msg}"));
+    }
+}
+
+/// Line numbers of quoted codes such as `"FQUARRY-REF-232"` in production code. A trailing test
+/// module is left out: a test spells its expected code itself.
+fn hand_written_codes(source: &str) -> Vec<usize> {
+    let production = source
+        .split("\n#[cfg(test)]\nmod tests {")
+        .next()
+        .unwrap_or(source);
+    production
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.split("\"FQUARRY-REF-").skip(1).any(|rest| {
+                rest.split_once('"').is_some_and(|(digits, _)| {
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                })
+            })
+        })
+        .map(|(index, _)| index + 1)
+        .collect()
+}
+
+fn rust_files(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).expect("read source folder") {
+        let path = entry.expect("read folder entry").path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+/// BD-007 AC #14: every code in `fquarry-core` comes from the generated catalogue.
+#[test]
+fn no_hand_written_refusal_code_is_left_in_fquarry_core() {
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let generated = source_root.join("refusal/generated.rs");
+    let mut files = Vec::new();
+    rust_files(&source_root, &mut files);
+    assert!(
+        files.contains(&generated),
+        "the walk must reach nested modules"
+    );
+
+    let mut left = Vec::new();
+    for file in files.iter().filter(|file| **file != generated) {
+        let source = fs::read_to_string(file).expect("read source file");
+        for line in hand_written_codes(&source) {
+            left.push(format!("{}:{line}", file.display()));
+        }
+    }
+    assert!(left.is_empty(), "hand-written refusal codes: {left:?}");
+
+    // Planted: a constant and a match arm are found; a comment, a remedy command and the expected
+    // value of a test are not.
+    let planted = "pub const PLANTED: &str = \"FQUARRY-REF-232\";\n\
+                   /// Refuses with `FQUARRY-REF-232`.\n\
+                   let remedy = \"fquarry robot-docs refusal FQUARRY-REF-232\";\n\
+                   _ => \"FQUARRY-REF-104\",\n\
+                   #[cfg(test)]\nmod tests {\n    let expected = \"FQUARRY-REF-104\";\n}\n";
+    assert_eq!(hand_written_codes(planted), [1, 4]);
 }
 
 #[test]

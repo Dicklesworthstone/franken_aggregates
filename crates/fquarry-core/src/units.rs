@@ -16,10 +16,11 @@ use crate::ids::{
     CardId, ClaimId, CountedFlowId, EvidenceCutId, MethodEditionId, SieveSeriesId, SupportId,
 };
 use crate::money::{ExactMoney, ExactRatio, MoneyBasis, MoneyError, QtyBasisId, UnitRate};
+use crate::refusal::RefusalCode;
 use crate::time::HalfOpenInterval;
 
-pub const FQUARRY_REF_102: &str = "FQUARRY-REF-102";
-pub const FQUARRY_REF_103: &str = "FQUARRY-REF-103";
+pub const FQUARRY_REF_102: &str = RefusalCode::Ref102.as_str();
+pub const FQUARRY_REF_103: &str = RefusalCode::Ref103.as_str();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnitsError {

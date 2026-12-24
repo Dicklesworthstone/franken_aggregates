@@ -19,8 +19,9 @@ use crate::ids::{
     OccurrenceId,
 };
 use crate::money::{ExactMoney, ExactRatio, MoneyError, Posting, QtyBasisId, UnitRate};
+use crate::refusal::RefusalCode;
 
-pub const FQUARRY_REF_491: &str = "FQUARRY-REF-491";
+pub const FQUARRY_REF_491: &str = RefusalCode::Ref491.as_str();
 const ECONOMIC_EVENT_DOMAIN_TAG: &[u8] = b"fquarry.economic-event.v1\0";
 
 fn validate_ref(value: &str, id_type: &'static str) -> Result<(), IdError> {

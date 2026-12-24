@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::decision_card::EvidenceValueCriterion;
 use super::uncertainty::{FiniteCoverage, JointWorldId};
 use crate::money::{ExactMoney, ExactRatio, MoneyError};
+use crate::refusal::RefusalCode;
 
 pub const FINITE_EVIDENCE_SCHEMA: &str = "fquarry.finite-evidence-study.v1";
 pub const FINITE_EVIDENCE_EVALUATION_SCHEMA: &str = "fquarry.finite-evidence-evaluation.v1";
@@ -149,7 +150,7 @@ impl EvidenceValueError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Money(error) => error.code(),
-            _ => "FQUARRY-REF-202",
+            _ => RefusalCode::Ref202.as_str(),
         }
     }
 

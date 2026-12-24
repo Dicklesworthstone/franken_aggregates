@@ -147,6 +147,8 @@ for step, names in {
     "constant-binding": ["fquarry_wire_491_constant_and_error_match_generated_registry_row",
                          "bd004_bd005_bd006_and_bd019_01_core_emitters_match_generated_registry_rows",
                          "bd002_and_bd008_sibling_crate_codes_are_registered_with_exact_exits",
+                         "every_other_core_error_type_emits_its_registered_exit",
+                         "no_hand_written_refusal_code_is_left_in_fquarry_core",
                          "negative_control_planted_wrong_exit_or_remedy_fails_binding_check"],
 }.items():
     passed = re.findall(r"(?m)^test (\S+) \.\.\. ok$", (out / f"{step}.out").read_text())

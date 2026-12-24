@@ -33,11 +33,13 @@ use fquarry_wire::steplog::blake3_digest;
 use fquarry_wire::{WireDigest, WorldRef};
 use serde::{Deserialize, Serialize};
 
+use crate::refusal::RefusalCode;
+
 /// Canonical 64-lowercase-hex 32-byte digest alias interoperable with `fquarry-wire`.
 pub type Digest = WireDigest;
 
 /// Refusal code emitted by `G-LIC-RIDER` for every rider/disposition failure (§38.6).
-pub const FQUARRY_REF_269: &str = "FQUARRY-REF-269";
+pub const FQUARRY_REF_269: &str = RefusalCode::Ref269.as_str();
 /// Exit code for `FQUARRY-REF-269` (safety / authorization denial, spine §S10).
 pub const FQUARRY_REF_269_EXIT: u8 = 7;
 /// Registered M0 remedy command for `FQUARRY-REF-269` (§38.6, INV-SURF-11).

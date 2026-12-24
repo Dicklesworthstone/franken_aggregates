@@ -18,10 +18,11 @@ use fquarry_wire::noclaim::NoClaimFlags;
 use serde::{Deserialize, Serialize};
 
 use crate::money::ExactRatio;
+use crate::refusal::RefusalCode;
 
-pub const FQUARRY_REF_304: &str = "FQUARRY-REF-304";
-pub const FQUARRY_REF_305: &str = "FQUARRY-REF-305";
-pub const FQUARRY_REF_491: &str = "FQUARRY-REF-491";
+pub const FQUARRY_REF_304: &str = RefusalCode::Ref304.as_str();
+pub const FQUARRY_REF_305: &str = RefusalCode::Ref305.as_str();
+pub const FQUARRY_REF_491: &str = RefusalCode::Ref491.as_str();
 
 const NANOS_PER_MINUTE: u128 = 60_000_000_000;
 const TRACE_DOMAIN_TAG: &[u8] = b"fquarry.gate-auth-02.trace.v1\0";
@@ -40,8 +41,8 @@ impl ArbiterError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::InvalidTrace(_) | Self::Wire(_) => FQUARRY_REF_491,
-            Self::Overflow(_) => "FQUARRY-REF-104",
-            Self::BatchTooLargeForExactOracle { .. } => "FQUARRY-REF-236",
+            Self::Overflow(_) => RefusalCode::Ref104.as_str(),
+            Self::BatchTooLargeForExactOracle { .. } => RefusalCode::Ref236.as_str(),
         }
     }
 

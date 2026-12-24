@@ -37,12 +37,13 @@ pub use crate::contract::obligation::{
 use crate::ids::{
     ClaimId, EntityId, EvidenceCutId, OccurrenceId, WitnessRef, WorldRef, opaque_ids,
 };
+use crate::refusal::RefusalCode;
 use crate::time::AvailabilityBound;
 
-pub const FQUARRY_REF_301: &str = "FQUARRY-REF-301";
-pub const FQUARRY_REF_305: &str = "FQUARRY-REF-305";
-pub const FQUARRY_REF_309: &str = "FQUARRY-REF-309";
-pub const FQUARRY_REF_454: &str = "FQUARRY-REF-454";
+pub const FQUARRY_REF_301: &str = RefusalCode::Ref301.as_str();
+pub const FQUARRY_REF_305: &str = RefusalCode::Ref305.as_str();
+pub const FQUARRY_REF_309: &str = RefusalCode::Ref309.as_str();
+pub const FQUARRY_REF_454: &str = RefusalCode::Ref454.as_str();
 
 pub const MINUTE_NS: i128 = 60_000_000_000;
 pub const MSHA_IMMEDIATE_DUTY_OFFSET_NS: i128 = 15 * MINUTE_NS;
@@ -100,8 +101,8 @@ impl PackError {
             Self::ObligationEvidenceRequired { .. } => FQUARRY_REF_305,
             Self::SourceCutUnavailable(_) => FQUARRY_REF_309,
             Self::LegalConstraintPricedAway(_) => FQUARRY_REF_454,
-            Self::InvalidPack(_) => "FQUARRY-REF-491",
-            Self::Overflow(_) => "FQUARRY-REF-104",
+            Self::InvalidPack(_) => RefusalCode::Ref491.as_str(),
+            Self::Overflow(_) => RefusalCode::Ref104.as_str(),
         }
     }
 

@@ -15,6 +15,7 @@ use fquarry_wire::exact::{ExactU128, PosixNanos};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ids::{EntityId, EvidenceCutId, OccurrenceId, SupportId, WorldRef};
+use crate::refusal::RefusalCode;
 use crate::time::{AggClock, HalfOpenInterval};
 
 const MAX_PATH_DEPTH: usize = 32;
@@ -36,12 +37,12 @@ pub enum AuthorityError {
 impl AuthorityError {
     pub const fn code(self) -> &'static str {
         match self {
-            Self::WorldEffectDenied => "FQUARRY-REF-301",
-            Self::StaleBasis(_) => "FQUARRY-REF-302",
-            Self::MandateUnavailable(_) | Self::Invalid(_) => "FQUARRY-REF-303",
-            Self::SharedResourceUnavailable => "FQUARRY-REF-304",
-            Self::ObligationEvidenceRequired => "FQUARRY-REF-305",
-            Self::ScopeUnavailable => "FQUARRY-REF-307",
+            Self::WorldEffectDenied => RefusalCode::Ref301.as_str(),
+            Self::StaleBasis(_) => RefusalCode::Ref302.as_str(),
+            Self::MandateUnavailable(_) | Self::Invalid(_) => RefusalCode::Ref303.as_str(),
+            Self::SharedResourceUnavailable => RefusalCode::Ref304.as_str(),
+            Self::ObligationEvidenceRequired => RefusalCode::Ref305.as_str(),
+            Self::ScopeUnavailable => RefusalCode::Ref307.as_str(),
         }
     }
 

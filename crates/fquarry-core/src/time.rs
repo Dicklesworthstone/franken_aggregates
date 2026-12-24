@@ -5,6 +5,7 @@
 //! BD-009 owns authenticated journal membership and replay receipts.
 
 use crate::ids::{EvidenceCutId, GapSetRef, SiteCalendarId, WitnessRef, WorldRef};
+use crate::refusal::RefusalCode;
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{DecodeBudget, to_jcs_bytes};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
@@ -12,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub const FQUARRY_REF_205: &str = "FQUARRY-REF-205";
-pub const FQUARRY_REF_309: &str = "FQUARRY-REF-309";
+pub const FQUARRY_REF_205: &str = RefusalCode::Ref205.as_str();
+pub const FQUARRY_REF_309: &str = RefusalCode::Ref309.as_str();
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

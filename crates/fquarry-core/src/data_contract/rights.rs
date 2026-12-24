@@ -36,14 +36,14 @@ pub const DATA_CONTRACT_BUDGET: DecodeBudget =
 pub type ObservationTime = PosixNanos;
 
 /// Canonical refusal codes emitted by `G-DATA-LIC` and `G-DATA-CONF` (§38.6).
-pub const FQUARRY_REF_251: &str = "FQUARRY-REF-251";
-pub const FQUARRY_REF_252: &str = "FQUARRY-REF-252";
-pub const FQUARRY_REF_253: &str = "FQUARRY-REF-253";
-pub const FQUARRY_REF_254: &str = "FQUARRY-REF-254";
-pub const FQUARRY_REF_264: &str = "FQUARRY-REF-264";
-pub const FQUARRY_REF_460: &str = "FQUARRY-REF-460";
-pub const FQUARRY_REF_462: &str = "FQUARRY-REF-462";
-pub const FQUARRY_REF_701: &str = "FQUARRY-REF-701";
+pub const FQUARRY_REF_251: &str = RefusalCode::Ref251.as_str();
+pub const FQUARRY_REF_252: &str = RefusalCode::Ref252.as_str();
+pub const FQUARRY_REF_253: &str = RefusalCode::Ref253.as_str();
+pub const FQUARRY_REF_254: &str = RefusalCode::Ref254.as_str();
+pub const FQUARRY_REF_264: &str = RefusalCode::Ref264.as_str();
+pub const FQUARRY_REF_460: &str = RefusalCode::Ref460.as_str();
+pub const FQUARRY_REF_462: &str = RefusalCode::Ref462.as_str();
+pub const FQUARRY_REF_701: &str = RefusalCode::Ref701.as_str();
 
 /// Typed refusal emitted by `fquarry-core::data_contract` rights and confidentiality guards.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

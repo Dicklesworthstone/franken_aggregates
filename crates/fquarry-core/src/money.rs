@@ -9,7 +9,9 @@ use std::fmt;
 use fquarry_wire::exact::{ExactI128, ExactRatio as WireRatio, PosixNanos, gcd_u128};
 use serde::{Deserialize, Serialize};
 
-pub const FQUARRY_REF_104: &str = "FQUARRY-REF-104";
+use crate::refusal::RefusalCode;
+
+pub const FQUARRY_REF_104: &str = RefusalCode::Ref104.as_str();
 pub const FQUARRY_REF_104_EXIT: u8 = 3;
 
 /// Domain arithmetic errors are 104; malformed exact wire encodings remain 491.

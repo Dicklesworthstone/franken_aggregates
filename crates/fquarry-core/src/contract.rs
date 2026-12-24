@@ -51,14 +51,15 @@ use crate::ids::{
     ClaimId, CountedFlowId, EvidenceCutId, IdError, MethodEditionId, RevisionId, SupportId, UnitId,
 };
 use crate::money::{ExactRatio, MoneyError};
+use crate::refusal::RefusalCode;
 use crate::time::{EvidenceCut, HalfOpenInterval, TimeError};
 use crate::units::{Qty, QtyBasis, UnitsError};
 
-pub const FQUARRY_REF_101: &str = "FQUARRY-REF-101";
-pub const FQUARRY_REF_201: &str = "FQUARRY-REF-201";
-pub const FQUARRY_REF_203: &str = "FQUARRY-REF-203";
-pub const FQUARRY_REF_234: &str = "FQUARRY-REF-234";
-pub const FQUARRY_REF_307: &str = "FQUARRY-REF-307";
+pub const FQUARRY_REF_101: &str = RefusalCode::Ref101.as_str();
+pub const FQUARRY_REF_201: &str = RefusalCode::Ref201.as_str();
+pub const FQUARRY_REF_203: &str = RefusalCode::Ref203.as_str();
+pub const FQUARRY_REF_234: &str = RefusalCode::Ref234.as_str();
+pub const FQUARRY_REF_307: &str = RefusalCode::Ref307.as_str();
 
 macro_rules! contract_ids {
     ($($name:ident),+ $(,)?) => {$(

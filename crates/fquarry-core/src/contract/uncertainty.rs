@@ -17,10 +17,11 @@ use super::{
 };
 use crate::ids::{ClaimId, GapSetRef, IdError};
 use crate::money::{ExactRatio, MoneyError};
+use crate::refusal::RefusalCode;
 use crate::time::EvidenceCut;
 use crate::units::Qty;
 
-pub const FQUARRY_REF_202: &str = "FQUARRY-REF-202";
+pub const FQUARRY_REF_202: &str = RefusalCode::Ref202.as_str();
 pub const UNCERTAINTY_SCHEMA: &str = "fquarry.finite-uncertainty.v1";
 const MAX_COMPONENTS: usize = 64;
 const MAX_LATENTS: usize = 16;
