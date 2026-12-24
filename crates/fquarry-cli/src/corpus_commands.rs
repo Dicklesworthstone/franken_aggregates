@@ -1304,7 +1304,7 @@ pub(crate) fn build_contract() -> Value {
         "adopt":"fquarry-ingest adopt --mirror-dir MIRROR --store STORE --source ID, once for each source (separate ingest build)",
         "stage":"fquarry-ingest stage --store STORE --out WORK/stage",
         "build":"corpus build --tier mvc-0 --real-only --out WORK/mvc0.json reads WORK/stage; FQUARRY_CORPUS_STAGE_DIR names another stage",
-        "audit":"corpus audit --manifest WORK/mvc0.json --require-noncircular --check-absences",
+        "audit":"corpus audit --manifest WORK/mvc0.json --require-noncircular --check-absences; it compares the grants too if FQUARRY_CORPUS_STAGE_DIR names WORK/stage",
         "verify":"data verify --manifest WORK/mvc0.json --ref STORE",
         "missing_files":"refused with FQUARRY-REF-267; nothing stands in for a captured file",
     })
@@ -1344,6 +1344,159 @@ fn locate_corpus_build_inputs(tier: CorpusTier, out_opt: Option<&str>) -> Option
 fn resolve_relative_path(base_dir: &Path, raw: &str) -> PathBuf {
     let p = PathBuf::from(raw);
     if p.is_absolute() { p } else { base_dir.join(p) }
+}
+
+/// What `fquarry-ingest stage` wrote, and the folder that its relative paths start from.
+fn read_build_inputs(path: &Path) -> Result<(CorpusBuildInputsSpec, PathBuf), QueryError> {
+    let bytes = read_local_bytes(&path.to_string_lossy())?;
+    let (spec, _): (CorpusBuildInputsSpec, _) = from_strict_json(&bytes, CORPUS_WIRE_BUDGET)
+        .map_err(|e| QueryError {
+            code: "FQUARRY-REF-491",
+            exit: 8,
+            message: format!("invalid corpus_inputs.json: {e}"),
+        })?;
+    if spec.schema != "fquarry.corpus-build-inputs.v1" {
+        return Err(QueryError {
+            code: "FQUARRY-REF-491",
+            exit: 8,
+            message: format!("unsupported corpus build inputs schema `{}`", spec.schema),
+        });
+    }
+    let base = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    Ok((spec, base))
+}
+
+fn read_grants(
+    spec: &CorpusBuildInputsSpec,
+    base: &Path,
+) -> Result<Vec<SourceGrantRef>, QueryError> {
+    let path = resolve_relative_path(base, &spec.grants_file);
+    let bytes = read_local_bytes(&path.to_string_lossy())?;
+    from_strict_json(&bytes, DATA_CONTRACT_BUDGET)
+        .map(|(grants, _)| grants)
+        .map_err(|e| QueryError {
+            code: "FQUARRY-REF-253",
+            exit: 7,
+            message: format!("invalid grants_file `{}`: {e}", path.display()),
+        })
+}
+
+fn grants_digest(grants: &[SourceGrantRef]) -> Result<WireDigest, QueryError> {
+    let jcs = to_jcs_bytes(&grants, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
+        code: "FQUARRY-REF-491",
+        exit: 8,
+        message: format!("cannot canonicalize grants: {e}"),
+    })?;
+    Ok(blake3_domain_digest("fquarry.corpus.grants.v1", &jcs))
+}
+
+/// Whether one of the grants covers the source under exactly the terms that were captured.
+fn is_granted(grants: &[SourceGrantRef], source_id: &str, terms: &WireDigest) -> bool {
+    grants.iter().any(|g| {
+        !g.grant_id.trim().is_empty()
+            && g.source_id == source_id
+            && g.valid_start_ns < g.valid_end_ns
+            && is_valid_non_zero_64_hex(&g.terms_sha256)
+            && g.terms_sha256 == terms.as_str()
+    })
+}
+
+/// The grants of the stage that FQUARRY_CORPUS_STAGE_DIR names. A folder `stage` beside the manifest is not enough,
+/// because it may belong to another corpus.
+fn named_stage_grants() -> Result<Option<Vec<SourceGrantRef>>, QueryError> {
+    let Some(named) = std::env::var_os("FQUARRY_CORPUS_STAGE_DIR") else {
+        return Ok(None);
+    };
+    let mut path = PathBuf::from(named);
+    if !path.is_file() {
+        path.push("corpus_inputs.json");
+    }
+    let (spec, base) = read_build_inputs(&path)?;
+    read_grants(&spec, &base).map(Some)
+}
+
+/// §38.4 at the FMT-CORPUS-1 boundary. The predicate set has to be the conjunction over all sources as the registry has
+/// them. Grants, if the caller named them, have to be the ones that the manifest was compiled under, with one for each
+/// source under its captured terms.
+fn refused_rights(
+    manifest: &ValidationCorpusManifest,
+    grants: Option<&[SourceGrantRef]>,
+) -> Result<Option<Envelope<Value>>, QueryError> {
+    let refused = |code, guard, reason, message| {
+        let next = contracts_action();
+        ingest_refusal("corpus audit", code, 7, guard, reason, message, next)
+    };
+    let (registry, _) = decode_sources_registry_strict(SOURCES_TOML).map_err(|e| QueryError {
+        code: "FQUARRY-REF-534",
+        exit: 8,
+        message: e.message.into_string(),
+    })?;
+    let mut rows = Vec::with_capacity(manifest.sources.len());
+    for src in &manifest.sources {
+        let row = registry
+            .sources
+            .iter()
+            .find(|row| row.source_id == src.source_id);
+        let Some(row) = row else {
+            return Ok(Some(refused(
+                "FQUARRY-REF-252",
+                "G-DATA-CONF",
+                "source_without_registered_predicates",
+                format!("the source registry has no `{}`", src.source_id),
+            )));
+        };
+        rows.push(row);
+    }
+    let (_, predicates, _) = build_corpus_rights(&rows, &[])?;
+    let registered = predicates.canonical_digest().map_err(|e| QueryError {
+        code: "FQUARRY-REF-252",
+        exit: 7,
+        message: e.message.into_string(),
+    })?;
+    if manifest.predicate_set_digest != registered {
+        return Ok(Some(refused(
+            "FQUARRY-REF-252",
+            "G-DATA-CONF",
+            "predicate_set_digest_mismatch",
+            format!(
+                "manifest predicate_set_digest {} is not {}, the conjunction over its sources in this program's registry; a corpus built with an older registry has to be built again",
+                manifest.predicate_set_digest.as_str(),
+                registered.as_str()
+            ),
+        )));
+    }
+    let Some(grants) = grants else {
+        return Ok(None);
+    };
+    let staged = grants_digest(grants)?;
+    if manifest.grants_digest != staged {
+        return Ok(Some(refused(
+            "FQUARRY-REF-253",
+            "G-DATA-LIC",
+            "grants_digest_mismatch",
+            format!(
+                "manifest grants_digest {} is not {}, that of the stage's grants",
+                manifest.grants_digest.as_str(),
+                staged.as_str()
+            ),
+        )));
+    }
+    let bare = manifest
+        .sources
+        .iter()
+        .find(|src| !is_granted(grants, &src.source_id, &src.terms_sha256));
+    Ok(bare.map(|src| {
+        refused(
+            "FQUARRY-REF-253",
+            "G-DATA-LIC",
+            "missing_covering_source_grant",
+            format!(
+                "source `{}` has no grant under the captured terms `{}`",
+                src.source_id,
+                src.terms_sha256.as_str()
+            ),
+        )
+    }))
 }
 
 fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
@@ -1394,24 +1547,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
         ));
     };
 
-    let stage_base = inputs_path
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let inputs_bytes = read_local_bytes(&inputs_path.to_string_lossy())?;
-    let (spec, _): (CorpusBuildInputsSpec, _) = from_strict_json(&inputs_bytes, CORPUS_WIRE_BUDGET)
-        .map_err(|e| QueryError {
-            code: "FQUARRY-REF-491",
-            exit: 8,
-            message: format!("invalid corpus_inputs.json: {e}"),
-        })?;
-    if spec.schema != "fquarry.corpus-build-inputs.v1" {
-        return Err(QueryError {
-            code: "FQUARRY-REF-491",
-            exit: 8,
-            message: format!("unsupported corpus build inputs schema `{}`", spec.schema),
-        });
-    }
+    let (spec, stage_base) = read_build_inputs(&inputs_path)?;
     if spec.sources.is_empty() {
         return Ok(ingest_refusal(
             "corpus build",
@@ -1478,14 +1614,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
     let (dialects_doc, _) = load_dialects()?;
 
     let cas_dir = resolve_relative_path(&stage_base, &spec.cas_dir);
-    let grants_path = resolve_relative_path(&stage_base, &spec.grants_file);
-    let grants_bytes = read_local_bytes(&grants_path.to_string_lossy())?;
-    let (grants, _): (Vec<SourceGrantRef>, _) =
-        from_strict_json(&grants_bytes, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
-            code: "FQUARRY-REF-253",
-            exit: 7,
-            message: format!("invalid grants_file `{}`: {e}", grants_path.display()),
-        })?;
+    let grants = read_grants(&spec, &stage_base)?;
     if grants.is_empty() {
         return Ok(ingest_refusal(
             "corpus build",
@@ -1623,14 +1752,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
         }
 
         // Verify real covering SourceGrantRef with matching captured terms_sha256.
-        let has_matching_grant = grants.iter().any(|g| {
-            !g.grant_id.trim().is_empty()
-                && g.source_id == src.source_id
-                && g.valid_start_ns < g.valid_end_ns
-                && is_valid_non_zero_64_hex(&g.terms_sha256)
-                && g.terms_sha256 == src.terms_sha256.as_str()
-        });
-        if !has_matching_grant {
+        if !is_granted(&grants, &src.source_id, &src.terms_sha256) {
             return Ok(ingest_refusal(
                 "corpus build",
                 "FQUARRY-REF-253",
@@ -1767,12 +1889,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
         exit: 7,
         message: e.message.into_string(),
     })?;
-    let grants_jcs = to_jcs_bytes(&grants, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
-        code: "FQUARRY-REF-491",
-        exit: 8,
-        message: format!("cannot canonicalize grants: {e}"),
-    })?;
-    let grants_digest = blake3_domain_digest("fquarry.corpus.grants.v1", &grants_jcs);
+    let grants_digest = grants_digest(&grants)?;
 
     let notice_digest = if licence_set.tiers.contains(&LicenceTierKey::T2) {
         let Some(ref nb_rel) = spec.notice_bundle_file else {
@@ -2093,6 +2210,11 @@ fn handle_corpus_audit(command: &ParsedCommand) -> Result<Envelope<Value>, Query
         }
     }
 
+    let grants = named_stage_grants()?;
+    if let Some(refused) = refused_rights(&manifest, grants.as_deref())? {
+        return Ok(refused);
+    }
+
     let mut recomputed_proof: Option<WireDigest> = None;
     if require_noncircular {
         match prove_noncircular_wire(
@@ -2196,6 +2318,8 @@ fn handle_corpus_audit(command: &ParsedCommand) -> Result<Envelope<Value>, Query
         "manifest_sha256": manifest.manifest_sha256,
         "notice_bundle_sha256": manifest.notice_bundle_sha256,
         "grants_digest": manifest.grants_digest,
+        "grants_checked": grants.is_some(),
+        "predicate_set_digest": manifest.predicate_set_digest,
         "require_noncircular": require_noncircular,
         "check_absences": check_absences,
         "lineage_proof": recomputed_proof.or(manifest.lineage_proof),

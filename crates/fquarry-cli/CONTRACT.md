@@ -300,6 +300,26 @@ a separately built worker on the executor; invoking it without that binary fails
 `FQUARRY_TEST_BIN` names the `fquarry` that these tests start. Without it they start the one that
 Cargo built beside them.
 
+## Corpus audit (BD-019, BD-019.03)
+
+`corpus audit --manifest FILE` decides whether a compiled FMT-CORPUS-1 manifest may enter a real-data gate. It reads no
+captured file; `data verify` does that. In this order it refuses:
+
+- a T4 source (FQUARRY-REF-251, exit 7) or an all-zero digest (FQUARRY-REF-267, exit 8);
+- made-up or substituted data (FQUARRY-REF-259, exit 8) and, with `--check-absences`, a withheld cell that became 0
+  (FQUARRY-REF-254, exit 3);
+- a predicate set that is not the conjunction over the manifest's sources in the program's own source registry, or a
+  source that this registry does not have (FQUARRY-REF-252, exit 7). A change of a source's predicates therefore asks
+  for a new build of each corpus that has the source;
+- grants with another digest than the manifest's, or without one for each source under its captured terms
+  (FQUARRY-REF-253, exit 7). They are read from the stage that `FQUARRY_CORPUS_STAGE_DIR` names. Without that variable
+  the answer has `grants_checked: false`: a folder `stage` beside the manifest may belong to another corpus;
+- with `--require-noncircular`, a lineage that is circular or incomplete, or a proof that does not belong to the two
+  node sets (FQUARRY-REF-270, exit 3).
+
+An accepted manifest is internally consistent and has the rights that it names. The audit does not show that a capture
+is genuine or that a grant was given; no program can issue a grant.
+
 ## Registry and argv
 
 `registries/verbs.toml` joined to `registries/scope.toml` gives the commands (`fquarry_core::verbs`). `xtask gen-verbs`

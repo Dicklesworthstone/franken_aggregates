@@ -732,6 +732,28 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         show_no_tape.refusal.as_ref().unwrap().code,
         "FQUARRY-REF-222"
     );
+    assert_eq!(follow(&show_no_tape).exit.as_u8(), 0);
+
+    // A name that the roster does not have: the next action lists its names, and asks for no trust root.
+    let unknown = [
+        "forecast",
+        "show",
+        "--opportunity",
+        "opp.bls.cli",
+        "--tape-dir",
+        &tape,
+        "--json",
+    ];
+    let listed = |refused: &Envelope<Value>| {
+        assert_eq!(refused.refusal.as_ref().unwrap().code, "FQUARRY-REF-222");
+        assert_eq!(refused.exit.as_u8(), 8, "{refused:?}");
+        let due = follow(refused);
+        assert_eq!(due.exit.as_u8(), 0, "{due:?}");
+        let rows = due.data.unwrap()["opportunities"].clone();
+        let rows = rows.as_array().unwrap().clone();
+        assert!(rows.iter().any(|row| row["opportunity"] == "opp.bls.cli.1"));
+    };
+    listed(&invoke(&unknown));
 
     // 1. forecast due -> exit 0 (2 due across all lanes, 1 in RL-AGG-03)
     let due = invoke(&[
@@ -783,6 +805,7 @@ fn all_six_forecast_routes_all_four_remedies_and_planted_cli_negatives() {
         reg.data.as_ref().unwrap()["frozen_commitment_digest"],
         fx.commit_bls_hex
     );
+    listed(&invoke(&unknown)); // now from the tape's journal
 
     let pending_score = invoke(&[
         "forecast",

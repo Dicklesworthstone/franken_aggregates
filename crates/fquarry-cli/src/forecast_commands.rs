@@ -13,7 +13,8 @@
 //!   committed CAS streams, persist immutable receipts, and never overwrite closed rows.
 //! - Emits exact §11.6 typed refusals + remedies:
 //!   - `FQUARRY-REF-221` (exit 6) -> `fquarry forecast show --opportunity ID`
-//!   - `FQUARRY-REF-222` (exit 8) -> `fquarry forecast audit --lane L --show-vintages`
+//!   - `FQUARRY-REF-222` (exit 8) -> `fquarry forecast audit --lane L --show-vintages`, and for a
+//!     name that the roster does not have -> `fquarry forecast due`
 //!   - `FQUARRY-REF-223` (exit 4) -> `fquarry forecast lanes --show-power`
 //!   - `FQUARRY-REF-308` (exit 8) -> `fquarry forecast due --lane L`
 
@@ -387,21 +388,34 @@ fn handle_due(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
     Ok(env)
 }
 
+/// The roster is not given or does not have the name. `forecast due` lists the names of a roster and needs no trust root,
+/// which the registered remedy `forecast audit` does.
+fn unknown_opportunity(
+    command: &ParsedCommand,
+    message: String,
+    synthetic: bool,
+) -> Envelope<Value> {
+    let refused = ForecastRegistryError::chronology_or_roster(message, "RL-AGG-01");
+    let mut env = render_registry_error(command, refused, WorldRef::Reality, synthetic);
+    let mut argv = ["fquarry", "forecast", "due"].map(str::to_owned).to_vec();
+    if let Some(dir) = option(command, "tape-dir") {
+        argv.extend(["--tape-dir".to_owned(), dir.to_owned()]);
+    }
+    env.next_actions = vec![NextAction {
+        argv,
+        requires: ScopeKind::ScopedRead,
+    }];
+    env
+}
+
 fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
     let opp = option(command, "opportunity")
         .ok_or_else(|| usage("forecast show requires --opportunity ID"))?;
     let Some(dir) = option(command, "tape-dir") else {
-        return Ok(render_registry_error(
-            command,
-            ForecastRegistryError::chronology_or_roster(
-                format!(
-                    "cannot inspect frozen opportunity `{opp}` without --tape-dir DIR (fail closed; never echo unverified opportunity IDs)"
-                ),
-                "RL-AGG-01",
-            ),
-            WorldRef::Reality,
-            false,
-        ));
+        let message = format!(
+            "cannot inspect frozen opportunity `{opp}` without --tape-dir DIR (fail closed; never echo unverified opportunity IDs)"
+        );
+        return Ok(unknown_opportunity(command, message, false));
     };
 
     let tape_path = Path::new(dir);
@@ -417,13 +431,10 @@ fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
         let state = store.state();
         env.synthetic = state.roster.synthetic;
         let Some(row) = state.roster.row_by_id(opp) else {
-            return Ok(render_registry_error(
+            let message = format!("opportunity `{opp}` not found in frozen roster");
+            return Ok(unknown_opportunity(
                 command,
-                ForecastRegistryError::chronology_or_roster(
-                    format!("opportunity `{opp}` not found in frozen roster"),
-                    "RL-AGG-01",
-                ),
-                WorldRef::Reality,
+                message,
                 state.roster.synthetic,
             ));
         };
@@ -444,15 +455,8 @@ fn handle_show(command: &ParsedCommand) -> Result<Envelope<Value>, QueryError> {
     let (roster, digest) = load_roster_only(tape_path)?;
     env.synthetic = roster.synthetic;
     let Some(row) = roster.row_by_id(opp) else {
-        return Ok(render_registry_error(
-            command,
-            ForecastRegistryError::chronology_or_roster(
-                format!("opportunity `{opp}` not found in frozen roster"),
-                "RL-AGG-01",
-            ),
-            WorldRef::Reality,
-            roster.synthetic,
-        ));
+        let message = format!("opportunity `{opp}` not found in frozen roster");
+        return Ok(unknown_opportunity(command, message, roster.synthetic));
     };
     env.data = Some(json!({
         "schema": "fquarry.forecast-show.v1",

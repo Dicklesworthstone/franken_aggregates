@@ -15,7 +15,7 @@ pub(super) fn table() -> VerbTable {
         edition: "2026.12.01-m0".to_owned(),
         scope_edition: "2026.11.29-m0".to_owned(),
         milestone: M0,
-        digest: "5fe314cd7aa71a972f2b80ad85a5524baabee1d79f8d1d3a4bcc58633258ba31".to_owned(),
+        digest: "4bfdc64884cb9072b498211b0f472c9dd4aa126f245d95c08d7e8c3d6382341f".to_owned(),
         verbs: vec![
             VerbSpec {
                 id: "action.status".to_owned(),
@@ -420,7 +420,7 @@ pub(super) fn table() -> VerbTable {
                 binary: "fquarry".to_owned(),
                 worlds: texts(&["Reality", "Replay", "Shadow", "Sim"]),
                 handler_available: true,
-                effects: texts(&["local-input-read", "stdout"]),
+                effects: texts(&["forecast-tape", "local-input-read", "stdout"]),
                 input_schema: "fquarry.argv.v1".to_owned(),
                 output_schema: "fquarry.envelope.v1".to_owned(),
                 flags: texts(&["--help", "--json", "--show-vintages"]),
@@ -456,7 +456,7 @@ pub(super) fn table() -> VerbTable {
                 positionals: PositionalSpec { name: "".to_owned(), minimum: 0, maximum: 0, bind_option: None },
                 aliases: vec![],
                 mutually_exclusive: vec![],
-                examples: vec![],
+                examples: vec![texts(&["forecast", "due", "--tape-dir", "registries/day1_tape", "--json"])],
             },
             VerbSpec {
                 id: "forecast.lanes".to_owned(),
@@ -546,7 +546,7 @@ pub(super) fn table() -> VerbTable {
                 binary: "fquarry".to_owned(),
                 worlds: texts(&["Reality", "Replay", "Shadow", "Sim"]),
                 handler_available: true,
-                effects: texts(&["local-input-read", "stdout"]),
+                effects: texts(&["forecast-tape", "local-input-read", "stdout"]),
                 input_schema: "fquarry.argv.v1".to_owned(),
                 output_schema: "fquarry.envelope.v1".to_owned(),
                 flags: texts(&["--help", "--json", "--require-promoted"]),
@@ -583,7 +583,7 @@ pub(super) fn table() -> VerbTable {
                 positionals: PositionalSpec { name: "".to_owned(), minimum: 0, maximum: 0, bind_option: None },
                 aliases: vec![],
                 mutually_exclusive: vec![],
-                examples: vec![],
+                examples: vec![texts(&["forecast", "show", "--opportunity", "rl-agg-03.wpu1321.2026-12", "--tape-dir", "registries/day1_tape", "--json"])],
             },
             VerbSpec {
                 id: "intake".to_owned(),
@@ -766,7 +766,7 @@ pub(super) fn table() -> VerbTable {
                 positionals: PositionalSpec { name: "".to_owned(), minimum: 0, maximum: 0, bind_option: None },
                 aliases: vec![],
                 mutually_exclusive: vec![],
-                examples: vec![],
+                examples: vec![texts(&["policy", "rider-status", "--workflow", "m0.main_build", "--json"])],
             },
             VerbSpec {
                 id: "robot-docs.refusal".to_owned(),

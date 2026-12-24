@@ -917,3 +917,118 @@ fn corpus_build_audit_verify_no_fabrication_and_defect5_8_planted_negatives() {
     assert_eq!(em_code, 8);
     assert_eq!(em_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-259");
 }
+
+/// The boundary checks of §38.4: a manifest with a correct digest of its own, whose grants, predicate set or node sets
+/// are not those that it was compiled from.
+#[test]
+fn the_audit_compares_a_manifest_with_what_it_was_compiled_from() {
+    let dir = scratch_dir("corpus_boundary");
+    let (stage, _) = stage_real_mvc0_inputs(&dir, false, ArtifactOriginWire::RealPublicCapture);
+    let named = [("FQUARRY_CORPUS_STAGE_DIR", stage.to_str().unwrap())];
+    let out = dir.join("mvc0.json");
+    let build = [
+        "corpus",
+        "build",
+        "--real-only",
+        "--out",
+        out.to_str().unwrap(),
+        "--json",
+    ];
+    assert_eq!(run_bin(&build, &named).0, 0);
+    let compiled = decode_corpus_manifest_strict(&fs::read(&out).unwrap()).unwrap();
+
+    let audited = |mut manifest: ValidationCorpusManifest, envs: &[(&str, &str)]| {
+        manifest.manifest_sha256 = manifest.compute_manifest_digest().unwrap();
+        let path = dir.join("audited.json");
+        fs::write(&path, manifest.to_canonical_jcs_bytes().unwrap()).unwrap();
+        let path = path.to_str().unwrap();
+        let audit = ["corpus", "audit", "--manifest", path];
+        run_bin(
+            &[&audit[..], &["--require-noncircular", "--json"]].concat(),
+            envs,
+        )
+    };
+    let refused = |manifest, envs: &[(&str, &str)], exit, code: &str, reason: &str| {
+        let (status, envelope) = audited(manifest, envs);
+        let refusal = envelope.refusal.unwrap();
+        assert_eq!(
+            (status, refusal.code.as_str(), refusal.reason.as_str()),
+            (exit, code, reason)
+        );
+        if code != "FQUARRY-REF-270" {
+            let guide = run(&envelope.next_actions[0].argv[1..]);
+            assert_eq!(guide.exit, ExitCode::Ok);
+        }
+    };
+
+    // Without a named stage the audit says that it did not see the grants.
+    for (envs, seen) in [(&named[..0], false), (&named[..], true)] {
+        let (status, envelope) = audited(compiled.clone(), envs);
+        assert_eq!(status, 0);
+        assert_eq!(envelope.data.unwrap()["grants_checked"], seen);
+    }
+
+    let mut other = compiled.clone();
+    other.grants_digest = sha256_wire_digest(b"other grants");
+    assert_eq!(audited(other.clone(), &[]).0, 0);
+    refused(
+        other,
+        &named,
+        7,
+        "FQUARRY-REF-253",
+        "grants_digest_mismatch",
+    );
+
+    let mut other = compiled.clone();
+    other.predicate_set_digest = sha256_wire_digest(b"other predicates");
+    refused(
+        other,
+        &[],
+        7,
+        "FQUARRY-REF-252",
+        "predicate_set_digest_mismatch",
+    );
+
+    // Another source changes the conjunction even if nobody touches the digest.
+    let mut other = compiled.clone();
+    other.sources[0].source_id = "usgs.mis_conagg".into();
+    refused(
+        other,
+        &[],
+        7,
+        "FQUARRY-REF-252",
+        "predicate_set_digest_mismatch",
+    );
+
+    let mut other = compiled.clone();
+    other.sources[0].source_id = "nobody.knows".into();
+    refused(
+        other,
+        &[],
+        7,
+        "FQUARRY-REF-252",
+        "source_without_registered_predicates",
+    );
+
+    // The same grants no longer cover a source whose terms are others than those captured.
+    let mut other = compiled.clone();
+    other.sources[0].terms_sha256 = sha256_wire_digest(b"later terms");
+    refused(
+        other,
+        &named,
+        7,
+        "FQUARRY-REF-253",
+        "missing_covering_source_grant",
+    );
+
+    let mut other = compiled;
+    other.holdout_nodes = other.calibration_nodes.clone();
+    other.calibration_nodes = vec!["pa.dep_im:2025:source_tons".into()];
+    refused(
+        other,
+        &named,
+        3,
+        "FQUARRY-REF-270",
+        "lineage_proof_digest_mismatch",
+    );
+}
