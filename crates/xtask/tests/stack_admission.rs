@@ -802,6 +802,9 @@ fn a_committed_intake_gives_a_witness_that_no_changed_field_survives() {
             Digest::of_bytes(log.trim_end().as_bytes())
         );
         assert_eq!(witness.differences(graph), []);
+        let bytes = serde_json::to_vec(&witness).expect("encode");
+        let decoded: RuntimeWitness = serde_json::from_slice(&bytes).expect("decode");
+        assert_eq!(decoded, witness);
 
         let other = Digest::of_bytes(b"another");
         type Edit<'a> = &'a dyn Fn(&mut RuntimeWitness);

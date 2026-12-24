@@ -128,7 +128,7 @@ fn finding(refusal: Option<(&str, u8)>, found: String, holds: bool, report: Valu
 }
 
 fn shown(threads: Option<&str>, build: &Value, comparisons: impl Serialize) -> Value {
-    json!({ "threads": threads, "oracle_build": build, "comparisons": comparisons })
+    json!({ "threads": threads, "target": null, "oracle_build": build, "comparisons": comparisons })
 }
 
 fn answer(answer: &impl Serialize) -> Result<String, String> {
@@ -177,7 +177,8 @@ impl IntNum {
             .into_iter()
             .collect::<Result<Vec<_>, _>>()?
             .join(", ");
-        let shown = shown(None, &json!(found), Value::Null);
+        let mut shown = shown(None, &json!(found), Value::Null);
+        shown["target"] = self.part_h()?["target_triple"].clone();
         Ok(finding(None, found, true, shown))
     }
 
@@ -189,12 +190,10 @@ impl IntNum {
             .map_or(0, |(_, decimals)| decimals.len() as u32);
         let figure = number(row, "value_decimal")?.round_half_even_decimal(places);
         let digest = text(row, &format!("thread_{threads}_digest"))?;
-        Ok(finding(
-            None,
-            format!("{figure} {digest}"),
-            report["observed_threads"] == json!([1, 4, 16]),
-            shown(Some(threads), &report["oracle_build"], Value::Null),
-        ))
+        let mut shown = shown(Some(threads), &report["oracle_build"], Value::Null);
+        shown["target"] = report["target_triple"].clone();
+        let holds = report["observed_threads"] == json!([1, 4, 16]);
+        Ok(finding(None, format!("{figure} {digest}"), holds, shown))
     }
 
     /// The exact best campaign of a case, and how far each number that HiGHS gives in `row` is from it.
@@ -275,7 +274,8 @@ impl IntNum {
         })
         .collect::<Result<Vec<_>, String>>()?;
         let found = format!(
-            "{money} USD in {hours_1} h and {hours_2} h; one more hour is worth {more} USD, one less {less} USD"
+            "{money} USD in {hours_1} h and {hours_2} h; one more hour is worth {more} USD, one less {less} USD; \
+             HiGHS within {LP_TOLERANCE}"
         );
         Ok((found, comparisons))
     }

@@ -106,8 +106,9 @@ fn stock(answer: &Value) -> String {
     )
 }
 
-/// The content of every file below `path`, or nothing if there is no such folder.
-fn contents(path: &Path) -> Result<Option<BTreeMap<PathBuf, String>>, String> {
+/// The content of every file of a cell, or nothing if there is no such folder. `FENCE` is left out: it is the epoch
+/// that every claim of a writer advances, a refused one too, and no part of the journal (§13.5, G-HEAD-1).
+fn journal(path: &Path) -> Result<Option<BTreeMap<PathBuf, String>>, String> {
     if !path.exists() {
         return Ok(None);
     }
@@ -117,7 +118,7 @@ fn contents(path: &Path) -> Result<Option<BTreeMap<PathBuf, String>>, String> {
             let path = entry.map_err(text)?.path();
             if path.is_dir() {
                 folders.push(path);
-            } else {
+            } else if !path.ends_with("FENCE") {
                 let digest = sha256(&read(&path)?)?.as_str().to_owned();
                 found.insert(path, digest);
             }
@@ -528,7 +529,7 @@ impl Intake {
         Ok(finding)
     }
 
-    /// A command that `fquarry` refuses, and whether the cell, or its absence, is the same afterwards.
+    /// A command that `fquarry` refuses, and whether the journal, or its absence, is the same afterwards.
     fn refused(&self, case: &str) -> Result<Finding, String> {
         let cell = match case {
             "missing-cell" | "scenario-not-synthetic" => self.cell()?,
@@ -537,7 +538,7 @@ impl Intake {
         if case == "damaged-frame" {
             self.shipped.damage(cell.folder.path(), &cell.path())?;
         }
-        let before = contents(&cell.path())?;
+        let before = journal(&cell.path())?;
         let answer = match case {
             "changed-payload" => {
                 let mut request = self.reservation.clone();
@@ -554,10 +555,10 @@ impl Intake {
             "unregistered-verb" => cell.on("intake again", &[])?,
             _ => cell.intake(&self.reservation, &[])?,
         };
-        let found = if contents(&cell.path())? == before {
-            "nothing changed"
+        let found = if journal(&cell.path())? == before {
+            "the journal is the same"
         } else {
-            "the cell changed"
+            "the journal changed"
         };
         let exit = answer["exit"]
             .as_i64()
