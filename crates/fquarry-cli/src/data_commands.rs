@@ -39,6 +39,7 @@ use fquarry_wire::exact::PosixNanos;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::corpus_commands::contracts_action;
 use crate::parser::ParsedCommand;
 use crate::queries::QueryError;
 use crate::{base, read_local_bytes, status};
@@ -667,48 +668,52 @@ fn handle_notice(
 
     let mut written_files: Vec<String> = Vec::new();
     if write_notices {
-        let out_dir = if let Some(dir) = command.options.get("out") {
-            Some(PathBuf::from(dir))
-        } else {
-            std::env::var_os("FQUARRY_STAGING_DIR")
-                .map(|root| PathBuf::from(root).join("notices").join(corpus_id))
+        let dir = match (
+            command.options.get("out"),
+            std::env::var_os("FQUARRY_STAGING_DIR"),
+        ) {
+            (Some(dir), _) => PathBuf::from(dir),
+            (None, Some(root)) => PathBuf::from(root).join("notices").join(corpus_id),
+            (None, None) => {
+                return Err(QueryError {
+                    code: "FQUARRY-REF-492",
+                    exit: 2,
+                    message: "--write-notices has no folder to write to: pass --out DIR or set FQUARRY_STAGING_DIR"
+                        .into(),
+                });
+            }
         };
-        if let Some(dir) = out_dir {
-            fs::create_dir_all(&dir).map_err(|e| QueryError {
-                code: "FQUARRY-REF-235",
-                exit: 5,
-                message: format!("cannot create notice staging directory: {e}"),
-            })?;
-            let notice_path = dir.join("NOTICE.txt");
-            let map_path = dir.join("attribution_map.json");
-            let bundle_path = dir.join("notice_bundle.json");
-            let bundle_bytes =
-                to_jcs_bytes(&bundle, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
-                    code: "FQUARRY-REF-491",
-                    exit: 8,
-                    message: format!("cannot encode notice_bundle.json: {e}"),
-                })?;
-            fs::write(&notice_path, bundle.notice_txt.as_bytes()).map_err(|e| QueryError {
-                code: "FQUARRY-REF-235",
-                exit: 5,
-                message: format!("cannot write NOTICE.txt: {e}"),
-            })?;
-            fs::write(&map_path, bundle.attribution_map_json.as_bytes()).map_err(|e| {
-                QueryError {
-                    code: "FQUARRY-REF-235",
-                    exit: 5,
-                    message: format!("cannot write attribution_map.json: {e}"),
-                }
-            })?;
-            fs::write(&bundle_path, &bundle_bytes).map_err(|e| QueryError {
-                code: "FQUARRY-REF-235",
-                exit: 5,
-                message: format!("cannot write notice_bundle.json: {e}"),
-            })?;
-            written_files.push(notice_path.display().to_string());
-            written_files.push(map_path.display().to_string());
-            written_files.push(bundle_path.display().to_string());
-        }
+        fs::create_dir_all(&dir).map_err(|e| QueryError {
+            code: "FQUARRY-REF-235",
+            exit: 5,
+            message: format!("cannot create notice staging directory: {e}"),
+        })?;
+        let notice_path = dir.join("NOTICE.txt");
+        let map_path = dir.join("attribution_map.json");
+        let bundle_path = dir.join("notice_bundle.json");
+        let bundle_bytes = to_jcs_bytes(&bundle, DATA_CONTRACT_BUDGET).map_err(|e| QueryError {
+            code: "FQUARRY-REF-491",
+            exit: 8,
+            message: format!("cannot encode notice_bundle.json: {e}"),
+        })?;
+        fs::write(&notice_path, bundle.notice_txt.as_bytes()).map_err(|e| QueryError {
+            code: "FQUARRY-REF-235",
+            exit: 5,
+            message: format!("cannot write NOTICE.txt: {e}"),
+        })?;
+        fs::write(&map_path, bundle.attribution_map_json.as_bytes()).map_err(|e| QueryError {
+            code: "FQUARRY-REF-235",
+            exit: 5,
+            message: format!("cannot write attribution_map.json: {e}"),
+        })?;
+        fs::write(&bundle_path, &bundle_bytes).map_err(|e| QueryError {
+            code: "FQUARRY-REF-235",
+            exit: 5,
+            message: format!("cannot write notice_bundle.json: {e}"),
+        })?;
+        written_files.push(notice_path.display().to_string());
+        written_files.push(map_path.display().to_string());
+        written_files.push(bundle_path.display().to_string());
     }
 
     let mut env = base("data notice");
@@ -1471,6 +1476,44 @@ fn static_refusal_code(code: &str) -> &'static str {
     }
 }
 
+const STAGED_RIGHTS: &str = "`data export --corpus ID` finds the notice only as notices/ID/notice_bundle.json, and the \
+     owner's grants only as grants/ID.json, below the folder that FQUARRY_STAGING_DIR names; a request file carries \
+     its own";
+
+/// The command that writes a corpus notice. It names a folder when `FQUARRY_STAGING_DIR` gives it none.
+pub(crate) fn notice_action(corpus_id: &str) -> NextAction {
+    let mut argv = vec![
+        "fquarry".to_owned(),
+        "data".to_owned(),
+        "notice".to_owned(),
+        "--corpus".to_owned(),
+        corpus_id.to_owned(),
+        "--write-notices".to_owned(),
+    ];
+    if std::env::var_os("FQUARRY_STAGING_DIR").is_none() {
+        argv.push("--out".to_owned());
+        argv.push(format!("staging/notices/{corpus_id}"));
+    }
+    NextAction {
+        argv,
+        requires: ScopeKind::PublicRead,
+    }
+}
+
+/// `robot-docs schemas`: what `data export --corpus ID` needs, and where it looks.
+pub(crate) fn export_contract() -> Value {
+    json!({
+        "staging":"FQUARRY_STAGING_DIR names the folder; data export --corpus ID reads the three files below it and nothing else",
+        "notice":"notices/ID/notice_bundle.json, written by data notice --corpus ID --write-notices",
+        "grants":"grants/ID.json, an array with one current grant of the owner for every source",
+        "grant_fields":["grant_id","source_id","cut_id","artifact_class","purpose","recipient","valid_start_ns","valid_end_ns","terms_sha256"],
+        "disclosure_cells":"disclosure_cells/ID.json, the cells that the joint differencing check compares; optional",
+        "recipient":"FQUARRY_EXPORT_RECIPIENT, the same for notice, grants and export",
+        "default_recipient":DEFAULT_EXPORT_RECIPIENT,
+        "result":"a release staged for human review; no external release is cleared",
+    })
+}
+
 fn refusal_envelope(
     verb: &str,
     world: WorldRef,
@@ -1504,7 +1547,11 @@ fn refusal_envelope(
         scope: err.guard.to_string(),
         reason: err.reason.clone(),
         retry,
-        hint: err.clean_alternative.as_deref().map(str::to_owned),
+        hint: err
+            .clean_alternative
+            .as_deref()
+            .or_else(|| (err.code == FQUARRY_REF_253).then_some(STAGED_RIGHTS))
+            .map(str::to_owned),
         docs,
     });
 
@@ -1540,17 +1587,8 @@ fn refusal_envelope(
             ],
             requires: ScopeKind::PublicRead,
         },
-        FQUARRY_REF_253 => NextAction {
-            argv: vec![
-                "fquarry".to_owned(),
-                "data".to_owned(),
-                "notice".to_owned(),
-                "--corpus".to_owned(),
-                corpus_id.unwrap_or("mvc-0").to_owned(),
-                "--write-notices".to_owned(),
-            ],
-            requires: ScopeKind::PublicRead,
-        },
+        FQUARRY_REF_253 if err.reason == "uncovered_source_grant" => contracts_action(),
+        FQUARRY_REF_253 => notice_action(corpus_id.unwrap_or("mvc-0")),
         FQUARRY_REF_264 => NextAction {
             argv: vec![
                 "fquarry".to_owned(),

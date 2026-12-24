@@ -152,7 +152,8 @@ Neither route issues a milestone gate `Pass` for this slice.
 **DESIGN — plan §11.4–11.5, INV-FCST-2/3:** `forecast score` reports descriptive
 paired losses from persisted, checked resolutions. Its default lane is `RL-AGG-04`;
 omitting `--lane` never pools other lanes under the DOT label. `--witness-config`
-without `--tape-dir` refuses with FQUARRY-REF-492 (exit 2), as nothing was verified.
+without `--tape-dir` refuses with FQUARRY-REF-492 (exit 2), as nothing was verified,
+and so does `forecast audit` without `--tape-dir`.
 
 `score_cohorts` separates author, publisher, series, support, publisher unit, target
 vintage, resolver, scoring rule, frozen baseline, segment, lead class and model.
@@ -319,6 +320,8 @@ synthetic Sim inputs; the masks do not widen that admission.
 - `claim trace` also takes `--known-at T`, as the remedies of §8.6 and §9.6 write it. It selects a stored
   reference, so it is refused like the others below until a resolver exists.
 - `unit explain` accepts either `--claim ID` or `--ref ID`, never both.
+- `data notice --write-notices` writes to `--out DIR`, else below `FQUARRY_STAGING_DIR`. With neither it returns
+  FQUARRY-REF-492, exit 2. `robot-docs schemas` lists the files that `data export` reads below that folder.
 - `--help` describes an active route without requiring its ordinary positional arguments.
 - Argv is bounded to 128 arguments, 4,096 bytes per argument and 65,536 bytes in total.
   Control characters are rejected. Argument strings are never evaluated by a shell.

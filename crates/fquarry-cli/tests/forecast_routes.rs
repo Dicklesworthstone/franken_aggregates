@@ -1547,6 +1547,17 @@ fn interval_calibration_keeps_pending_coverage_and_repeated_reads_at_the_same_he
     assert!(data["audited_effective_items"].is_null());
 }
 
+/// The refusal must not suggest `forecast audit` again: without a tape that answers the same.
+#[test]
+fn audit_without_a_tape_is_a_usage_error() {
+    let refused = invoke(&["forecast", "audit", "--show-vintages", "--json"]);
+    assert_eq!(refused.exit.as_u8(), 2, "{refused:?}");
+    let refusal = refused.refusal.as_ref().unwrap();
+    assert_eq!(refusal.code, "FQUARRY-REF-492");
+    assert!(refusal.why.contains("--tape-dir"), "{refusal:?}");
+    assert_ne!(refused.next_actions[0].argv[1..3], ["forecast", "audit"]);
+}
+
 /// Without a tape there is nothing that a trust root could verify, so the option must not pass unnoticed.
 #[test]
 fn score_refuses_a_witness_config_without_a_tape() {

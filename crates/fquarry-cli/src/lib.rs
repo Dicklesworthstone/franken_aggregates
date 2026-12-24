@@ -121,10 +121,10 @@ fn local_input(
 }
 
 fn read_local_bytes(path: &str) -> Result<Vec<u8>, QueryError> {
-    let io_error = |_: std::io::Error| QueryError {
+    let io_error = |why: std::io::Error| QueryError {
         code: "FQUARRY-REF-235",
         exit: 5,
-        message: "local input could not be read".into(),
+        message: format!("local input `{path}` could not be read: {why}"),
     };
     let mut bytes = Vec::new();
     if path == "-" {
@@ -139,7 +139,7 @@ fn read_local_bytes(path: &str) -> Result<Vec<u8>, QueryError> {
             return Err(QueryError {
                 code: "FQUARRY-REF-235",
                 exit: 5,
-                message: "local input must be a regular file".into(),
+                message: format!("local input `{path}` must be a regular file"),
             });
         }
         let file = File::open(path).map_err(io_error)?;
@@ -321,6 +321,18 @@ fn execute(
                 "pdf_table_contents":["not_extracted","label","code","letter","integer","decimal"],
                 "pdf_table_scope":"lengths in hundredths of a point; a word outside every column or row refuses, and so does a table that contradicts its printed totals beyond their rounding; withheld cells are never worked out",
                 "assurance":"caller-supplied local bytes; no independent source or worker admission",
+            },
+            "corpus":corpus_commands::build_contract(),
+            "data_export":data_commands::export_contract(),
+            "forecast_tape":{
+                "layout":"tape_header.json once sealed, roster.json, commitments/OPPORTUNITY/, witnesses/OPPORTUNITY.json with OPPORTUNITY.time.json, dispositions/OPPORTUNITY.json",
+                "day1":"the project's own tape is registries/day1_tape in its source repository, and registries/witness_trust.json there is the trust root",
+                "trust":"--witness-config FILE; it is never read from the tape folder, and without it no witness is checked",
+                "commands":[
+                    ["fquarry","forecast","due","--tape-dir","registries/day1_tape","--json"],
+                    ["fquarry","forecast","show","--opportunity","rl-agg-03.wpu1321.2026-12","--tape-dir","registries/day1_tape","--json"],
+                    ["fquarry","forecast","audit","--tape-dir","registries/day1_tape","--witness-config","registries/witness_trust.json","--show-vintages","--json"]
+                ],
             },
             "stored_ledger":{
                 "cell":"--cell /absolute/path/to/owner-provisioned-synthetic-cell",

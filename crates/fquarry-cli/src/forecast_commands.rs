@@ -1435,17 +1435,9 @@ fn handle_audit(
     let err_lane = lane_filter.unwrap_or("RL-AGG-01");
     let show_vintages = command.flags.contains("show-vintages");
 
-    let Some(dir) = option(command, "tape-dir") else {
-        return Ok(render_registry_error(
-            command,
-            ForecastRegistryError::chronology_or_roster(
-                "forecast audit requires --tape-dir DIR to verify persisted roster coverage and vintages",
-                err_lane,
-            ),
-            WorldRef::Reality,
-            false,
-        ));
-    };
+    // The remedy of FQUARRY-REF-222 is this command, so a missing tape is a usage error and not another 222.
+    let dir = option(command, "tape-dir")
+        .ok_or_else(|| usage("forecast audit requires --tape-dir DIR"))?;
 
     let tape_path = Path::new(dir);
     let store_dir = ForecastTapeStore::store_dir_for_tape(tape_path);

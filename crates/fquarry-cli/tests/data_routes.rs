@@ -2,7 +2,7 @@
 //! (`BD-019.02`, §§38.6–38.7, §21.6, INV-SURF-11).
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -32,8 +32,12 @@ fn scratch_dir(tag: &str) -> PathBuf {
 }
 
 fn run_bin(args: &[&str], envs: &[(&str, &str)]) -> (i32, Envelope<Value>) {
+    run_in(Path::new("."), args, envs)
+}
+
+fn run_in(folder: &Path, args: &[&str], envs: &[(&str, &str)]) -> (i32, Envelope<Value>) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fquarry"));
-    cmd.args(args);
+    cmd.args(args).current_dir(folder);
     cmd.env_remove("FQUARRY_STAGING_DIR");
     cmd.env_remove("FQUARRY_EXPORT_RECIPIENT");
     for (k, v) in envs {
@@ -347,6 +351,62 @@ fn data_notice_export_g_data_lic_and_g_data_conf_enforcement() {
     );
     assert_eq!(diff_code, 7);
     assert_eq!(diff_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-252");
+}
+
+/// Each refusal names a command that leads on: to the notice, then to the guide, whose files and fields are enough for a
+/// release that waits for a person. The grant itself is the owner's act; this one is made up.
+#[test]
+fn a_refused_export_leads_to_a_release_that_waits_for_review() {
+    let dir = scratch_dir("notice_folder");
+    let notice = ["data", "notice", "--corpus", "ca-dmr-t2", "--write-notices"];
+    let (exit, refused) = run_in(&dir, &notice, &[]);
+    assert_eq!(
+        (exit, refused.refusal.unwrap().code.as_str()),
+        (2, "FQUARRY-REF-492")
+    );
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+
+    let export = ["data", "export", "--corpus", "ca-dmr-t2"];
+    let (_, refused) = run_in(&dir, &export, &[]);
+    let why = refused.refusal.unwrap();
+    assert_eq!(why.reason, "missing_fmt_notice_1");
+    assert!(why.hint.unwrap().contains("FQUARRY_STAGING_DIR"));
+    let next: Vec<&str> = refused.next_actions[0].argv[1..]
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(run_in(&dir, &next, &[]).0, 0, "{next:?}");
+    assert!(
+        dir.join("staging/notices/ca-dmr-t2/notice_bundle.json")
+            .is_file()
+    );
+    let staged = [("FQUARRY_STAGING_DIR", "staging")];
+    let (_, refused) = run_in(&dir, &export, &staged);
+    assert_eq!(refused.refusal.unwrap().reason, "uncovered_source_grant");
+
+    let guide = run(&refused.next_actions[0].argv[1..]).data.unwrap();
+    let guide = &guide["data_export"];
+    let values = grant_json(
+        "ca.dmr_mines",
+        guide["default_recipient"].as_str().unwrap(),
+        &"c".repeat(64),
+    );
+    let mut grant = json!({});
+    for field in guide["grant_fields"].as_array().unwrap() {
+        let field = field.as_str().unwrap();
+        grant[field] = values[field].clone();
+    }
+    fs::create_dir(dir.join("staging/grants")).unwrap();
+    fs::write(
+        dir.join("staging/grants/ca-dmr-t2.json"),
+        json!([grant]).to_string(),
+    )
+    .unwrap();
+    let (exit, release) = run_in(&dir, &export, &staged);
+    assert_eq!(exit, 0, "{:?}", release.refusal);
+    let release = release.data.unwrap();
+    assert_eq!(release["review_status"], "PendingHumanReview");
+    assert_eq!(release["external_release_cleared"], false);
 }
 
 #[test]

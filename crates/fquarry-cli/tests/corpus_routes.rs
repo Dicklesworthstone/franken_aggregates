@@ -572,6 +572,16 @@ fn corpus_build_audit_verify_no_fabrication_and_defect5_8_planted_negatives() {
         "FQUARRY-REF-267"
     );
 
+    // None of these refusals names a command that leads back to it.
+    let (_, no_file) = run_bin(&["data", "verify", "--ref", "mvc-0", "--json"], &[]);
+    for refused in [&unbacked_env, &mvc2_env, &bare_ver_env, &no_file] {
+        let next = &refused.next_actions[0].argv;
+        let guide = run(&next[1..]);
+        assert_eq!(guide.exit, ExitCode::Ok, "{next:?}");
+        let stage = &guide.data.unwrap()["corpus"]["stage"];
+        assert!(stage.as_str().unwrap().starts_with("fquarry-ingest stage"));
+    }
+
     // Defect 5(a) planted negative: `--real-only` refuses synthetic=true / RealEntityAnalog inputs (REF-259, exit 8)!
     let synth_root = scratch_dir("corpus_synth_build");
     let (synth_stage, _) =

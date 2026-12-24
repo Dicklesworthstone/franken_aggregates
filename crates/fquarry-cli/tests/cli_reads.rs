@@ -197,7 +197,12 @@ fn missing_input_has_foundation_exit_and_no_fabricated_cut() {
         "--json",
     ]);
     assert_eq!(envelope.exit.as_u8(), 5);
-    assert_eq!(envelope.refusal.unwrap().code, "FQUARRY-REF-235");
+    let refusal = envelope.refusal.unwrap();
+    assert_eq!(refusal.code, "FQUARRY-REF-235");
+    assert!(
+        refusal.why.contains("missing.json"),
+        "the refusal names no file"
+    );
     assert!(envelope.as_of.committed_head.is_none());
     assert!(envelope.as_of.valid_at.is_none());
     assert!(!path.exists());
@@ -347,7 +352,10 @@ fn refusal_catalogue_matches_the_plan_exit_distribution() {
 fn catalogue_tour_commands_parse_and_unavailable_forms_stay_visible() {
     let registry = fquarry_cli::registry::Registry::embedded().unwrap();
     let tour = invoke(&["robot-docs", "tour"]).data.unwrap();
-    for step in tour["steps"].as_array().unwrap() {
+    let schemas = invoke(&["robot-docs", "schemas"]).data.unwrap();
+    let steps = tour["steps"].as_array().unwrap();
+    let tape = schemas["forecast_tape"]["commands"].as_array().unwrap();
+    for step in steps.iter().chain(tape) {
         let args: Vec<String> = step
             .as_array()
             .unwrap()
@@ -357,7 +365,6 @@ fn catalogue_tour_commands_parse_and_unavailable_forms_stay_visible() {
             .collect();
         registry.parse(&args).unwrap();
     }
-    let schemas = invoke(&["robot-docs", "schemas"]).data.unwrap();
     let input: fquarry_cli::basis::UnitInput =
         serde_json::from_value(schemas["unit_example"].clone()).unwrap();
     assert!(input.synthetic);

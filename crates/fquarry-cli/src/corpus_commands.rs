@@ -39,7 +39,9 @@ use fquarry_wire::envelope::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::data_commands::{M0_WEEK1_MIRROR_TOML, SOURCES_TOML, build_corpus_rights};
+use crate::data_commands::{
+    M0_WEEK1_MIRROR_TOML, SOURCES_TOML, build_corpus_rights, notice_action,
+};
 use crate::parser::ParsedCommand;
 use crate::quarantine_worker::TABLE_OPTIONS;
 use crate::queries::QueryError;
@@ -1020,16 +1022,7 @@ fn verify_manifest_and_cas(
                 "no adopted CAS store located for manifest `{}`; pass --ref <cas_dir>, place a sibling cas/ directory, or set FQUARRY_CAS_DIR",
                 manifest.corpus_id
             ),
-            NextAction {
-                argv: vec![
-                    "fquarry".into(),
-                    "data".into(),
-                    "verify".into(),
-                    "--ref".into(),
-                    manifest.corpus_id,
-                ],
-                requires: ScopeKind::PublicRead,
-            },
+            contracts_action(),
         ));
     };
 
@@ -1265,16 +1258,7 @@ fn handle_data_verify(command: &ParsedCommand) -> Result<Envelope<Value>, QueryE
             format!(
                 "cannot verify CAS artifact `{ref_id}`: missing FQUARRY_CAS_DIR or non-64-hex digest (no silent stand-ins allowed)"
             ),
-            NextAction {
-                argv: vec![
-                    "fquarry".into(),
-                    "data".into(),
-                    "verify".into(),
-                    "--ref".into(),
-                    ref_id.to_owned(),
-                ],
-                requires: ScopeKind::PublicRead,
-            },
+            contracts_action(),
         ));
     }
 
@@ -1301,17 +1285,29 @@ fn handle_data_verify(command: &ParsedCommand) -> Result<Envelope<Value>, QueryE
         format!(
             "no compiled manifest or adopted CAS store found for corpus `{corpus_id}`; build a corpus from adopted CAS blobs and pass --manifest FILE --ref <cas_dir> (no fabricated verification allowed)"
         ),
-        NextAction {
-            argv: vec![
-                "fquarry".into(),
-                "data".into(),
-                "verify".into(),
-                "--ref".into(),
-                corpus_id.to_owned(),
-            ],
-            requires: ScopeKind::PublicRead,
-        },
+        contracts_action(),
     ))
+}
+
+/// The guide that shows how a corpus is built and what an export needs. A refusal for missing files or grants names it,
+/// not a command that would lead back to the same refusal.
+pub(crate) fn contracts_action() -> NextAction {
+    NextAction {
+        argv: vec!["fquarry".into(), "robot-docs".into(), "schemas".into()],
+        requires: ScopeKind::PublicRead,
+    }
+}
+
+/// `robot-docs schemas`: from captured files to a verified corpus.
+pub(crate) fn build_contract() -> Value {
+    json!({
+        "adopt":"fquarry-ingest adopt --mirror-dir MIRROR --store STORE --source ID, once for each source (separate ingest build)",
+        "stage":"fquarry-ingest stage --store STORE --out WORK/stage",
+        "build":"corpus build --tier mvc-0 --real-only --out WORK/mvc0.json reads WORK/stage; FQUARRY_CORPUS_STAGE_DIR names another stage",
+        "audit":"corpus audit --manifest WORK/mvc0.json --require-noncircular --check-absences",
+        "verify":"data verify --manifest WORK/mvc0.json --ref STORE",
+        "missing_files":"refused with FQUARRY-REF-267; nothing stands in for a captured file",
+    })
 }
 
 fn locate_corpus_build_inputs(tier: CorpusTier, out_opt: Option<&str>) -> Option<PathBuf> {
@@ -1375,17 +1371,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
             "G-DATA-LIC",
             "mvc2_requires_signed_tenant_grant_open_data_6",
             "MVC-2 tenant corpus build is refused pending a signed read-only tenant grant (OPEN-DATA-6 / OPEN-PROG-2)".into(),
-            NextAction {
-                argv: vec![
-                    "fquarry".into(),
-                    "data".into(),
-                    "notice".into(),
-                    "--corpus".into(),
-                    "mvc-0".into(),
-                    "--write-notices".into(),
-                ],
-                requires: ScopeKind::PublicRead,
-            },
+            contracts_action(),
         ));
     }
 
@@ -1401,19 +1387,10 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
             "G-DATA-MIRROR",
             "missing_adopted_corpus_inputs",
             format!(
-                "no adopted CAS store and quarantine inputs staged for tier `{}`; set FQUARRY_CORPUS_STAGE_DIR or place stage/corpus_inputs.json (fabricated manifests are forbidden)",
+                "no adopted CAS store and quarantine inputs staged for tier `{}`; `fquarry-ingest stage` writes them into a folder, which is `stage` beside --out or the one that FQUARRY_CORPUS_STAGE_DIR names (fabricated manifests are forbidden)",
                 tier.as_str()
             ),
-            NextAction {
-                argv: vec![
-                    "fquarry".into(),
-                    "data".into(),
-                    "verify".into(),
-                    "--ref".into(),
-                    tier.as_str().to_ascii_lowercase(),
-                ],
-                requires: ScopeKind::PublicRead,
-            },
+            contracts_action(),
         ));
     };
 
@@ -1518,17 +1495,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
             "missing_corpus_grants",
             "corpus build requires explicit SourceGrantRef records covering every adopted source"
                 .into(),
-            NextAction {
-                argv: vec![
-                    "fquarry".into(),
-                    "data".into(),
-                    "notice".into(),
-                    "--corpus".into(),
-                    tier.as_str().to_ascii_lowercase(),
-                    "--write-notices".into(),
-                ],
-                requires: ScopeKind::PublicRead,
-            },
+            contracts_action(),
         ));
     }
 
@@ -1675,17 +1642,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
                     src.source_id,
                     src.terms_sha256.as_str()
                 ),
-                NextAction {
-                    argv: vec![
-                        "fquarry".into(),
-                        "data".into(),
-                        "notice".into(),
-                        "--corpus".into(),
-                        corpus_id.clone(),
-                        "--write-notices".into(),
-                    ],
-                    requires: ScopeKind::PublicRead,
-                },
+                contracts_action(),
             ));
         }
 
@@ -1828,17 +1785,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
                 format!(
                     "corpus `{corpus_id}` includes T2OpenAttribution sources and requires a verified notice_bundle_file"
                 ),
-                NextAction {
-                    argv: vec![
-                        "fquarry".into(),
-                        "data".into(),
-                        "notice".into(),
-                        "--corpus".into(),
-                        corpus_id,
-                        "--write-notices".into(),
-                    ],
-                    requires: ScopeKind::PublicRead,
-                },
+                notice_action(&corpus_id),
             ));
         };
         let nb_path = resolve_relative_path(&stage_base, nb_rel);
@@ -1857,17 +1804,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
                 "G-DATA-LIC",
                 &err.reason,
                 err.message.into_string(),
-                NextAction {
-                    argv: vec![
-                        "fquarry".into(),
-                        "data".into(),
-                        "notice".into(),
-                        "--corpus".into(),
-                        corpus_id,
-                        "--write-notices".into(),
-                    ],
-                    requires: ScopeKind::PublicRead,
-                },
+                notice_action(&corpus_id),
             ));
         }
         nb.bundle_digest
@@ -1888,17 +1825,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
                 "G-DATA-LIC",
                 &err.reason,
                 err.message.into_string(),
-                NextAction {
-                    argv: vec![
-                        "fquarry".into(),
-                        "data".into(),
-                        "notice".into(),
-                        "--corpus".into(),
-                        corpus_id,
-                        "--write-notices".into(),
-                    ],
-                    requires: ScopeKind::PublicRead,
-                },
+                notice_action(&corpus_id),
             ));
         }
         nb.bundle_digest
