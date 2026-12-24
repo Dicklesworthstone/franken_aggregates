@@ -14,8 +14,9 @@ FrankenSim and its materials database.
 
 ## Try the candidate CLI
 
-Use RCH for Cargo work, as required by [AGENTS.md](AGENTS.md). These commands inspect the available surface,
-the five public forecast lanes and the local input contracts:
+These commands inspect the available surface, the five public forecast lanes and the local input contracts. Inside
+this project's own setup Cargo runs through RCH, as [AGENTS.md](AGENTS.md) requires. Anywhere else, run only the
+`cargo run …` part; `rustup` installs the pinned toolchain on first use.
 
 ~~~bash
 rch exec -- env CARGO_TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/rch_target_fquarry" \
