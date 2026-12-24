@@ -7,23 +7,32 @@
 
 #![cfg(unix)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fquarry_verify::gates::bundle::{GateId, OracleRef, OutputDigest, RunnerKind};
+use fquarry_verify::gates::collect::{
+    CollectionTrust, FrozenMilestoneRoster, MilestoneId, StageReceiptInput, collect_milestone,
+    milestone_slots,
+};
 use fquarry_verify::gates::steplog_verify::{
     ExpectedStep, VerifierDeclaredStep, VerifierStepRoster, compute_roster_digest,
 };
 use fquarry_verify::gates::trust_root::{RegisteredEntryPoint, StageRegistration, TypedArgRule};
 use fquarry_verify::gates::verdict::{EvidenceSupportLevel, OperatingCharacteristic};
+use fquarry_verify::gates::verify::load_bundle;
 use fquarry_verify::known_answers::{
     TOY_GATE_CUT, TOY_GATE_ID, TOY_GATE_INPUT_BYTES, TOY_GATE_ROSTER_ID, TOY_GATE_STEPS,
     TOY_STEP_01_OUTPUT_BYTES, TOY_STEP_02_OUTPUT_BYTES, TOY_STEP_03_OUTPUT_BYTES,
     blake3_wire_digest,
 };
-use fquarry_verify::{ComparisonRule, DeterminismClass, VerifyContext, verify_bundle_file};
+use fquarry_verify::{
+    ComparisonRule, DeterminismClass, VERIFY_BUDGET, VerifyContext, load_trust_root, verify_bundle,
+    verify_bundle_file,
+};
 use fquarry_wire::exact::ExactU128;
 use fquarry_wire::{WireDigest, WorldRef};
 use serde_json::{Value, json};
@@ -32,6 +41,7 @@ use xtask::scope::{
     CleanBuildManifest, RunnerKind as XtaskRunnerKind, RunnerReceipt, ToolchainDigest,
     hash_source_tree,
 };
+use xtask::sign_collection::load_signing_key;
 use xtask::verify_bundle::STAGE_FILE_SCHEMA;
 
 const COMMIT: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c";
@@ -366,10 +376,14 @@ impl Bench {
     /// An honest run with its draft and witness, ready to seal.
     fn witnessed() -> Self {
         let bench = Self::new();
-        bench.run("log");
-        bench.ok(&bench.draft_args("log", "draft.json"));
-        bench.ok(&bench.witness_args("log", "witness-a", LATE, "witness.json"));
+        bench.run_and_witness();
         bench
+    }
+
+    fn run_and_witness(&self) {
+        self.run("log");
+        self.ok(&self.draft_args("log", "draft.json"));
+        self.ok(&self.witness_args("log", "witness-a", LATE, "witness.json"));
     }
 
     fn trust_root(&self, manifest: &str, out: &str) {
@@ -442,6 +456,97 @@ fn an_observed_run_becomes_a_bundle_that_the_verifier_passes() {
         bundle["pins"]["components"],
         json!([{ "name": "cp", "commit": COMMIT, "binary_digest": cp }])
     );
+}
+
+/// BD-068.01: the milestone's collector takes a bundle that passed, from the bundle to the signed stage receipt. The
+/// row in the frozen tree and the key are the test's; the claims, steps, outputs and scope are those of a real run.
+#[test]
+fn the_collector_accepts_the_stage_receipt_of_a_passed_bundle() {
+    let bench = Bench::new();
+    let row_key = "7".repeat(64);
+    let row = format!(
+        "[[stages]]\nstage_key = \"{row_key}\"\nmilestone = \"M0\"\ngate = \"{TOY_GATE_ID}\"\ntreatment = \"exit\"\n\
+         wp = \"WP-06\"\nbead = \"BD-013\"\nfallback = \"date moves\"\nkind = \"deterministic\"\n\
+         expected_roster = \"toy/stage.json\"\nmutated_controls = \"none\"\n"
+    );
+    for folder in ["tree/registries", "tree/toy"] {
+        fs::create_dir(bench.path(folder)).expect("folder");
+    }
+    fs::write(bench.path("tree/registries/stage_designs.toml"), row).expect("design row");
+    write_json(&bench.path("tree/toy/stage.json"), &stage_file());
+    bench.write_manifest("manifest.json", "host-a");
+    bench.run_and_witness();
+    bench.seal("draft.json", "bundle.json");
+    bench.trust_root("manifest.json", "root.json");
+
+    let root = load_trust_root(&bench.path("root.json"), VERIFY_BUDGET).expect("trust root");
+    let context = VerifyContext {
+        source_tree_root: Some(bench.path("tree")),
+        ..VerifyContext::default()
+    };
+    let mut bundle = load_bundle(&bench.path("bundle.json"), VERIFY_BUDGET).expect("bundle");
+    let report = verify_bundle(&root, &bundle, &context);
+    let receipt = StageReceiptInput::of_pass(&report, &bundle, &root).expect("a passed bundle");
+    write_json(&bench.path("receipt.json"), &json!(receipt));
+    bench.ok(&["verify-bundle", "keygen", "--key", "verifier.key"]);
+    bench.ok(&[
+        "sign-collection-receipt",
+        "--key",
+        "verifier.key",
+        "--input",
+        "receipt.json",
+        "--out",
+        "signed.json",
+        "--json",
+    ]);
+    let mut signed: StageReceiptInput =
+        serde_json::from_value(bench.read("signed.json")).expect("signed receipt");
+
+    let slots = milestone_slots(MilestoneId::M0, &bench.path("tree"), &root).expect("rows");
+    let roster = FrozenMilestoneRoster::freeze(MilestoneId::M0, &slots).expect("roster");
+    let trust = CollectionTrust {
+        verifier_principal: "verifier-a".to_string(),
+        verifier_verifying_key: load_signing_key(&bench.path("verifier.key"))
+            .expect("key")
+            .verifying_key(),
+        registered_bootstrap_logs: vec![],
+    };
+    // The frozen cut is the digest of the manifest file, whose bytes are canonical.
+    let cut = blake3_wire_digest(&fs::read(bench.path("manifest.json")).expect("manifest"));
+    let collect = |receipt: &StageReceiptInput| {
+        collect_milestone(
+            &trust,
+            &roster,
+            &cut,
+            std::slice::from_ref(receipt),
+            &BTreeMap::new(),
+        )
+    };
+    let collected = json!(collect(&signed).expect("the collector accepts it"));
+    let passed = &json!(report)["verdict"]["Pass"]["independent_rerun"];
+    assert_eq!(
+        collected["stage_records"],
+        json!([{
+            "stage_key": row_key, "gate": TOY_GATE_ID, "treatment": "exit", "build_cut_digest": cut,
+            "outcome": {
+                "kind": "passed", "receipt_ids": [passed], "admitted_scopes": ["bd-068.02-producer"],
+            },
+        }])
+    );
+
+    signed.scope = "a wider scope".to_string();
+    let failure = collect(&signed).expect_err("changed after it was signed");
+    assert!(failure.reason.contains("signature"), "{}", failure.reason);
+
+    // A `Pass` issues no receipt for a bundle that it did not judge, and a bundle that fails has none.
+    let mut other = bundle.clone();
+    other.bundle_id = blake3_wire_digest(b"another bundle");
+    let error = StageReceiptInput::of_pass(&report, &other, &root).expect_err("another bundle");
+    assert!(error.contains("does not belong"), "{error}");
+    bundle.argv.push("--more".to_string());
+    let failed = verify_bundle(&root, &bundle, &context);
+    let error = StageReceiptInput::of_pass(&failed, &bundle, &root).expect_err("a failed bundle");
+    assert!(error.contains("only a `Pass`"), "{error}");
 }
 
 #[test]

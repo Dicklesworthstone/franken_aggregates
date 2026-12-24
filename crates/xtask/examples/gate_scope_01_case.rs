@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_verify::gates::collect::{
     CollectionTrust, FallbackRule, FrozenMilestoneRoster, MilestoneId, MilestoneStageSlot,
-    OutputComparisonMode, StageReceiptInput, StageTreatment, collect_milestone,
+    OutputComparisonMode, RegisteredStage, StageReceiptInput, StageTreatment, collect_milestone,
     make_unsigned_test_standin_receipt,
 };
 use fquarry_verify::gates::stage_design::parse_section_45_3_rows;
@@ -112,15 +112,23 @@ impl Scope {
                         "monitor" => StageTreatment::Monitor,
                         other => return Err(format!("{}: unknown treatment `{other}`", row.gate)),
                     },
-                    registered_stage: row.stage_key,
+                    // One made-up stage for each row; the stand-in receipts name its only step and its host.
+                    stages: vec![RegisteredStage {
+                        registered_stage: row.stage_key.clone(),
+                        bead: row.bead,
+                        scope: row.scope,
+                        runner_hosts: vec!["ts1".into()],
+                        require_implementation: false,
+                        require_empirical_measurement: false,
+                        expected_step_order: vec!["d1-standin-step".into()],
+                        expected_output_digests: BTreeMap::new(),
+                        output_mode: OutputComparisonMode::PortableExactDigest,
+                    }],
+                    unregistered: Vec::new(),
+                    stage_key: row.stage_key,
                     gate: row.gate,
-                    scope: row.scope,
                     milestone_spec: row.milestone,
                     fallback: FallbackRule::DateMoves,
-                    sub_rosters: Vec::new(),
-                    expected_step_order: vec!["d1-standin-step".into()],
-                    expected_output_digests: BTreeMap::new(),
-                    output_mode: OutputComparisonMode::PortableExactDigest,
                 })
             })
             .collect::<Result<_, String>>()?;
@@ -129,18 +137,15 @@ impl Scope {
         let key = SigningKey::from_bytes(&[67; 32]);
         let cut = blake3_wire_digest(self.options.cut.as_bytes());
         let mut receipts = Vec::new();
-        for slot in roster
+        for (gate, stage) in roster
             .input_slots
             .iter()
             .filter(|slot| slot.treatment == StageTreatment::Exit)
+            .flat_map(|slot| slot.stages.iter().map(|stage| (&slot.gate, stage)))
         {
-            let mut receipt = make_unsigned_test_standin_receipt(
-                &slot.registered_stage,
-                &slot.gate,
-                &slot.scope,
-                &cut,
-            );
-            receipt.receipt_id = format!("standin-d1-{}", slot.registered_stage);
+            let digest = &stage.registered_stage;
+            let mut receipt = make_unsigned_test_standin_receipt(digest, gate, &stage.scope, &cut);
+            receipt.receipt_id = format!("standin-d1-{digest}");
             receipt.signature_hex = encode_hex(&key.sign(&receipt.signing_preimage()?).to_bytes());
             receipts.push(receipt);
         }
@@ -148,7 +153,6 @@ impl Scope {
         let trust = CollectionTrust {
             verifier_principal: first.verifier.clone(),
             verifier_verifying_key: key.verifying_key(),
-            allowed_runner_hosts: [first.runner_host.clone()].into(),
             registered_bootstrap_logs: Vec::new(),
         };
         let collect = |receipts: &[StageReceiptInput]| {
@@ -175,7 +179,7 @@ impl Scope {
             .filter(|gate| {
                 failure
                     .reason
-                    .contains(&format!("omitted required exit stage {gate} ("))
+                    .contains(&format!("omitted required exit stage {gate} of "))
             })
             .collect();
         Ok(Finding {

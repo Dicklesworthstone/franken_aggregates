@@ -1,11 +1,11 @@
-//! Out-of-process signer for unsigned `CollectionReceipt` canonical JSON bytes
-//! (`xtask sign-collection-receipt`, BD-068.01 / AC 10).
+//! Out-of-process signer for unsigned stage and collection receipts as canonical JSON bytes
+//! (`xtask sign-collection-receipt`, BD-068.01 / AC 3 and 10).
 //!
 //! Keeps `fquarry-verify` strictly verify-only (zero `SigningKey` or `Signer` anywhere in
-//! `crates/fquarry-verify/src`): `fquarry-verify collect` emits an unsigned canonical JCS
-//! `CollectionReceipt` (`signature_hex == ""`), this subcommand signs those exact bytes using
-//! an Ed25519 key file validated under trust-root custody rules, and `fquarry-verify assemble`
-//! verifies the signature against the trusted `verifier_public_key_hex`.
+//! `crates/fquarry-verify/src`): `fquarry-verify bundle --stage-receipt` and `fquarry-verify collect`
+//! emit an unsigned canonical JCS receipt (`signature_hex == ""`), this subcommand signs those exact
+//! bytes using an Ed25519 key file validated under trust-root custody rules, and `fquarry-verify
+//! collect` or `assemble` verifies the signature against the trusted `--verifier-key`.
 //!
 //! Custody checks on the signing key file (all refused with exit 7, `FQUARRY-REF-301`):
 //! - path must not be a symlink (`lstat`); a directory or special file is `Invalid` (exit 8);
@@ -33,7 +33,14 @@ pub const COLLECTION_RECEIPT_SCHEMA_V1: &str = "fquarry.collection_receipt.v1";
 /// Protocol domain tag for `CollectionReceipt` signatures (must match `fquarry-verify::gates::collect`).
 pub const COLLECTION_SIGN_DOMAIN: &str = "fquarry.verify.collection_receipt.sig.v1";
 
-/// Bounded JSON decode budget for unsigned `CollectionReceipt` payloads (matches `VERIFY_BUDGET`).
+/// Schema of the stage receipt that `fquarry-verify bundle --stage-receipt` writes for a `Pass` (must match
+/// `fquarry-verify::gates::collect`).
+pub const STAGE_RECEIPT_SCHEMA_V1: &str = "fquarry.stage_receipt.v1";
+
+/// Protocol domain tag for stage receipt signatures (must match `fquarry-verify::gates::collect`).
+pub const STAGE_RECEIPT_SIGN_DOMAIN: &str = "fquarry.verify.stage_receipt.sig.v1";
+
+/// Bounded JSON decode budget for unsigned receipts (matches `VERIFY_BUDGET`).
 pub const RECEIPT_DECODE_BUDGET: DecodeBudget =
     DecodeBudget::new(4 * 1024 * 1024, 8 * 1024 * 1024, 32, 65_536);
 
@@ -54,19 +61,57 @@ const REFUSAL_INVALID: &str = "FQUARRY-REF-232";
 const NEXT_ACTION_USAGE: &str = "cargo run -p xtask -- sign-collection-receipt --help";
 const NEXT_ACTION_CUSTODY: &str =
     "chmod 0600 <key-file> && chmod 0700 <key-dir> && rerun xtask sign-collection-receipt";
-const NEXT_ACTION_RECOVER: &str =
-    "re-emit unsigned CollectionReceipt via fquarry-verify collect and sign once";
+const NEXT_ACTION_RECOVER: &str = "re-emit the unsigned receipt via fquarry-verify bundle --stage-receipt or collect and sign it once";
 
-const REQUIRED_RECEIPT_KEYS: &[&str] = &[
-    "bootstrap_checks",
-    "build_cut_digest",
-    "collector_output_stage",
-    "milestone",
-    "roster_digest",
-    "schema",
-    "signature_hex",
-    "stage_records",
-    "verifier_principal",
+/// A receipt that this command signs: its schema, its signature domain and exactly its fields. The domain follows the
+/// schema, so a signature over one kind of receipt never verifies as the other.
+struct ReceiptForm {
+    schema: &'static str,
+    domain: &'static str,
+    fields: &'static [&'static str],
+}
+
+static RECEIPT_FORMS: [ReceiptForm; 2] = [
+    ReceiptForm {
+        schema: COLLECTION_RECEIPT_SCHEMA_V1,
+        domain: COLLECTION_SIGN_DOMAIN,
+        fields: &[
+            "bootstrap_checks",
+            "build_cut_digest",
+            "collector_output_stage",
+            "milestone",
+            "roster_digest",
+            "schema",
+            "signature_hex",
+            "stage_records",
+            "verifier_principal",
+        ],
+    },
+    ReceiptForm {
+        schema: STAGE_RECEIPT_SCHEMA_V1,
+        domain: STAGE_RECEIPT_SIGN_DOMAIN,
+        fields: &[
+            "build_cut_digest",
+            "gate",
+            "independence",
+            "narrow_fallback",
+            "observed_micro_units",
+            "output_digests",
+            "producer",
+            "receipt_id",
+            "registered_stage",
+            "runner_host",
+            "runner_kind",
+            "schema",
+            "scope",
+            "sealed_attestation_digest",
+            "sealer_key_id",
+            "signature_hex",
+            "status",
+            "step_log_order",
+            "verifier",
+        ],
+    },
 ];
 
 #[derive(Serialize)]
@@ -112,7 +157,7 @@ impl KeyLoadError {
     }
 }
 
-/// Failure validating or signing an unsigned `CollectionReceipt`.
+/// Failure validating or signing an unsigned receipt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignReceiptError {
     /// Receipt decode/schema/already-signed/signature-check failure (exit 8).
@@ -276,29 +321,44 @@ pub fn load_signing_key_observed(
     Ok(SigningKey::from_bytes(&seed))
 }
 
-/// Strictly validate an unsigned `CollectionReceipt` JSON payload, compute the exact
-/// `COLLECTION_SIGN_DOMAIN` + RFC 8785 JCS signing preimage, sign with `sk`, verify the
-/// generated signature with `verify_strict`, and return canonical JCS UTF-8 bytes.
-pub fn sign_unsigned_collection_receipt_bytes(
+/// Strictly validate an unsigned stage or collection receipt, compute the exact signing preimage
+/// (domain of its schema + RFC 8785 JCS), sign with `sk`, verify the generated signature with
+/// `verify_strict`, and return canonical JCS UTF-8 bytes.
+pub fn sign_unsigned_receipt_bytes(
     raw: &[u8],
     sk: &SigningKey,
 ) -> Result<Vec<u8>, SignReceiptError> {
-    let val = parse_strict_json(raw, RECEIPT_DECODE_BUDGET).map_err(|e| {
-        SignReceiptError::Invalid(format!("invalid collection receipt JSON: {}", e.message))
-    })?;
+    let val = parse_strict_json(raw, RECEIPT_DECODE_BUDGET)
+        .map_err(|e| SignReceiptError::Invalid(format!("invalid receipt JSON: {}", e.message)))?;
 
     let StrictJsonValue::Object(mut entries) = val else {
         return Err(SignReceiptError::Invalid(
-            "collection receipt must be a JSON object".to_owned(),
+            "receipt must be a JSON object".to_owned(),
         ));
     };
 
-    let expected_keys: BTreeSet<&str> = REQUIRED_RECEIPT_KEYS.iter().copied().collect();
+    let schema = entries
+        .iter()
+        .find_map(|(k, v)| match (k.as_str(), v) {
+            ("schema", StrictJsonValue::String(schema)) => Some(schema.as_str()),
+            _ => None,
+        })
+        .ok_or_else(|| SignReceiptError::Invalid("receipt has no `schema` string".to_owned()))?;
+    let form = RECEIPT_FORMS
+        .iter()
+        .find(|form| form.schema == schema)
+        .ok_or_else(|| {
+            SignReceiptError::Invalid(format!(
+                "unsupported receipt schema `{schema}`; expected `{STAGE_RECEIPT_SCHEMA_V1}` or `{COLLECTION_RECEIPT_SCHEMA_V1}`"
+            ))
+        })?;
+
+    let expected_keys: BTreeSet<&str> = form.fields.iter().copied().collect();
     let mut present_keys: BTreeSet<&str> = BTreeSet::new();
     for (k, _) in &entries {
         if !expected_keys.contains(k.as_str()) {
             return Err(SignReceiptError::Invalid(format!(
-                "unexpected field `{k}` in collection receipt"
+                "unexpected field `{k}` in a receipt of schema `{schema}`"
             )));
         }
         present_keys.insert(k.as_str());
@@ -306,26 +366,13 @@ pub fn sign_unsigned_collection_receipt_bytes(
     if present_keys != expected_keys {
         let missing: Vec<&str> = expected_keys.difference(&present_keys).copied().collect();
         return Err(SignReceiptError::Invalid(format!(
-            "collection receipt missing required fields: {missing:?}"
+            "receipt of schema `{schema}` misses required fields: {missing:?}"
         )));
     }
 
     // Validate top-level invariants and refuse already-signed receipts.
     for (k, v) in &entries {
         match k.as_str() {
-            "schema" => match v {
-                StrictJsonValue::String(s) if s == COLLECTION_RECEIPT_SCHEMA_V1 => {}
-                StrictJsonValue::String(s) => {
-                    return Err(SignReceiptError::Invalid(format!(
-                        "unsupported collection receipt schema `{s}`; expected `{COLLECTION_RECEIPT_SCHEMA_V1}`"
-                    )));
-                }
-                _ => {
-                    return Err(SignReceiptError::Invalid(
-                        "collection receipt `schema` must be a string".to_owned(),
-                    ));
-                }
-            },
             "milestone" => match v {
                 StrictJsonValue::String(m)
                     if matches!(m.as_str(), "M0" | "M1" | "M2" | "M3" | "M4") => {}
@@ -335,20 +382,12 @@ pub fn sign_unsigned_collection_receipt_bytes(
                     ));
                 }
             },
-            "verifier_principal" => match v {
-                StrictJsonValue::String(p) if !p.trim().is_empty() => {}
-                _ => {
-                    return Err(SignReceiptError::Invalid(
-                        "collection receipt `verifier_principal` must be a non-empty string"
-                            .to_owned(),
-                    ));
-                }
-            },
-            "build_cut_digest" | "roster_digest" => match v {
+            "verifier_principal" | "verifier" | "producer" | "receipt_id" | "registered_stage"
+            | "build_cut_digest" | "roster_digest" => match v {
                 StrictJsonValue::String(s) if !s.trim().is_empty() => {}
                 _ => {
                     return Err(SignReceiptError::Invalid(format!(
-                        "collection receipt `{k}` must be a non-empty digest string"
+                        "receipt field `{k}` must be a non-empty string"
                     )));
                 }
             },
@@ -373,14 +412,13 @@ pub fn sign_unsigned_collection_receipt_bytes(
                 StrictJsonValue::String(s) if s.is_empty() => {}
                 StrictJsonValue::String(_) => {
                     return Err(SignReceiptError::Invalid(
-                        "collection receipt is already signed (`signature_hex` is non-empty); refusing to overwrite"
+                        "receipt is already signed (`signature_hex` is non-empty); refusing to overwrite"
                             .to_owned(),
                     ));
                 }
                 _ => {
                     return Err(SignReceiptError::Invalid(
-                        "collection receipt `signature_hex` must be an empty string before signing"
-                            .to_owned(),
+                        "receipt `signature_hex` must be an empty string before signing".to_owned(),
                     ));
                 }
             },
@@ -388,7 +426,7 @@ pub fn sign_unsigned_collection_receipt_bytes(
         }
     }
 
-    // Build exact signing preimage matching `CollectionReceipt::signing_preimage()`:
+    // Build exact signing preimage matching the receipt's own `signing_preimage()`:
     // `be_u64(domain.len()) || domain || JCS(body_without_signature_hex)`.
     let unsigned_body_entries: Vec<(String, StrictJsonValue)> = entries
         .iter()
@@ -396,7 +434,7 @@ pub fn sign_unsigned_collection_receipt_bytes(
         .cloned()
         .collect();
     let body_jcs = StrictJsonValue::Object(unsigned_body_entries).to_jcs_bytes();
-    let preimage = domain_prefixed(COLLECTION_SIGN_DOMAIN, &body_jcs);
+    let preimage = domain_prefixed(form.domain, &body_jcs);
 
     let sig: Signature = sk.sign(&preimage);
     sk.verifying_key()
@@ -552,7 +590,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         }
     };
 
-    let signed_jcs = match sign_unsigned_collection_receipt_bytes(&raw, &sk) {
+    let signed_jcs = match sign_unsigned_receipt_bytes(&raw, &sk) {
         Ok(bytes) => bytes,
         Err(e) => {
             return emit_refusal(
@@ -570,10 +608,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         return emit_refusal(
             REFUSAL_IO,
             EXIT_IO,
-            format!(
-                "failed writing signed collection receipt `{}`: {e}",
-                out.display()
-            ),
+            format!("failed writing signed receipt `{}`: {e}", out.display()),
             NEXT_ACTION_RECOVER,
         );
     }
@@ -591,27 +626,20 @@ enum ReadFileError {
 }
 
 fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadFileError> {
-    let mut file = File::open(path).map_err(|e| {
-        ReadFileError::Io(format!(
-            "cannot open collection receipt `{}`: {e}",
-            path.display()
-        ))
-    })?;
-    let meta = file.metadata().map_err(|e| {
-        ReadFileError::Io(format!(
-            "cannot stat collection receipt `{}`: {e}",
-            path.display()
-        ))
-    })?;
+    let mut file = File::open(path)
+        .map_err(|e| ReadFileError::Io(format!("cannot open receipt `{}`: {e}", path.display())))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| ReadFileError::Io(format!("cannot stat receipt `{}`: {e}", path.display())))?;
     if !meta.is_file() {
         return Err(ReadFileError::Invalid(format!(
-            "collection receipt `{}` must be a regular file",
+            "receipt `{}` must be a regular file",
             path.display()
         )));
     }
     if meta.len() > max_bytes {
         return Err(ReadFileError::Invalid(format!(
-            "collection receipt `{}` size {} exceeds decode budget {max_bytes}",
+            "receipt `{}` size {} exceeds decode budget {max_bytes}",
             path.display(),
             meta.len()
         )));
@@ -621,14 +649,11 @@ fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadFileErr
         .take(max_bytes.saturating_add(1))
         .read_to_end(&mut buf)
         .map_err(|e| {
-            ReadFileError::Io(format!(
-                "failed reading collection receipt `{}`: {e}",
-                path.display()
-            ))
+            ReadFileError::Io(format!("failed reading receipt `{}`: {e}", path.display()))
         })?;
     if buf.len() as u64 > max_bytes {
         return Err(ReadFileError::Invalid(format!(
-            "collection receipt `{}` grew beyond decode budget {max_bytes} while reading",
+            "receipt `{}` grew beyond decode budget {max_bytes} while reading",
             path.display()
         )));
     }
@@ -760,7 +785,7 @@ fn emit_refusal(code: &str, exit_code: i32, why: String, next_action: &str) -> i
 
 fn print_help() {
     println!(
-        "xtask sign-collection-receipt — out-of-process Ed25519 signer for CollectionReceipt (BD-068.01)"
+        "xtask sign-collection-receipt — out-of-process Ed25519 signer for stage and collection receipts (BD-068.01)"
     );
     println!();
     println!("Usage:");

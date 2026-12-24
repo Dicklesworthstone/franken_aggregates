@@ -617,6 +617,7 @@ fn feature_union_captures_optional_transitive_features_and_rejects_all_banned_fe
                     name: "fquarry-runtime".to_string(),
                     version: "0.1.0".to_string(),
                     source: None,
+                    checksum: None,
                     features: vec![],
                     dependencies: vec!["transitive-helper".to_string()],
                 },
@@ -627,6 +628,7 @@ fn feature_union_captures_optional_transitive_features_and_rejects_all_banned_fe
                     source: Some(
                         "registry+https://github.com/rust-lang/crates.io-index".to_string(),
                     ),
+                    checksum: None,
                     features: vec![
                         "slim-runtime-profile".to_string(),
                         "process".to_string(),
@@ -666,6 +668,7 @@ fn runtime_package_id_check_enforces_exact_single_asupersync_per_target() {
                 name: "asupersync".to_string(),
                 version: "0.7.0".to_string(),
                 source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+                checksum: None,
                 features: vec!["slim-runtime-profile".to_string(), "process".to_string()],
                 dependencies: vec![],
             },
@@ -674,6 +677,7 @@ fn runtime_package_id_check_enforces_exact_single_asupersync_per_target() {
                 name: "asupersync".to_string(),
                 version: "0.6.2".to_string(),
                 source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+                checksum: None,
                 features: vec!["process".to_string()],
                 dependencies: vec![],
             },
@@ -703,6 +707,7 @@ fn banned_edges_refuse_fa_frankensim_fsqlite_in_main_and_frankensearch_frankengr
                     name: "asupersync".to_string(),
                     version: "0.7.0".to_string(),
                     source: None,
+                    checksum: None,
                     features: vec!["slim-runtime-profile".to_string(), "process".to_string()],
                     dependencies: vec![],
                 },
@@ -711,6 +716,7 @@ fn banned_edges_refuse_fa_frankensim_fsqlite_in_main_and_frankensearch_frankengr
                     name: banned.to_string(),
                     version: "0.1.0".to_string(),
                     source: None,
+                    checksum: None,
                     features: vec![],
                     dependencies: vec![],
                 },
@@ -738,6 +744,7 @@ fn banned_edges_refuse_fa_frankensim_fsqlite_in_main_and_frankensearch_frankengr
                     name: global_banned.to_string(),
                     version: "0.1.0".to_string(),
                     source: None,
+                    checksum: None,
                     features: vec![],
                     dependencies: vec![],
                 }],
@@ -1620,6 +1627,7 @@ fn empty_or_whitespace_admission_witness_is_refused_and_never_sets_admitted_with
                 name: "fquarry-runtime".to_string(),
                 version: "0.1.0".to_string(),
                 source: None,
+                checksum: None,
                 features: vec![],
                 dependencies: vec![
                     "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0"
@@ -1632,6 +1640,7 @@ fn empty_or_whitespace_admission_witness_is_refused_and_never_sets_admitted_with
                 name: "asupersync".to_string(),
                 version: "0.7.0".to_string(),
                 source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+                checksum: None,
                 features: vec![
                     "slim-runtime-profile".to_string(),
                     "process".to_string(),
@@ -1688,6 +1697,7 @@ fn empty_or_whitespace_admission_witness_is_refused_and_never_sets_admitted_with
         name: "fsqlite".to_string(),
         version: "0.5.1".to_string(),
         source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+        checksum: None,
         features: vec![],
         dependencies: vec![],
     });

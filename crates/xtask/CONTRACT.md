@@ -135,8 +135,9 @@ Later beads add and register their own subcommands in `crates/xtask/src/allowlis
     field; it does not show who wrote the witness.
   - `--admit-input <json>`: judges GATE-SUB-STABLE-01 and GATE-STACK-USE-01 over a `LiveStackAdmissionInput`
     (`BD-066`) and the graphs of `--root`. A Consume row is admitted when its consumer depends on exactly the pinned
-    release in the live graph of its closure and a run stands behind it: for `asupersync` a witness that
-    GATE-SUB-STABLE-01 matched, for any other crate the cited `step:<record digest>` of a supplied log. `e2e-log run`
+    release in the live graph of its closure, the row's `source_digest` is that package's checksum in the live
+    `Cargo.lock`, and a run stands behind it: for `asupersync` a witness that GATE-SUB-STABLE-01 matched, for any
+    other crate the cited `step:<record digest>` of a supplied log. `e2e-log run`
     must have observed every step of that log, the cited one must have exited 0, and both kinds of run must name the
     live `Cargo.lock`. A Required row without this blocks the gate (`FQUARRY-REF-530`, exit 8); an Optional one stays
     a candidate. No-claim: that the cited command goes through the crate is not computed, so each decision shows it.
@@ -320,6 +321,10 @@ Status: producer runs are `PassSelfVerified`; a slice closes only on an independ
   lint: the example `plan_lint_case`. Each control changes one passage and must give that one defect. The case
   reports the change, and `tests/e2e/bd-014.sh` puts it before `tools/oc/plan_lint.py` as well. The two lints agree on
   what the plan's stages and FACTs name; neither shows that a named design or anchor supports its claim.
+- GATE-SUB-STABLE-01 and GATE-STACK-USE-01 (BD-066) judge one folder of evidence, which `tests/e2e/bd-066.sh evidence`
+  fills from the native run of each target. The example `stack_admission_case` holds it against the locks and graphs of
+  the tree under test and plants one fault per control. It starts no program, so what a native run did is known only
+  from that run's observed step log.
 
 ---
 

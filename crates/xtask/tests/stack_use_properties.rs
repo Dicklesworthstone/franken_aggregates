@@ -94,6 +94,7 @@ fn synthetic_graph_nodes() -> impl Strategy<Value = Vec<ResolvedGraphNode>> {
                 name,
                 version: format!("0.1.{idx}"),
                 source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+                checksum: None,
                 features,
                 dependencies: Vec::new(),
             })
@@ -160,6 +161,7 @@ proptest! {
             name: "asupersync".to_string(),
             version: "0.7.0".to_string(),
             source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+            checksum: None,
             features: as_features,
             dependencies: Vec::new(),
         });
@@ -196,6 +198,7 @@ proptest! {
             name: "asupersync".to_string(),
             version: "0.7.0".to_string(),
             source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+            checksum: None,
             features: vec!["slim-runtime-profile".to_string(), "process".to_string()],
             dependencies: Vec::new(),
         });
@@ -205,6 +208,7 @@ proptest! {
             name: "asupersync".to_string(),
             version: ver2,
             source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+            checksum: None,
             features: vec!["process".to_string()],
             dependencies: Vec::new(),
         });

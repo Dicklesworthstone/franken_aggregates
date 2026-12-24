@@ -6,11 +6,15 @@ use std::path::Path;
 use std::process::Command;
 
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
+use fquarry_verify::gates::collect::{
+    CollectionReceipt, StageReceiptInput, make_unsigned_test_standin_receipt,
+};
+use fquarry_verify::known_answers::blake3_wire_digest;
 use fquarry_wire::canonical::{StrictJsonValue, parse_strict_json};
 use xtask::allowlist::lookup_command;
 use xtask::sign_collection::{
     COLLECTION_RECEIPT_SCHEMA_V1, COLLECTION_SIGN_DOMAIN, KeyLoadError, RECEIPT_DECODE_BUDGET,
-    load_signing_key, load_signing_key_observed, sign_unsigned_collection_receipt_bytes,
+    load_signing_key, load_signing_key_observed, sign_unsigned_receipt_bytes,
 };
 
 fn seed_hex(byte: u8) -> String {
@@ -49,6 +53,16 @@ fn verify_signed_receipt_bytes(signed_bytes: &[u8], vk: &VerifyingKey) -> Result
         }
     }
     let sig_hex = sig_hex.ok_or_else(|| "missing signature_hex".to_owned())?;
+    let body_jcs = StrictJsonValue::Object(body).to_jcs_bytes();
+    let tag = COLLECTION_SIGN_DOMAIN.as_bytes();
+    let mut preimage = Vec::with_capacity(8 + tag.len() + body_jcs.len());
+    preimage.extend_from_slice(&(tag.len() as u64).to_be_bytes());
+    preimage.extend_from_slice(tag);
+    preimage.extend_from_slice(&body_jcs);
+    verify_signature(&sig_hex, &preimage, vk)
+}
+
+fn verify_signature(sig_hex: &str, preimage: &[u8], vk: &VerifyingKey) -> Result<(), String> {
     if sig_hex.len() != 128 {
         return Err(format!("expected 128 hex chars, got {}", sig_hex.len()));
     }
@@ -57,15 +71,7 @@ fn verify_signed_receipt_bytes(signed_bytes: &[u8], vk: &VerifyingKey) -> Result
         *slot = u8::from_str_radix(&sig_hex[2 * i..2 * i + 2], 16)
             .map_err(|e| format!("bad hex: {e}"))?;
     }
-    let body_jcs = StrictJsonValue::Object(body).to_jcs_bytes();
-    let tag = COLLECTION_SIGN_DOMAIN.as_bytes();
-    let mut preimage = Vec::with_capacity(8 + tag.len() + body_jcs.len());
-    preimage.extend_from_slice(&(tag.len() as u64).to_be_bytes());
-    preimage.extend_from_slice(tag);
-    preimage.extend_from_slice(&body_jcs);
-
-    let sig = Signature::from_bytes(&sig_bytes);
-    vk.verify_strict(&preimage, &sig)
+    vk.verify_strict(preimage, &Signature::from_bytes(&sig_bytes))
         .map_err(|_| "Ed25519 verify_strict failed".to_owned())
 }
 
@@ -89,7 +95,7 @@ fn signing_unsigned_receipt_produces_verifiable_canonical_jcs_and_refuses_wrong_
     let wrong_sk = SigningKey::from_bytes(&[99u8; 32]);
     let unsigned = sample_unsigned_receipt_json();
 
-    let signed = sign_unsigned_collection_receipt_bytes(unsigned.as_bytes(), &sk)
+    let signed = sign_unsigned_receipt_bytes(unsigned.as_bytes(), &sk)
         .expect("signing unsigned receipt must succeed");
     verify_signed_receipt_bytes(&signed, &sk.verifying_key())
         .expect("signature must verify under matching verifying key");
@@ -99,13 +105,58 @@ fn signing_unsigned_receipt_produces_verifiable_canonical_jcs_and_refuses_wrong_
     );
 
     // Re-signing an already-signed receipt must fail closed (exit 8).
-    let err = sign_unsigned_collection_receipt_bytes(&signed, &sk)
+    let err = sign_unsigned_receipt_bytes(&signed, &sk)
         .expect_err("already-signed receipt must be refused");
     assert!(
         err.message().contains("already signed"),
         "{}",
         err.message()
     );
+}
+
+/// Both receipts in the verifier's own types: each signature verifies over the preimage that `fquarry-verify`
+/// computes, and a stage receipt's signature is none over the collection domain.
+#[test]
+fn both_receipts_of_the_verifier_are_signed_under_the_domain_of_their_schema() {
+    let sk = SigningKey::from_bytes(&[7u8; 32]);
+    let vk = sk.verifying_key();
+    let digest = blake3_wire_digest(b"cut");
+
+    let stage = make_unsigned_test_standin_receipt(&digest, "GATE-CORE-01", "scope", &digest);
+    let raw = serde_json::to_value(&stage).expect("JSON");
+    let bytes = sign_unsigned_receipt_bytes(raw.to_string().as_bytes(), &sk).expect("signed");
+    let signed: StageReceiptInput = serde_json::from_slice(&bytes).expect("stage receipt");
+    let preimage = signed.signing_preimage().expect("preimage");
+    verify_signature(&signed.signature_hex, &preimage, &vk).expect("the verifier's preimage");
+    assert!(verify_signed_receipt_bytes(&bytes, &vk).is_err());
+
+    let collection = serde_json::json!({
+        "schema": COLLECTION_RECEIPT_SCHEMA_V1, "milestone": "M0", "verifier_principal": "fquarry-verifier",
+        "build_cut_digest": digest, "roster_digest": digest, "collector_output_stage": digest,
+        "stage_records": [], "bootstrap_checks": [], "signature_hex": "",
+    });
+    let bytes =
+        sign_unsigned_receipt_bytes(collection.to_string().as_bytes(), &sk).expect("signed");
+    let signed: CollectionReceipt = serde_json::from_slice(&bytes).expect("collection receipt");
+    let preimage = signed.signing_preimage().expect("preimage");
+    verify_signature(&signed.signature_hex, &preimage, &vk).expect("the verifier's preimage");
+
+    // A field too few, a field of the other receipt, and an empty name are refused for a stage receipt too.
+    for (field, value) in [
+        ("narrow_fallback", None),
+        ("milestone", Some("M0")),
+        ("producer", Some("")),
+    ] {
+        let mut changed = raw.clone();
+        let fields = changed.as_object_mut().expect("object");
+        match value {
+            Some(value) => fields.insert(field.to_owned(), value.into()),
+            None => fields.remove(field),
+        };
+        let error = sign_unsigned_receipt_bytes(changed.to_string().as_bytes(), &sk)
+            .expect_err("a spoilt stage receipt");
+        assert!(error.message().contains(field), "{}", error.message());
+    }
 }
 
 #[test]
@@ -124,7 +175,7 @@ fn signing_refuses_wrong_schema_unknown_field_missing_field_and_non_object() {
         "signature_hex": ""
     })
     .to_string();
-    assert!(sign_unsigned_collection_receipt_bytes(wrong_schema.as_bytes(), &sk).is_err());
+    assert!(sign_unsigned_receipt_bytes(wrong_schema.as_bytes(), &sk).is_err());
 
     let extra_field = serde_json::json!({
         "schema": COLLECTION_RECEIPT_SCHEMA_V1,
@@ -139,7 +190,7 @@ fn signing_refuses_wrong_schema_unknown_field_missing_field_and_non_object() {
         "injected": true
     })
     .to_string();
-    assert!(sign_unsigned_collection_receipt_bytes(extra_field.as_bytes(), &sk).is_err());
+    assert!(sign_unsigned_receipt_bytes(extra_field.as_bytes(), &sk).is_err());
 
     let missing_field = serde_json::json!({
         "schema": COLLECTION_RECEIPT_SCHEMA_V1,
@@ -147,9 +198,9 @@ fn signing_refuses_wrong_schema_unknown_field_missing_field_and_non_object() {
         "signature_hex": ""
     })
     .to_string();
-    assert!(sign_unsigned_collection_receipt_bytes(missing_field.as_bytes(), &sk).is_err());
+    assert!(sign_unsigned_receipt_bytes(missing_field.as_bytes(), &sk).is_err());
 
-    assert!(sign_unsigned_collection_receipt_bytes(b"[]", &sk).is_err());
+    assert!(sign_unsigned_receipt_bytes(b"[]", &sk).is_err());
 }
 
 #[cfg(unix)]

@@ -740,7 +740,7 @@ fn row_id_from_record(rec: &StackUseRecord) -> String {
 /// The witness that admits one Consume row and the command it saw, or why the row is not admitted.
 ///
 /// The release and the use come from the live graph of the row's closure: the consumer has to depend on exactly the
-/// pinned release. The behaviour comes from a run. For `asupersync` that is a runtime witness that
+/// pinned release, whose package checksum the row records as its source (§35.4). The behaviour comes from a run. For `asupersync` that is a runtime witness that
 /// `GATE-SUB-STABLE-01` matched; for any other crate it is the step that the row cites. Either was taken at the
 /// `Cargo.lock` of the live graph. That the step's command goes through the crate is the caller's reading of the
 /// command, which is why the decision repeats it.
@@ -764,6 +764,14 @@ fn row_witness(
         return Err(format!(
             "`{}` does not depend on `{package}` in the live graph",
             rec.consumer.0
+        ));
+    }
+    let resolved = graph.nodes.iter().find(|node| node.id == package);
+    let checksum = resolved.and_then(|node| node.checksum);
+    if checksum != Some(rec.source_digest) {
+        return Err(format!(
+            "its source digest `{}` is not the checksum of `{package}` in the live Cargo.lock",
+            rec.source_digest
         ));
     }
     if crate_name_from_record(rec) == "asupersync" {

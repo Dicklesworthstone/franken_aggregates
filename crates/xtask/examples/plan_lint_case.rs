@@ -256,9 +256,9 @@ impl PlanLint {
                 "bd067_absent.json",
             ),
             "neg-unknown-control" => in_design(
-                m0("GATE-VERIFY-01", "BD-013")?,
-                "verify-omitted-step",
-                "verify-absent-step",
+                m0("GATE-VERIFY-01", "BD-068")?,
+                "neg-omitted-stage",
+                "neg-absent-stage",
             ),
             "neg-later-stage-without-producer" => without("producer")?,
             "neg-later-stage-without-milestone" => without("design_milestone")?,

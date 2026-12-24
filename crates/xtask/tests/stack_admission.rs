@@ -165,6 +165,19 @@ fn state_of<'a>(report: &'a LiveStackAdmissionReport, row_id: &str) -> &'a RowAd
     &decision.expect("a decision for the row").state
 }
 
+fn row_id(record: &StackUseRecord) -> String {
+    format!("{}:{}", record.consumer.0, crate_name_from_record(record))
+}
+
+/// The rows that a report admits, by their place in the lock.
+fn admitted(report: &LiveStackAdmissionReport) -> Vec<usize> {
+    let decisions = report.gate_stack_use_01.decisions.iter();
+    decisions
+        .filter(|d| matches!(d.state, RowAdmissionState::Admitted { .. }))
+        .map(|d| d.row_index)
+        .collect()
+}
+
 fn full_passing_m0_input() -> LiveStackAdmissionInput {
     let lock = load_real_m0_lock();
     let (r_mac, w_mac) = sample_receipt_and_witness(
@@ -185,7 +198,7 @@ fn full_passing_m0_input() -> LiveStackAdmissionInput {
         .iter()
         .filter(|r| r.posture == Posture::Consume && !r.pin.locator.0.ends_with("#asupersync"))
         .map(|r| ConsumeRowEvidence {
-            row_id: format!("{}:{}", r.consumer.0, crate_name_from_record(r)),
+            row_id: row_id(r),
             behavior_witness: Some(step_of(passing_log())),
             kill_sub_runtime_std_witness: None,
         })
@@ -431,6 +444,22 @@ fn nothing_the_caller_says_admits_a_row() {
     refused("fquarry-ingest:zip", "no live graph", &|_, graphs| {
         graphs.truncate(1);
     });
+    // Another package under the pinned name and version, in the row and in the tree.
+    for row in [asupersync, blake3, "fquarry-ingest:zip"] {
+        let other = Digest::of_bytes(b"another package");
+        refused(row, "is not the checksum of", &|input, _| {
+            let rows = &mut input.lock.records;
+            let record = rows.iter_mut().find(|r| row_id(r) == row).expect("row");
+            record.source_digest = other;
+        });
+        refused(row, "is not the checksum of", &|_, graphs| {
+            let name = row.rsplit(':').next().expect("crate");
+            let packages = graphs.iter_mut().flat_map(|graph| &mut graph.nodes);
+            for package in packages.filter(|p| p.name == name) {
+                package.checksum = None;
+            }
+        });
+    }
 
     // The runtime: a step is no substitute for the witness, and a later Cargo.lock needs a new one.
     refused(asupersync, "matched no runtime witness", &|input, _| {
@@ -590,50 +619,66 @@ fn all_seven_bd066_negative_controls_fail_with_ref_530_exit_8() {
 }
 
 proptest! {
-    /// Property (a): Admission is monotone in evidence — omitting a stable build receipt,
-    /// its matching INT-AS-001 witness, or pin reachability prevents `asupersync` from
-    /// reaching `Admitted`.
+    /// Property (a): admission is monotone in evidence. Whatever part of it is missing, the rows that stay admitted are
+    /// those whose own evidence is whole: a stable build with its witness on both targets for `asupersync`, the cited
+    /// step for any other row, and a reachable pin for each.
     #[test]
     fn prop_admission_monotone_in_evidence(
-        drop_mac_receipt in any::<bool>(),
-        drop_lin_receipt in any::<bool>(),
-        drop_mac_witness in any::<bool>(),
-        drop_lin_witness in any::<bool>(),
-        break_pin_reachability in any::<bool>(),
+        gone in any::<[bool; 4]>(),
+        unseen in any::<u32>(),
+        unreachable in any::<u32>(),
     ) {
         let mut inp = full_passing_m0_input();
-        if drop_mac_receipt {
-            inp.stable_receipts.retain(|r| r.target.0 != "aarch64-apple-darwin");
+        let whole = admitted(&evaluate(&inp));
+        let targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"];
+        for (index, target) in targets.into_iter().enumerate() {
+            if gone[index] {
+                inp.stable_receipts.retain(|r| r.target.0 != target);
+            }
+            if gone[index + 2] {
+                inp.stable_witnesses.retain(|w| w.target.0 != target);
+            }
         }
-        if drop_lin_receipt {
-            inp.stable_receipts.retain(|r| r.target.0 != "x86_64-unknown-linux-gnu");
+        let mut expected = Vec::new();
+        for (index, record) in inp.lock.records.iter_mut().enumerate() {
+            let [unseen, unreachable] = [unseen, unreachable].map(|bits| (bits >> index) & 1 == 1);
+            let row = row_id(record);
+            if unseen {
+                inp.row_evidence.retain(|e| e.row_id != row);
+            }
+            if unreachable {
+                record.pin.evidence_status = EvidenceStatus::NotReproducedHere {
+                    why: "unreachable".into(),
+                };
+                record.pin.archive_bundle = None;
+            }
+            let seen = if row == "fquarry-runtime:asupersync" { gone == [false; 4] } else { !unseen };
+            if whole.contains(&index) && seen && !unreachable {
+                expected.push(index);
+            }
         }
-        if drop_mac_witness {
-            inp.stable_witnesses.retain(|w| w.target.0 != "aarch64-apple-darwin");
+        prop_assert_eq!(admitted(&evaluate(&inp)), expected);
+    }
+
+    /// Property (c): the live judgment itself. A row whose source, release, crate or closure no longer fits the tree
+    /// loses its admission, and it is the only one.
+    #[test]
+    fn prop_only_the_row_that_no_longer_fits_the_tree_loses_admission(
+        which in any::<prop::sample::Index>(),
+        field in 0u8..4,
+    ) {
+        let mut inp = full_passing_m0_input();
+        let mut rows = admitted(&evaluate(&inp));
+        let index = rows.remove(which.index(rows.len()));
+        let record = &mut inp.lock.records[index];
+        match field {
+            0 => record.source_digest = Digest::of_domain_bytes("mut.src", &[index as u8]),
+            1 => record.pin.commit_or_version.0.push('9'),
+            2 => record.pin.locator.0.push_str("-other"),
+            // Not the other closure: `fquarry-wire` is in both graphs, with the same releases.
+            _ => record.closure = ClosureId::Mcp,
         }
-        if drop_lin_witness {
-            inp.stable_witnesses.retain(|w| w.target.0 != "x86_64-unknown-linux-gnu");
-        }
-        if break_pin_reachability {
-            inp.lock.records[0].pin.evidence_status = EvidenceStatus::NotReproducedHere {
-                why: "unreachable".into(),
-            };
-            inp.lock.records[0].pin.archive_bundle = None;
-        }
-        let any_missing = drop_mac_receipt
-            || drop_lin_receipt
-            || drop_mac_witness
-            || drop_lin_witness
-            || break_pin_reachability;
-        let rep = evaluate(&inp);
-        let asu = rep
-            .gate_stack_use_01
-            .decisions
-            .iter()
-            .find(|d| d.crate_name == "asupersync")
-            .expect("asupersync row");
-        let is_admitted = matches!(asu.state, RowAdmissionState::Admitted { .. });
-        prop_assert_eq!(is_admitted, !any_missing);
+        prop_assert_eq!(admitted(&evaluate(&inp)), rows);
     }
 
     /// Property (b): Any single-field change of source, pin, licence, use_scope, or target on

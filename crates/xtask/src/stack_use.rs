@@ -299,6 +299,10 @@ pub struct ResolvedGraphNode {
     pub version: String,
     #[serde(default)]
     pub source: Option<String>,
+    /// SHA-256 of a registry package, from `Cargo.lock`. `cargo metadata` does not give it. The graph digest leaves it
+    /// out, because the lock digest beside it covers it.
+    #[serde(default)]
+    pub checksum: Option<Digest>,
     #[serde(default)]
     pub features: Vec<String>,
     #[serde(default)]
@@ -832,6 +836,7 @@ pub fn parse_cargo_metadata_json(
             name,
             version,
             source,
+            checksum: None,
             features,
             dependencies,
         });
@@ -881,6 +886,8 @@ struct CargoLockPackage {
     version: String,
     #[serde(default)]
     source: Option<String>,
+    #[serde(default)]
+    checksum: Option<Digest>,
     #[serde(default)]
     dependencies: Vec<String>,
 }
@@ -1249,6 +1256,7 @@ pub fn extract_offline_workspace_graph(
             name: pkg.name.clone(),
             version: pkg.version.clone(),
             source: pkg.source.clone(),
+            checksum: pkg.checksum,
             features: expanded.into_iter().collect(),
             dependencies: deps,
         });

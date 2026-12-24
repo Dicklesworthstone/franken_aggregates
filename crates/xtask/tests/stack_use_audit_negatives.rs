@@ -91,6 +91,7 @@ fn clean_asupersync_graph() -> ResolvedGraphInput {
                 name: "fquarry-runtime".to_string(),
                 version: "0.1.0".to_string(),
                 source: None,
+                checksum: None,
                 features: vec![],
                 dependencies: vec![
                     "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.7.0"
@@ -103,6 +104,7 @@ fn clean_asupersync_graph() -> ResolvedGraphInput {
                 name: "asupersync".to_string(),
                 version: "0.7.0".to_string(),
                 source: Some("registry+https://github.com/rust-lang/crates.io-index".to_string()),
+                checksum: None,
                 features: vec![
                     "slim-runtime-profile".to_string(),
                     "process".to_string(),
@@ -414,6 +416,7 @@ fn missing_runtime_package_id_refuses_ref_530_with_positive_contrast() {
             name: "fquarry-runtime".to_string(),
             version: "0.1.0".to_string(),
             source: None,
+            checksum: None,
             features: vec![],
             dependencies: vec![],
         }],
