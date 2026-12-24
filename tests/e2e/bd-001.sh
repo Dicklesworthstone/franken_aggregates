@@ -4,9 +4,9 @@
 # Preregistered steps, in this order (plan sections 36.7, 40.3 and 47):
 #   1. allowlist       `xtask check-allowlist` on an export of one commit; exit 0
 #   2. stack-use       `xtask check-stack-use` on the same export; exit 0
-#   3. manifest-match  for each target, `check-allowlist` run again with the identity of the build's runner gives
-#                      the clean build manifest digest inside BD-001.02's build receipt, and the receipt's graph
-#                      was resolved from the Cargo.lock of this commit
+#   3. manifest-match  for each target, `check-allowlist` run again with the runner and the environment that
+#                      BD-001.02's build receipt records gives the clean build manifest digest inside that receipt,
+#                      and the receipt's graph was resolved from the Cargo.lock of this commit
 #   4. controls        the 1 + 12 frozen scope controls; 13/13 expected outcomes
 #   5. handoff         one digest over the lock and the two receipts, whose rows and builds are not admitted
 #
@@ -33,15 +33,15 @@ git archive "$COMMIT" | tar -xf - -C "$TREE"
 # step NAME -- COMMAND...   Runs COMMAND, checks what it printed and appends one record.
 step() {
   python3 -I - "$OUT" "$TREE" "$RUN_ID" "$COMMIT" "$@" <<'PY'
-import json, pathlib, subprocess, sys, time
+import json, os, pathlib, subprocess, sys, time
 out, tree = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 run_id, commit, name, dashes, *command = sys.argv[3:]
 def b3(data):
     return subprocess.run(["b3sum", "--no-names"], input=data, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-def run(argv):
-    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+def run(argv, env=None):
+    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     try:
         return done.returncode, done.stdout, json.loads(done.stdout)
     except ValueError:
@@ -73,13 +73,16 @@ elif name == "controls":
 elif name == "manifest-match":
     lock_digest = b3((tree / "Cargo.lock").read_bytes())
     for short, receipt in receipts.items():
-        runner = receipt["build_manifest"]["runner"]
+        runner, recorded = receipt["build_manifest"]["runner"], dict(receipt["build_manifest"]["allowlisted_env"])
+        # The manifest also covers the build's own variables, so the caller's LANG or runner name must not enter it.
         exit_code, output, report = run(command + ["--target", targets[short], "--runner-kind", runner["kind"],
-                                                   "--runner-host", runner["host"]])
+                                                   "--runner-host", runner["host"]],
+                                        {"PATH": os.environ["PATH"], **recorded})
         raw, code = raw + output, max(code, exit_code)
         digest, graph = report.get("build_manifest_digest"), receipt["target_graph"]
         detail[short] = {"build_manifest_digest": digest, "graph_digest": graph["graph_digest"],
-                         "feature_union_digest": graph["feature_union_digest"], "runner": runner["host"]}
+                         "feature_union_digest": graph["feature_union_digest"], "runner": runner["host"],
+                         "build_env": recorded}
         require(exit_code == 0, f"{short}: exit {exit_code}, expected 0")
         require(digest is not None and digest == receipt["runner"]["clean_input_manifest"],
                 f"{short}: the receipt describes another clean build manifest than {digest}")

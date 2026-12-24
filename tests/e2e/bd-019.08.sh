@@ -97,7 +97,8 @@ SH
 # This runs the supervisor's own negative controls: FQUARRY-REF-301, exit 7, with and without a selection.
 step path-outside 0 --detail-from-stdout tests_run -- bash "$WORK/count_tests.sh" 1 \
   "$RUNTIME_TEST_BIN" --exact quarantine::tests::a_selection_never_admits_a_path
-FQUARRY_INGEST_TEST_BIN="$FQUARRY_INGEST_BIN" \
+# Without FQUARRY_TEST_BIN the tests would start the `fquarry` of the machine that built them.
+FQUARRY_TEST_BIN="$FQUARRY_BIN" FQUARRY_INGEST_TEST_BIN="$FQUARRY_INGEST_BIN" \
   step cross-closure-tests 0 --detail-from-stdout tests_run -- bash "$WORK/count_tests.sh" 4 "$CROSS_CLOSURE_BIN" --ignored
 
 # Known answers, worked out by hand from the documents above.
