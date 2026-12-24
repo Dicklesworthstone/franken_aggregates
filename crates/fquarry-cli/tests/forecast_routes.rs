@@ -504,7 +504,7 @@ fn write_bd048_cli_fixture_with_rows(
             opportunity: opp.into(),
             author: "cli-author".into(),
             lane: row.lane.clone(),
-            segment: "seg.cli.1".into(),
+            segment: format!("seg.cli.{:?}", row.lead_class),
             lead_class: row.lead_class,
             unit: row.publisher_unit.clone(),
             target_vintage: row.outcome_vintage.clone(),

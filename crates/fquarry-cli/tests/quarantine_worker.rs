@@ -857,19 +857,21 @@ fn supervised_json_cross_closure_round_trip() {
             .contains("private-json-marker")
     );
 
-    let raw = br#"{"records":{"features":[
-        {"attributes":{"id":"A","value":25,"note":"private-arcgis-marker"},"geometry":{"x":1.25,"y":2.5}},
+    // An ArcGIS response as it arrives. The empty pointer is the whole document.
+    let raw = br#"{"features":[
+        {"attributes":{"id":"A","value":9007199254740993,"note":"private-arcgis-marker"},"geometry":{"x":1.25,"y":2.5}},
         {"attributes":{"id":"B","value":7,"note":null}}
-    ],"exceededTransferLimit":false}}"#;
+    ],"exceededTransferLimit":false}"#;
     fs::write(&file, raw).unwrap();
-    let selection = json_table_selection("arcgis_feature_set");
+    let mut selection = json_table_selection("arcgis_feature_set");
+    selection["pointer"] = "".into();
     fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
     let mut command = args(&file, "ntad_arcgis_json_v1", "dot.ntad", Some(&worker));
     command.extend(["--json-table".into(), table.to_str().unwrap().into()]);
     let (rendered, envelope) = invoke(&command, temp.path());
     assert_eq!(envelope.exit.as_u8(), 0, "{:?}", envelope.refusal);
     let data = envelope.data.as_ref().unwrap();
-    assert_eq!(data["accepted_tons_sum"], "32");
+    assert_eq!(data["accepted_tons_sum"], "9007199254741000");
     assert_eq!(data["report"]["rows_in"], 2);
     assert_eq!(data["report"]["rows_accepted"], 2);
     assert_eq!(data["report"]["rows_dropped"], 0);
@@ -890,6 +892,14 @@ fn supervised_json_cross_closure_round_trip() {
             .contains("private-arcgis-marker")
     );
 
+    // A selection of the rows alone would leave out the flag that says whether there are more, so it is refused.
+    selection["pointer"] = "/features".into();
+    fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
+    let (_, refused) = invoke(&command, temp.path());
+    assert_refusal(&refused, "FQUARRY-REF-261", 8);
+
+    selection["pointer"] = "/records".into();
+    fs::write(&table, serde_json::to_vec(&selection).unwrap()).unwrap();
     fs::write(
         &file,
         br#"{"records":{"features":[],"exceededTransferLimit":true}}"#,

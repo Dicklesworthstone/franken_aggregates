@@ -558,6 +558,30 @@ proptest! {
         let (_, b_other, _) = invoke(&["claim", "explain", "--ref", &other_id, "--json"]);
         prop_assert_eq!(b_flag, b_other);
     }
+
+    /// INV-SURF-12. M0 has a single reader, so what varies here is the claim and what restricts it, not a role.
+    #[test]
+    fn prop_the_reply_to_a_restricted_claim_tells_nothing_about_it(
+        amount in 0_i128..=1_000_000_000,
+        restriction in "[a-z][a-z0-9-]{2,20}",
+    ) {
+        let visible = make_claim_payload(amount, false);
+        let mut hidden = visible.clone();
+        hidden["claims"][0]["evidence"]["restrictions"] = json!([restriction]);
+        let (_, another, _) = invoke_with_input(&["claim", "explain"], &make_claim_payload(1, true));
+
+        let mut seen = BTreeSet::new();
+        for route in ["explain", "why"] {
+            let (code, reply, _) = invoke_with_input(&["claim", route], &hidden);
+            prop_assert_eq!(code, 0);
+            prop_assert_eq!(&reply, &another);
+            let (code, reply, _) = invoke_with_input(&["claim", route], &visible);
+            prop_assert_eq!(code, 0);
+            prop_assert_ne!(&reply, &another);
+            seen.insert(reply);
+        }
+        prop_assert_eq!(seen.len(), 1);
+    }
 }
 
 proptest! {
