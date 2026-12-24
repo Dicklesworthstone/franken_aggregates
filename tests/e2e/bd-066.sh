@@ -27,6 +27,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 MODE="${1:-}"
 case "$MODE:$#" in
   :0 | here:1 | native:2 | evidence:4) ;;
+  here:2) ;; # cargo adds the path of the program that it built to its runner's words
   *) echo "usage: bd-066.sh [here | native BD010_DIR | evidence NEW_DIR LOG LOG]" >&2; exit 5 ;;
 esac
 
