@@ -663,6 +663,13 @@ impl fmt::Display for PlanEvidenceError {
             Self::BatteryOutputMismatch {
                 battery_id,
                 differing,
+            } if differing.is_empty() => write!(
+                f,
+                "battery `{battery_id}` gave its registered answers in another order or number"
+            ),
+            Self::BatteryOutputMismatch {
+                battery_id,
+                differing,
             } => write!(
                 f,
                 "battery `{battery_id}` answered differently: {}",

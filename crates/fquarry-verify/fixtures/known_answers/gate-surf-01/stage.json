@@ -503,7 +503,7 @@
       },
       {
         "name": "triage",
-        "digest": "c27fc9c7aefdc4ff2d53abf89b7de052962508187ab6659f979a7cbf036ce375"
+        "digest": "820a709fc997edbce8ce16e6861b8063be0fbee16b43d072ea23299792a6ed6a"
       },
       {
         "name": "next",
@@ -511,7 +511,7 @@
       },
       {
         "name": "capabilities",
-        "digest": "5b3aacd665dd07b4082b8bfd342fae6b87e96d4d716fe64d50fef7b04ff93b65"
+        "digest": "e6c58f0e2e1110863c80cd2251c802d9c0f2e4d4a3bb8348676aff7ef4b75636"
       },
       {
         "name": "doctor",
@@ -523,7 +523,7 @@
       },
       {
         "name": "robot-docs-verb",
-        "digest": "2758ef2aac28a24d8ca667f3482227e01a6bd108e869f5841b4cfb2ed37e1f41"
+        "digest": "3beba3e3a115c3b6a4118a0330f76dc53ffb9e9f651c04a229b2009225f64efb"
       },
       {
         "name": "robot-docs-refusal",
@@ -575,7 +575,7 @@
       },
       {
         "name": "completion",
-        "digest": "f2f7e005154e0f23f0c293b5b3295a8a005112c61219788d64d88406b036cd12"
+        "digest": "dc54a0111de98d57a34cf942606c18e0a5eeaa33bed39febd584c720bd52fa02"
       },
       {
         "name": "process-failure",

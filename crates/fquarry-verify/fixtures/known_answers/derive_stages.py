@@ -6050,6 +6050,58 @@ def data_03(load, _digest):
     }
 
 
+def data_01_suite(load, _digest):
+    """GATE-DATA-01 (§38.9), all of it: every row of Appendix F.4 whose gate column names it, with the cases of
+    BD-019.02 and BD-019.03 that test the row, and a count by guard. A case comes to what the derivation of its own
+    battery says; only the cut differs. No second program implements these rules: no oracle."""
+    rows, cut = load("controls")["rows"], "cut.m0.gate_data_01_suite.v1"
+
+    def battery(gate, derive):
+        return derive(lambda name: tomllib.loads((HERE / gate / f"{name}.toml").read_text()), None)
+
+    licences, corpus = battery("gate-data-01", data_01), battery("gate-data-03", data_03)
+    cases = {step.name: step for step in licences["steps"] + corpus["steps"]}
+    assert len(cases) == len(licences["steps"]) + len(corpus["steps"]), "a case belongs to one battery"
+    controls = [name for row in rows for name in row["clears"] + row["refuses"]]
+    assert len(controls) == len(set(controls)) and {step.name for step in licences["steps"]} <= set(controls)
+
+    # The rows are those of the plan. FQUARRY-REF-255 belongs to GATE-DATA-02.
+    plan = (REPO / "COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md").read_text()
+    section = plan.split("\n### F.4 ")[1].split("\n## ")[0]
+    table = [line.split(" | ") for line in section.splitlines() if line[:2] == "| "]
+    assert [(row["guards"], row["refusals"]) for row in rows] == [
+        (re.findall("`([^`]+)`", guards),
+         sorted(f"FQUARRY-REF-{code}" for code in re.findall(r"`(?:FQUARRY-REF-)?(\d+)`", codes) if code != "255"))
+        for _, guards, codes, gates, _ in table if "`GATE-DATA-01`" in gates]
+
+    def count(row):
+        codes, cleared = Counter(cases[name].refusal for name in row["refuses"]), len(row["clears"])
+        assert sorted(codes) == row["refusals"] and cleared, row["name"]
+        assert not any(cases[name].exit_code for name in row["clears"]), row["name"]
+        refused, by_code = len(row["refuses"]), ", ".join(f"{code} {codes[code]}" for code in sorted(codes))
+        return (f"{row['name']} ({', '.join(row['guards'])}): {cleared} of {cleared} cleared, "
+                f"{refused} of {refused} refused, {by_code}")
+
+    ends = {name: [row["name"], cases[name].exit_code, cases[name].refusal]
+            for row in rows for name in row["clears"] + row["refuses"]}
+    return corpus | {
+        "gate": "GATE-DATA-01",
+        "scope": "bd-019-gate-data-01-m0",
+        "roster_id": "bd-019.gate-data-01.v1",
+        "cut": cut,
+        "mode": "gate-data-01-suite-m0-v1",
+        "fixtures": ["controls"],
+        "sources": corpus["sources"] | {
+            f"cases-{gate}": f"crates/fquarry-verify/fixtures/known_answers/{gate}/cases.toml"
+            for gate in ("gate-data-01", "gate-data-03")},
+        "steps": [
+            *(Step(name, cases[name].output | {"cut": cut}, cases[name].exit_code, cases[name].refusal,
+                   cases[name].world) for name in controls),
+            external_step(cut, "by-guard", f"{'; '.join(map(count, rows))}; {len(ends)} controls {blake3(jcs(ends))}"),
+        ],
+    }
+
+
 def data_03_readers(load, _digest):
     """How the shipped programs read, check, keep and refuse the files of BD-019.04 to .09. The rows are made up, so
     this is no exit of GATE-DATA-03. No second program implements these rules: no oracle."""
@@ -7758,7 +7810,8 @@ INT_SLICES = {"001": slice_public_claim, "002": slice_parcel, "003": slice_corre
 
 GATES = {"bd-021": combined_021,
          "gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blast_01, "gate-cap-01": cap_01,
-         "gate-claim-01": claim_01, "gate-core-01": core_01, "gate-data-01": data_01, "gate-data-02": data_02,
+         "gate-claim-01": claim_01, "gate-core-01": core_01, "gate-data-01": data_01,
+         "gate-data-01-suite": data_01_suite, "gate-data-02": data_02,
          "gate-data-03": data_03, "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
          "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01,
          "gate-fcst-01-day1": fcst_day1, "gate-geo-04": geo_04, "gate-gym-03": gym_03, "gate-haul-01": haul_01,

@@ -1,0 +1,103 @@
+# GATE-DATA-01 as one suite (BD-019, §38.9): the rows of Appendix F.4 whose gate column names it, in the order of the
+# plan, and for each row the controls that test it. A control is a registered case of BD-019.02 (gate-data-01) or of
+# BD-019.03 (gate-data-03), and their cases.toml says what it does. Assigned by hand from the text of the two.
+#
+# `clears` are the cases that the guards have to let through and `refuses` the planted negatives. A row has at least one
+# of the first kind and one negative for each of its codes. One code of F.4 is missing here, FQUARRY-REF-255: request
+# budgets and soft failures of a capture belong to GATE-DATA-02, which tests them on the mirror. That the agent's OS
+# user cannot read a raw T3 file needs that user, so it is the step `raw-read` of bd-019.02.sh.
+
+# OpenStreetMap's ODbL and a paid price series.
+[[rows]]
+name = "banned"
+guards = ["G-DATA-LIC"]
+refusals = ["FQUARRY-REF-251"]
+clears = ["federal-records-as-they-are"]
+refuses = ["neg-openstreetmap-quarries", "neg-paid-series"]
+
+[[rows]]
+name = "attribution"
+guards = ["G-DATA-LIC"]
+refusals = ["FQUARRY-REF-253"]
+clears = ["places-with-every-notice"]
+refuses = [
+  "neg-places-without-a-notice", "neg-places-without-the-apache-notice", "neg-place-record-without-its-licence",
+  "neg-notice-for-another-recipient", "neg-source-without-a-grant", "neg-grant-that-ends-at-the-access",
+]
+
+# Map sheet 52, TOARC, and the New Jersey complaint that its docket shows among federal documents (E791).
+[[rows]]
+name = "raw-export"
+guards = ["G-DATA-LIC", "G-DATA-MIRROR"]
+refusals = ["FQUARRY-REF-264"]
+clears = ["quotation-of-128-bytes"]
+refuses = [
+  "neg-quotation-of-129-bytes", "neg-raw-map-sheet-52", "neg-raw-toarc-statistics", "neg-raw-state-complaint",
+]
+
+[[rows]]
+name = "confidentiality"
+guards = ["G-DATA-CONF"]
+refusals = ["FQUARRY-REF-252"]
+clears = [
+  "three-operations", "racing-releases", "withheld-cells-that-stay-hidden", "three-clients-of-whom-two-report",
+  "joined-in-either-order", "narrowed-by-a-revision",
+]
+refuses = [
+  "neg-two-operations", "neg-two-of-the-three-are-known", "neg-later-total-with-one-more",
+  "neg-three-totals-that-overlap", "neg-withheld-cell-that-can-be-worked-out",
+  "neg-withheld-cell-pinned-down-by-two-releases", "neg-three-way-table", "neg-two-clients", "neg-one-client-reports",
+  "neg-stripped-but-only-for-the-operator", "neg-suppressed-with-three-operations", "neg-narrowed-without-a-revision",
+  "neg-row-with-its-own-floor", "neg-row-that-switches-differencing-off", "withheld-from-margins",
+]
+
+# A carrier's telephone number, a parcel's owner, and a withheld cell that became 0.
+[[rows]]
+name = "personal-data"
+guards = ["G-DATA-CONF", "G-DATA-SYNTH"]
+refusals = ["FQUARRY-REF-254", "FQUARRY-REF-265"]
+clears = ["carriers", "carriers-worker", "parcels", "parcels-worker", "tonnage", "tonnage-worker"]
+refuses = [
+  "carrier-phone-left", "carrier-phone-left-worker", "parcel-owner-left", "parcel-owner-left-worker",
+  "personal-data-left", "withheld-as-zero", "withheld-as-zero-worker", "staged-zero", "captured-zero",
+]
+
+# `permits` has a company whose name starts with "Total", and it stays a company.
+[[rows]]
+name = "quarantine"
+guards = ["G-DATA-QUAR", "G-DATA-MIRROR"]
+refusals = ["FQUARRY-REF-260", "FQUARRY-REF-261", "FQUARRY-REF-267"]
+clears = ["permits", "permits-worker", "registered-dialects", "same-report", "files-verified"]
+refuses = [
+  "unregistered-dialect", "dropped-row", "row-not-accounted-for", "report-of-another-digest", "changed-file",
+  "missing-file", "changed-terms", "no-adopted-files", "no-corpus",
+]
+
+[[rows]]
+name = "circularity"
+guards = ["G-DATA-CIRC", "G-DATA-SYNTH"]
+refusals = ["FQUARRY-REF-259", "FQUARRY-REF-270"]
+clears = [
+  "independent-states", "ka-agg-33-2-contract", "ka-agg-33-4", "ka-agg-33-5-residual", "ka-agg-33-6-blocked",
+  "ka-agg-33-7-covariance", "corpus-audit",
+]
+refuses = [
+  "ka-agg-33-1", "ka-agg-33-2", "ka-agg-33-3", "ka-agg-33-5", "ka-agg-33-6", "ka-agg-33-7", "usgs-annual-base",
+  "two-steps-away", "unknown-quarterly-ancestry", "staged-circular", "staged-unknown-ancestry", "captured-circular",
+  "captured-other-proof", "real-only", "real-only-synthetic-flag", "real-only-analog", "real-only-oracle",
+  "synthetic", "captured-synthetic",
+]
+
+[[rows]]
+name = "compartments"
+guards = ["G-DATA-CONF", "Fence"]
+refusals = ["FQUARRY-REF-460", "FQUARRY-REF-462", "FQUARRY-REF-701"]
+clears = [
+  "own-invoice-of-a-buyer-who-also-competes", "valuation-in-the-deal-room", "twin-in-its-own-compartment",
+]
+refuses = [
+  "neg-rival-quote", "neg-rival-quote-under-another-name", "neg-average-that-contains-a-rival-quote",
+  "neg-deal-room-that-nobody-opened", "neg-pricing-from-the-deal-room", "neg-training-on-the-deal-room",
+  "neg-publishing-the-deal-room", "neg-deal-that-was-withdrawn", "neg-twin-for-another-tenant",
+  "neg-twin-for-the-public", "neg-twin-for-a-public-generator",
+]
