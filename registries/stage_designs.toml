@@ -475,7 +475,7 @@ fallback = "date moves on oracle mismatch; narrow: witnessed serial reference or
 kind = "producer_registered"
 producer = "BD-021.15"
 expected_roster = "crates/fquarry-verify/fixtures/known_answers/int-num-001/stage.json"
-mutated_controls = "4213eabe1b4dd47400f108bcb3802a63d57dcb25bc157270cb2fb4b94a5a006d"
+mutated_controls = "a9f9e6c26de592cf3fa1c515b19b64769c814b8353dda4d3b902980da3153e30"
 
 [[stages]]
 stage_key = "c5cd51387c98183a4c632d853ce33ef52ede360d04d619a22d00fef48441a60f"
