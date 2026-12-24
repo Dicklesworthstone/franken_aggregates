@@ -52,8 +52,8 @@ wp = "WP-02"
 bead = "BD-004"
 fallback = "date moves (KILL-CORE-1)"
 kind = "deterministic"
-expected_roster = "crates/fquarry-core/tests/fixtures/bd004_roster.json"
-mutated_controls = "moisture-missing-basis, asp-missing-basis"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-core-01/stage.json"
+mutated_controls = "84e67ddcb56ee672f6e0fb67cc3575c38c69740e6c5000249b0ee50cb5366e8d"
 
 [[stages]]
 stage_key = "c91bc0250ef7d780ac8dd7ab02ed681820bec0748e26ab2550aee38a1b81fb3e"
@@ -64,8 +64,8 @@ wp = "WP-02"
 bead = "BD-006"
 fallback = "date moves (KILL-CLAIM-1)"
 kind = "deterministic"
-expected_roster = "crates/fquarry-core/tests/fixtures/bd006_roster.json"
-mutated_controls = "double-count, alias, missing-root-and-false-proof, decision-card"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-claim-01/stage.json"
+mutated_controls = "f9cc9e1b93a954a7a5c2643fe9cb23a4a93ed7236f0c7a336827fa095053981a"
 
 [[stages]]
 stage_key = "88fae408febc09647cd1c8932f56f61f1a0bef9e1b8bd09625f23b47e3d81661"
@@ -76,8 +76,8 @@ wp = "WP-03"
 bead = "BD-008"
 fallback = "date moves (KILL-LEDGER-1)"
 kind = "deterministic"
-expected_roster = "crates/fquarry-ledger/tests/fixtures/bd008_roster.json"
-mutated_controls = "05-interruption, 06-lost-acknowledgement, 08-changed-payload"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-ledger-01/stage.json"
+mutated_controls = "966cc0fe51ecb6efe0d0efb737fa7fdf5f5687b23e77abdc8efb493dedd300ff"
 
 [[stages]]
 stage_key = "ec9265411ab299a56aca4df2476ca13ce468e7a3ebc5cd70b1d0479980372310"
