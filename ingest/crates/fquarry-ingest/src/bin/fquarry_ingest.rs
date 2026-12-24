@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fquarry_ingest::IngestError;
-use fquarry_ingest::adopt::{AdoptRequest, adopt};
+use fquarry_ingest::adopt::{AdoptRequest, adopt, import_run};
 use fquarry_ingest::lineage::prove_split_file;
 use fquarry_ingest::stage::stage;
 use fquarry_ingest::worker::{parse_args, quarantine_file};
@@ -19,8 +19,8 @@ use fquarry_wire::corpus::quarantine_worker::{
 };
 use serde::Serialize;
 
-const USAGE: &str =
-    "usage: fquarry-ingest adopt --mirror-dir DIR --store DIR --source ID [--receipt SHA256] \
+const USAGE: &str = "usage: fquarry-ingest import --mirror-dir DIR --store DIR [--run SHA256]
+       fquarry-ingest adopt --mirror-dir DIR --store DIR --source ID [--receipt SHA256] \
 [--workbook-table-json JSON | --json-table-json JSON | --pdf-table-json JSON]
        fquarry-ingest stage --store DIR --out DIR
        fquarry-ingest split --input FILE";
@@ -28,6 +28,15 @@ const USAGE: &str =
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let answer = match args.first().map(String::as_str) {
+        Some("import") => {
+            options(&args[1..], &["--mirror-dir", "--store", "--run"]).and_then(|values| {
+                let folder = |name| values.get(name).map(PathBuf::from).ok_or("missing option");
+                let run = values.get("--run").map(|hex| WireDigest::parse_hex(hex));
+                let run = run.transpose().map_err(|_| "invalid run digest")?;
+                let (mirror, store) = (folder("--mirror-dir")?, folder("--store")?);
+                Ok(answer(import_run(&mirror, &store, run.as_ref())))
+            })
+        }
         Some("adopt") => adopt_request(&args[1..]).map(|request| answer(adopt(&request))),
         Some("stage") => options(&args[1..], &["--store", "--out"]).and_then(|values| {
             let folder = |name| values.get(name).map(PathBuf::from).ok_or("missing option");

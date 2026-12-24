@@ -354,7 +354,14 @@ about Poppler. `tests/e2e/bd-019.06.sh` runs the pinned program on PDFs with inv
 
 ## Adoption and staging (BD-019.07)
 
-DESIGN (ADR-DATA-02, ADR-DATA-05): two commands carry a captured file from the mirror to `fquarry`.
+DESIGN (ADR-DATA-02, ADR-DATA-05): three commands carry captured files from the mirror to `fquarry`.
+
+`fquarry-ingest import --mirror-dir DIR --store DIR [--run SHA256]` takes over every file that one mirror run captured
+and its terms (BD-019.03), also the documents that no dialect reads: `objects/<sha256>`, `terms/<sha256>` and
+`records/<source>.json`, which holds the source's last import. Without `--run` it is the latest run. The mirror's whole
+chain of runs is checked first, so a missing or changed file there writes nothing, and every stored file is read back
+and checked against both digests. The answer names the sources for which the run has no file. The next two commands do
+not read the records.
 
 `fquarry-ingest adopt --mirror-dir DIR --store DIR --source ID [--receipt SHA256]` reads one receipt, checks the
 file and its terms against the receipt's digests, parses the file with its one registered dialect and stores four
@@ -377,8 +384,8 @@ Refusals: a missing or changed file, a receipt without a file, or a record in th
 `[roster_agreement]` lists as `not_tabular`, with the reason given there; a usage error is FQUARRY-REF-492
 (exit 2). The parser's own refusals pass through.
 
-No claim: both commands show where bytes came from and that they parse. They do not judge what the figures mean,
-and a staged grant repeats the captured terms' digest without interpreting the terms.
+No claim: the commands show where bytes came from, and the last two that they parse. They do not judge what the figures
+mean, and a staged grant repeats the captured terms' digest without interpreting the terms.
 
 ## Split proofs (BD-019.03)
 
@@ -398,8 +405,8 @@ The answer holds the number of nodes, the notes and, for a residual, the score a
 travel as canonical decimal strings (§12.4). `proof_digest` is the SHA-256 of the RFC 8785 form of `split_id`, both
 node lists in order, `purpose`, `residual_score` and, for a residual, `residual_witness`.
 
-Refusals: a split that is not proved is FQUARRY-REF-270 (exit 3), a file that cannot be read FQUARRY-REF-235
-(exit 5), and a malformed one FQUARRY-REF-491 (exit 8).
+Refusals: a split that is not proved is FQUARRY-REF-270 (exit 3), and the text names a node or a path of the graph. A
+file that cannot be read is FQUARRY-REF-235 (exit 5), and a malformed one FQUARRY-REF-491 (exit 8).
 
 No claim: the proof is about the lineage as declared. It does not check that a declared ancestry is complete, that a
 named contract exists, or that covariance really is carried. `fquarry corpus build` and `fquarry corpus audit` know

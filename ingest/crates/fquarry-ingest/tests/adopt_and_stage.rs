@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use fquarry_ingest::adopt::{AdoptRequest, Adopted, adopt};
+use fquarry_ingest::adopt::{AdoptRequest, Adopted, adopt, import_run};
 use fquarry_ingest::stage::stage;
 use fquarry_ingest::{IngestError, sha256_wire_digest};
 use fquarry_mirror::{
@@ -378,6 +378,74 @@ fn the_store_is_never_a_folder_of_the_mirror() {
 }
 
 #[test]
+fn every_capture_of_a_mirror_run_is_imported_and_read_back() {
+    /// Text for people: `adopt` refuses it, because it holds no table.
+    const NOTICE: &[u8] = b"%PDF-1.7 an invented notice\n";
+    let f = Fixture::new();
+    f.capture("msha.mines", PUBLIC, CAPTURED, MINES);
+    f.capture("bls.ppi_notice", PUBLIC, CAPTURED + DAY, NOTICE);
+    let failed = MirrorOutcome::Unavailable {
+        reason: MirrorFailure::NotFound,
+    };
+    f.save("ky.kytc", PUBLIC, CAPTURED + DAY, failed);
+    let import = |run: Option<&WireDigest>| import_run(&f.path("mirror"), &f.path("store"), run);
+    assert_store_refusal(&import(None).unwrap_err(), "no_mirror_run");
+    let (_, run) = f.mirror.backfill_runs(&f.principal, &f.config).unwrap();
+    let run = WireDigest::parse_hex(&run.to_hex()).unwrap();
+    let other = sha256_wire_digest(b"no such run");
+    assert_store_refusal(&import(Some(&other)).unwrap_err(), "no_mirror_run");
+    assert!(!f.path("store").exists());
+
+    let mirror = f.files("mirror");
+    let first = import(None).unwrap();
+    assert_eq!(first.run_sha256, run);
+    assert_eq!(first.without_file, ["ky.kytc"]);
+    let found = first.imported.iter().map(|record| {
+        let files = [
+            ("objects", &record.content_sha256),
+            ("terms", &record.terms_sha256),
+        ];
+        let [content, terms] = files.map(|(kind, digest)| {
+            fs::read(f.path("store").join(kind).join(digest.as_str())).unwrap()
+        });
+        (
+            record.source_id.as_str(),
+            record.vintage_tag.as_str(),
+            content,
+            terms,
+        )
+    });
+    let expected = [
+        ("msha.mines", "2026-11-30", MINES.to_vec(), TERMS.to_vec()),
+        (
+            "bls.ppi_notice",
+            "2026-12-01",
+            NOTICE.to_vec(),
+            TERMS.to_vec(),
+        ),
+    ];
+    assert_eq!(found.collect::<Vec<_>>(), expected);
+
+    // The same run again changes nothing, and a changed file is refused, not repaired.
+    let store = f.files("store");
+    assert_eq!(import(Some(&run)).unwrap(), first);
+    assert_eq!(f.files("store"), store);
+    let changed = f
+        .path("store")
+        .join("objects")
+        .join(sha256_wire_digest(NOTICE).as_str());
+    replace(&changed, b"another notice");
+    assert_store_refusal(&import(None).unwrap_err(), "stored_file_differs");
+    assert_eq!(f.files("mirror"), mirror);
+
+    // A file that the mirror lost is found before anything is written.
+    fs::remove_file(f.blob(NOTICE)).unwrap();
+    let error = import_run(&f.path("mirror"), &f.path("new"), None).unwrap_err();
+    assert_store_refusal(&error, "mirror_read_failed");
+    assert!(!f.path("new").exists());
+}
+
+#[test]
 fn an_interrupted_adoption_is_completed_and_a_changed_store_is_not_overwritten() {
     let f = Fixture::new();
     f.capture("msha.mines", PUBLIC, CAPTURED, MINES);
@@ -594,12 +662,28 @@ fn the_program_answers_in_json_with_the_exit_code_of_the_answer() {
     assert_eq!(staged.status.code(), Some(0));
     assert_eq!(answer(&staged)["synthetic"], json!(false));
 
+    f.mirror.backfill_runs(&f.principal, &f.config).unwrap();
+    let imported = run(&["import", "--mirror-dir", &mirror, "--store", &store]);
+    assert_eq!(imported.status.code(), Some(0));
+    let source = &answer(&imported)["imported"][0]["source_id"];
+    assert_eq!(source, &json!("msha.mines"));
+
     let refused = run(&[&adopt[..], &["msha.hours"]].concat());
     assert_eq!(refused.status.code(), Some(8));
     assert_eq!(answer(&refused)["code"], json!("FQUARRY-REF-267"));
     for wrong in [
         &["stage", "--store", &store][..],
         &["stage", "--store", &store, "--store", &store],
+        &["import", "--mirror-dir", &mirror],
+        &[
+            "import",
+            "--mirror-dir",
+            &mirror,
+            "--store",
+            &store,
+            "--run",
+            "1",
+        ],
         &["adopt", "--source", "msha.mines", "--force", "yes"],
     ] {
         let output = run(wrong);

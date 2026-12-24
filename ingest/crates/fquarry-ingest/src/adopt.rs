@@ -26,7 +26,9 @@ use fquarry_wire::corpus::table_rows::{
 use fquarry_wire::exact::PosixNanos;
 use serde::Serialize;
 
-use crate::cas_adopt::{publish, store_refusal, validate_safe_source_id};
+use crate::cas_adopt::{
+    AdoptedBlobRecord, AdoptedCasStore, publish, store_refusal, validate_safe_source_id,
+};
 use crate::dialect::DialectRegistryFile;
 use crate::worker::{AcceptedTable, DIALECTS_TOML, parse_checked};
 use crate::{IngestError, sha256_wire_digest};
@@ -53,6 +55,61 @@ pub struct Adopted {
     pub record_file: PathBuf,
     /// How many files this call had to write. Adopting the same receipt again writes none.
     pub files_written: u64,
+}
+
+/// What one mirror run captured, as it now stands in the store.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Imported {
+    /// SHA-256 of the run manifest.
+    pub run_sha256: WireDigest,
+    /// In the order of the run.
+    pub imported: Vec<AdoptedBlobRecord>,
+    /// The sources for which the run recorded a failure and has no file.
+    pub without_file: Vec<String>,
+}
+
+/// Takes over the file and the terms of every capture of one mirror run, whether a dialect reads it or not
+/// (BD-019.03). Without `run` it is the latest one. The mirror checks its whole chain of runs before the first
+/// write, and every stored file is read back.
+pub fn import_run(
+    mirror_dir: &Path,
+    store: &Path,
+    run: Option<&WireDigest>,
+) -> Result<Imported, IngestError> {
+    refuse_store_inside_mirror(mirror_dir, store)?;
+    let mirror = MirrorCas::new(mirror_dir);
+    let runs = mirror.verify_runs().map_err(from_mirror)?.manifests;
+    let (digest, manifest) = runs
+        .iter()
+        .rfind(|(digest, _)| run.is_none_or(|wanted| digest.to_hex() == wanted.as_str()))
+        .ok_or_else(|| store_refusal("no_mirror_run", "the mirror has no such run"))?;
+    let run_sha256 = WireDigest::parse_hex(&digest.to_hex())
+        .map_err(|e| store_refusal("run_digest", e.message))?;
+
+    let store = AdoptedCasStore::open(store)?;
+    let (mut imported, mut without_file) = (Vec::new(), Vec::new());
+    for row in &manifest.receipts {
+        let receipt = mirror
+            .load_mirror_receipt_by_digest(&row.source_id, &row.receipt)
+            .map_err(from_mirror)?;
+        let Some(snapshot) = receipt.admitted_snapshot() else {
+            without_file.push(row.source_id.clone());
+            continue;
+        };
+        let record =
+            store.adopt_from_mirror(&mirror, &receipt, &utc_day(snapshot.retrieved_utc))?;
+        store.read_verified(
+            &record.source_id,
+            &record.content_sha256,
+            &record.terms_sha256,
+        )?;
+        imported.push(record);
+    }
+    Ok(Imported {
+        run_sha256,
+        imported,
+        without_file,
+    })
 }
 
 pub fn adopt(request: &AdoptRequest) -> Result<Adopted, IngestError> {
