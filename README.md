@@ -14,13 +14,13 @@ FrankenSim and its materials database.
 
 ## Try the candidate CLI
 
-These commands inspect the available surface, the five public forecast lanes and the local input contracts. Inside
-this project's own setup Cargo runs through RCH, as [AGENTS.md](AGENTS.md) requires. Anywhere else, run only the
-`cargo run …` part; `rustup` installs the pinned toolchain on first use.
+These commands show the state of the build and the next step, the five public forecast lanes and the local input
+contracts. Inside this project's own setup Cargo runs through RCH, as [AGENTS.md](AGENTS.md) requires. Anywhere else,
+run only the `cargo run …` part; `rustup` installs the pinned toolchain on first use.
 
 ~~~bash
 rch exec -- env CARGO_TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/rch_target_fquarry" \
-  cargo run -p fquarry-cli -- capabilities --json
+  cargo run -p fquarry-cli -- triage --json
 
 rch exec -- env CARGO_TARGET_DIR="${RCH_TARGET_BASE:-${TMPDIR:-/tmp}}/rch_target_fquarry" \
   cargo run -p fquarry-cli -- forecast lanes --show-power --json
