@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A synthetic milestone of three exit stages for tests/e2e/bd-068.01.sh, made without product code.
+"""A synthetic milestone of three exit stages and an optional one for tests/e2e/bd-068.01.sh, made without product code.
 
     python3 -I synthetic_milestone.py roster DIR            the frozen tree, its build manifest and the trust root
     python3 -I synthetic_milestone.py receipts DIR KEY_FILE three signed receipts, one input per case, and what the
-                                                            collector must answer to each
+                                                            collector must answer to each; the steps of both drivers
     python3 -I synthetic_milestone.py assembly DIR KEY_FILE the inputs of the assembly, from the signed receipt
 
 The receipts are signed by OpenSSL, so the verifier meets signatures that its own library did not make. The expected
@@ -22,8 +22,13 @@ from b3sum import blake3_hex as blake3  # noqa: E402
 REFUSED = {"exit_code": 8, "refusal_code": "FQUARRY-REF-233"}
 VERIFIER, PRODUCER, HOST = "synthetic-verifier", "synthetic-producer", "synthetic-runner"
 STEPS = ["prepare", "run", "compare"]
-# The rows of the milestone: three exits and, last, the collector's own, which its input may not hold (§41.2).
-ROWS = {"GATE-CORE-01": "BD-901", "GATE-CLAIM-01": "BD-902", "GATE-LEDGER-01": "BD-903", "GATE-VERIFY-01": "BD-068"}
+# The rows of the milestone: three exits, a capability that never gets a receipt, and the collector's own exit, which
+# its input may not hold (§41.2).
+ROWS = {"GATE-CORE-01": "BD-901", "GATE-CLAIM-01": "BD-902", "GATE-LEDGER-01": "BD-903", "GATE-GEO-04": "BD-904",
+        "GATE-VERIFY-01": "BD-068"}
+OPTIONAL = "GATE-GEO-04"
+# A bead with a smoke log and no receipt: its registered steps, each with the exit code that it must have.
+LOGGED, LOG_STEPS = "BD-905", [["build", 0], ["refused", 8]]
 
 
 def jcs(value) -> bytes:
@@ -72,8 +77,10 @@ def registration(gate: str, bead: str) -> dict:
 def slot(gate: str, bead: str, stage: dict) -> dict:
     """The row as the frozen roster holds it, with the one stage that the trust root registers for it."""
     return {
-        "stage_key": digest(f"synthetic row {gate}"), "gate": gate, "milestone_spec": "M0", "treatment": "exit",
-        "fallback": {"kind": "date_moves"}, "unregistered": [], "is_collector_output": gate == "GATE-VERIFY-01",
+        "stage_key": digest(f"synthetic row {gate}"), "gate": gate, "milestone_spec": "M0",
+        "treatment": "capability" if gate == OPTIONAL else "exit",
+        "fallback": {"kind": "withhold_capability" if gate == OPTIONAL else "date_moves"}, "unregistered": [],
+        "is_collector_output": gate == "GATE-VERIFY-01",
         "stages": [{
             "registered_stage": stage["registered_stage"], "bead": bead, "scope": stage["scope"],
             "runner_hosts": [HOST], "require_implementation": False, "require_empirical_measurement": False,
@@ -95,13 +102,17 @@ def roster(out: Path) -> None:
         stages.append(stage | {"registered_stage": blake3(jcs(stage))})
         slots.append(slot(gate, bead, stages[-1]))
         designs += "[[stages]]\n" + "".join(f'{key} = "{value}"\n' for key, value in {
-            "stage_key": slots[-1]["stage_key"], "milestone": "M0", "gate": gate, "treatment": "exit", "wp": "WP-06",
-            "bead": bead, "fallback": "date moves", "kind": "deterministic", "expected_roster": path,
-            "mutated_controls": "none"}.items())
+            "stage_key": slots[-1]["stage_key"], "milestone": "M0", "gate": gate,
+            "treatment": slots[-1]["treatment"], "wp": "WP-06", "bead": bead,
+            "fallback": "withhold the capability" if gate == OPTIONAL else "date moves", "kind": "deterministic",
+            "expected_roster": path, "mutated_controls": "none"}.items())
     files["registries/stage_designs.toml"] = designs.encode()
     files["registries/scope.toml"] = "".join([
         'milestone = "M0"\n', "required_exit_stages = [\n",
-        *(f'    "{each["stage_key"]}", # {each["gate"]}\n' for each in slots), "]\n"]).encode()
+        *(f'    "{each["stage_key"]}", # {each["gate"]}\n' for each in slots if each["treatment"] == "exit"),
+        "]\n"]).encode()
+    files["registries/bootstrap_logs.json"] = jcs({
+        "schema": "fquarry.bootstrap_logs.v1", "milestones": {"M0": [{"bead_id": LOGGED, "steps": LOG_STEPS}]}})
     for path, content in files.items():
         write(out / "tree" / path, content)
 
@@ -140,7 +151,9 @@ def signed(receipt: dict, domain: str, key: Path) -> dict:
 def receipts(out: Path, key: Path) -> None:
     frozen = read(out / "roster.json")
     cut = frozen["build_cut_digest"]
-    exits = [each for each in frozen["slots"] if not each["is_collector_output"]]
+    rows = [each for each in frozen["slots"] if not each["is_collector_output"]]
+    exits = [each for each in rows if each["treatment"] == "exit"]
+    [optional] = [each for each in rows if each["treatment"] != "exit"]
     [own] = [each for each in frozen["slots"] if each["is_collector_output"]]
 
     def receipt(row: dict, **change) -> dict:
@@ -185,44 +198,68 @@ def receipts(out: Path, key: Path) -> None:
                                        "stages_to_reproduce": [own_receipt["registered_stage"]]}
     answers = {name: REFUSED | {"says": says[name]} | answer for name, answer in expected.items()}
 
+    log = "".join(json.dumps({
+        "run_id": "synthetic", "step": step, "world": "Replay", "command": step, "argv_digest": digest(step),
+        "exit_code": exit_code, "duration_ms": 1, "output_digests": {}}) + "\n" for step, exit_code in LOG_STEPS)
     cases["collect"] = good
-    answers["collect"] = {
+    answers["collect"] = signed({
         "schema": "fquarry.collection_receipt.v1", "milestone": "M0", "verifier_principal": VERIFIER,
-        "build_cut_digest": cut, "collector_output_stage": own["stage_key"], "bootstrap_checks": [],
-        "roster_digest": blake3(jcs(["M0", own["stage_key"], [own_receipt["registered_stage"]], exits])),
-        "signature_hex": "",
+        "build_cut_digest": cut, "collector_output_stage": own["stage_key"],
+        "bootstrap_checks": [{"bead_id": LOGGED, "log_digest": digest(log), "step_count": len(LOG_STEPS),
+                              "credit_granted": False}],
+        "roster_digest": blake3(jcs(["M0", own["stage_key"], [own_receipt["registered_stage"]], rows])),
         "stage_records": [{
-            "stage_key": row["stage_key"], "gate": row["gate"], "treatment": "exit", "build_cut_digest": cut,
-            "outcome": {"kind": "passed", "receipt_ids": [f"receipt {row['gate']}"],
-                        "admitted_scopes": [f"synthetic {row['gate']}"]},
-        } for row in exits],
-    }
+            "stage_key": row["stage_key"], "gate": row["gate"], "treatment": row["treatment"],
+            "build_cut_digest": cut,
+            "outcome": {"kind": "not_yet_evaluated_at_cut"} if row is optional else {
+                "kind": "passed", "receipt_ids": [f"receipt {row['gate']}"],
+                "admitted_scopes": [f"synthetic {row['gate']}"]},
+        } for row in rows],
+    }, "fquarry.verify.collection_receipt.sig.v1", key)
     for name, given in cases.items():
-        write(out / f"{name}.json", {"receipts": given})
+        write(out / f"{name}.json", {"receipts": given, "bootstrap_logs": {LOGGED: log}})
     write(out / "expected.json", answers)
+
+    # The steps that BD-068 and BD-025 register, each with its case: the key of a row, or else the step's own name.
+    def named(row: dict) -> list:
+        return [f"{row['gate']}.{row['stage_key'][:12]}", row["stage_key"]]
+
+    def itself(*names: str) -> list:
+        return [[name, name] for name in names]
+
+    write(out / "expected-steps.json", {
+        "collect": [*itself("record-cut", "freeze-roster", "check-bootstrap-logs"), *map(named, [*exits, optional]),
+                    *itself("collection", "sign-collection-receipt")],
+        "assemble": [*itself("record-cut"), ["check-collection-receipt", own["stage_key"]], *map(named, exits),
+                     *itself("delivered-capabilities", "milestone", "sign-milestone-receipt")],
+    })
 
 
 def assembly(out: Path, key: Path) -> None:
     frozen = read(out / "roster.json")
-    receipt = read(out / "collection.signed.json")
-    capabilities = {"milestone": "M0", "admitted_capabilities": [], "withheld_or_pending_capabilities": []}
-    # The verifier signed this one too, but it says nothing about the second row.
-    first, second, *rest = receipt["stage_records"]
-    short = signed(receipt | {"stage_records": [first, *rest]}, "fquarry.verify.collection_receipt.sig.v1", key)
+    receipt = read(out / "runs/collect/collection.signed.json")
+    statement = {"milestone": "M0"} | {topic: f"synthetic: {topic}" for topic in [
+        "person_can", "agent_can", "decision_coverage", "unresolved_inputs", "runtime_and_inference_cost",
+        "guarantee_earned", "acceptance_receipts", "against_target"]}
+    # The verifier signed this one too, but it says nothing about the second exit.
+    missing = [each["stage_key"] for each in receipt["stage_records"] if each["treatment"] == "exit"][1]
+    short = receipt | {"stage_records": [each for each in receipt["stage_records"] if each["stage_key"] != missing]}
+    short = signed(short, "fquarry.verify.collection_receipt.sig.v1", key)
     for name, given in {"assemble": receipt, "unsigned-collection": receipt | {"signature_hex": ""},
                         "missing-stage": short}.items():
-        write(out / f"{name}.json", {"collection_receipt": given, "delivered_capabilities": capabilities})
+        write(out / f"{name}.json", {"collection_receipt": given, "statement": statement})
     write(out / "expected-assembly.json", {
-        "assemble": {
+        "assemble": signed({
             "schema": "fquarry.milestone_receipt.v1", "milestone": "M0", "narrowed_stages": [],
             "build_cut_digest": frozen["build_cut_digest"], "scope_allowlist_digest": frozen["scope_digest"],
-            "required_exit_stages": [each["stage_key"] for each in frozen["slots"]],
-            "collection_receipt_digest": blake3(jcs(receipt)), "delivered_capabilities": capabilities,
-            "issues_stage_verdicts": False,
-        },
+            "required_exit_stages": [each["stage_key"] for each in frozen["slots"] if each["treatment"] == "exit"],
+            "collection_receipt_digest": blake3(jcs(receipt)), "issues_stage_verdicts": False,
+            "delivered_capabilities": {
+                "statement": statement, "admitted_capabilities": [],
+                "withheld_or_pending_capabilities": [f"{OPTIONAL}: not yet evaluated at this cut"]},
+        }, "fquarry.verify.milestone_receipt.sig.v1", key),
         "unsigned-collection": REFUSED | {"says": "unsigned", "missing_exit_stages": []},
-        "missing-stage": REFUSED | {"says": "missing 1 required exit stage",
-                                    "missing_exit_stages": [second["stage_key"]]},
+        "missing-stage": REFUSED | {"says": "missing 1 required exit stage", "missing_exit_stages": [missing]},
     })
 
 

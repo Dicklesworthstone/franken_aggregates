@@ -115,7 +115,7 @@ public_key() { # OS_USER KEY_FILE
 
 bundle() {
   local p="$OUT/producer" w="$OUT/witness" v="$OUT/verifier" oracle oracle_input=() claims=() start end change
-  local altered=()
+  local altered=() producer_key witness_key producer_id witness_id
   local producer="${PRODUCER:-local-producer}" witness="${WITNESS:-local-witness}"
   [[ -z "$PINS" ]] || claims=(--pins "$PINS")
   oracle="$(oracle_of "$STAGE")"
@@ -126,6 +126,10 @@ bundle() {
   end="$((start + 3600000000000))"
   by "$PRODUCER" "$XTASK" verify-bundle keygen --key "$p/key"
   by "$WITNESS" "$XTASK" verify-bundle keygen --key "$w/key"
+  # Every run makes new keys. A key id with digits of its key lets one trust root hold the keys of many runs.
+  producer_key="$(public_key "$PRODUCER" "$p/key")"
+  witness_key="$(public_key "$WITNESS" "$w/key")"
+  producer_id="$producer-${producer_key:0:16}" witness_id="$witness-${witness_key:0:16}"
 
   by "$PRODUCER" "$XTASK" verify-bundle roster --stage "$STAGE" --out "$p/roster.json"
   by "$PRODUCER" "$XTASK" e2e-log begin --log "$p/log.jsonl" --roster "$p/roster.json" --run-id "$RUN_ID-registered"
@@ -135,10 +139,10 @@ bundle() {
     --commit "$COMMIT" --commit-tree "$TREE" --bin-dir "$BIN_DIR" --producer "$producer" \
     --storage "file://$p" ${claims[@]+"${claims[@]}"} --out "$p/draft.json"
   by "$WITNESS" "$XTASK" verify-bundle witness --draft "$p/draft.json" --stage "$STAGE" --log "$p/log.jsonl" \
-    --window-start "$start" --window-end "$end" --principal "$witness" --key-id "$witness-1" --key "$w/key" \
+    --window-start "$start" --window-end "$end" --principal "$witness" --key-id "$witness_id" --key "$w/key" \
     --out "$w/witness.json"
   by "$PRODUCER" "$XTASK" verify-bundle seal --draft "$p/draft.json" --witness "$w/witness.json" \
-    --key-id "$producer-1" --key "$p/key" --out "$p/bundle.json"
+    --key-id "$producer_id" --key "$p/key" --out "$p/bundle.json"
 
   # What a producer would send that changes the run and signs the result: without the last case, with the first two
   # steps swapped, with the first step twice, and with another answer to the last case; and what BATTERY_ALTERED names.
@@ -166,13 +170,12 @@ for change, altered in changes.items():
     ${altered[@]+"${altered[@]}"}
   for change in omit reorder duplicate alter $(cut -f1 "$OUT/altered"); do
     by "$PRODUCER" "$XTASK" verify-bundle seal --draft "$p/$change-draft.json" --witness "$w/witness.json" \
-      --key-id "$producer-1" --key "$p/key" --out "$p/$change-bundle.json"
+      --key-id "$producer_id" --key "$p/key" --out "$p/$change-bundle.json"
   done
 
   by "$VERIFIER" "$XTASK" verify-bundle trust-root --id "$GATE-trust-root" --verifier "${VERIFIER:-local-verifier}" \
-    --stage "$STAGE" --manifest "$MANIFEST" \
-    --producer "$producer:$producer-1:$(public_key "$PRODUCER" "$p/key")" \
-    --witness "$witness:$witness-1:$(public_key "$WITNESS" "$w/key")" --out "$v/trust.json"
+    --stage "$STAGE" --manifest "$MANIFEST" --producer "$producer:$producer_id:$producer_key" \
+    --witness "$witness:$witness_id:$witness_key" --out "$v/trust.json"
 }
 
 if [[ "$MODE" == bundle ]]; then

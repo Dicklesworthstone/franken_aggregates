@@ -13,9 +13,8 @@ trap 'rm -rf "$RUN_DIR"' EXIT
 
 TARGET_DIR="${CARGO_TARGET_DIR:-${ROOT_DIR}/target}"
 
-cargo build -j 1 --locked -p fquarry-wire --example bd017_steplog_cli >/dev/null
-cargo build -j 1 --locked -p fquarry-ledger --example bd049_03_obligation_cli >/dev/null
-
+# This script builds nothing. On a worker, `xtask e2e-log script --package fquarry-wire --package fquarry-ledger
+# --example bd017_steplog_cli --example bd049_03_obligation_cli -- tests/e2e/bd-049.03.sh` builds its programs and runs it.
 STEPLOG_BIN="${TARGET_DIR}/debug/examples/bd017_steplog_cli"
 OBL_BIN="${TARGET_DIR}/debug/examples/bd049_03_obligation_cli"
 [[ -x "$STEPLOG_BIN" ]] || { echo "missing $STEPLOG_BIN" >&2; exit 5; }

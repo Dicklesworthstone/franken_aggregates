@@ -24,12 +24,10 @@ CONTROLS_DIR="${CONTROLS_DIR:-crates/xtask/tests/scope_controls}"
 SMOKE_LOG_PATH="${SMOKE_LOG_PATH:-out/bd-001.01.smoke.jsonl}"
 RUN_ID="${RUN_ID:-bd-001.01-$(date -u +%Y%m%dT%H%M%SZ)}"
 
-# Allow the verifier or orchestrator to supply an already-compiled `xtask` binary.
-if [[ -n "${XTASK_BIN:-}" ]]; then
-  XTASK_CMD=("$XTASK_BIN")
-else
-  XTASK_CMD=(cargo run --quiet -p xtask --)
-fi
+# This script builds nothing: XTASK_BIN names a built `xtask`, by default the one in the target folder.
+XTASK_BIN="${XTASK_BIN:-${CARGO_TARGET_DIR:-$REPO_ROOT/target}/debug/xtask}"
+[[ -x "$XTASK_BIN" ]] || { echo "bd-001.01.sh: missing executable $XTASK_BIN" >&2; exit 5; }
+XTASK_CMD=("$XTASK_BIN")
 
 mkdir -p "$(dirname "$SMOKE_LOG_PATH")"
 : > "$SMOKE_LOG_PATH"

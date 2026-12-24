@@ -59,7 +59,7 @@ step() {
     --argjson exit_code "$code" --arg refusal "$refusal" --argjson duration_ms "$ms" \
     --arg output "$(b3sum --no-names "$output")" --arg inputs "$INPUTS" --arg expected "$want_text" \
     --arg problem "$problem" \
-    '{run_id: $run_id, step: $step, world: "Synthetic", command: $command, argv_digest: $argv_digest,
+    '{run_id: $run_id, step: $step, world: "Sim", command: $command, argv_digest: $argv_digest,
       exit_code: $exit_code, refusal_code: (if $refusal == "" then null else $refusal end),
       duration_ms: $duration_ms, output_digests: {output: $output}, inputs_digest: $inputs,
       detail: {expected_text: $expected, problem: (if $problem == "" then null else $problem end)}}' >>"$LOG"
