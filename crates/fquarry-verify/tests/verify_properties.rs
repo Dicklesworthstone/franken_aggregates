@@ -2,7 +2,8 @@
 //!
 //! Covers:
 //! (a) 1–64 step roster coverage and exact first-failing-step reporting under random
-//!     combinations of omission, duplication, insertion, permutation, and cut change (INV-VERIFY-2).
+//!     combinations of omission, duplication, insertion, permutation, and cut change (INV-VERIFY-2); the same for
+//!     the answers of 1–128 cases.
 //! (b) Canonical `VerifyBundle` round-trip and `bundle_id` signature invariance / field sensitivity.
 //! (c) No generated input yields `Pass` when `producer == verifier`, via producer self-check, from another signer or
 //!     from the bytes of an earlier `Pass` (INV-VERIFY-1).
@@ -36,7 +37,7 @@ use fquarry_verify::gates::verify::{VerifyContext, verify_bundle};
 use fquarry_verify::known_answers::{
     TOY_GATE_CUT, TOY_GATE_ID, TOY_GATE_INPUT_BYTES, TOY_GATE_ROSTER_ID, TOY_GATE_STEPS,
     TOY_STEP_01_OUTPUT_BYTES, TOY_STEP_02_OUTPUT_BYTES, TOY_STEP_03_OUTPUT_BYTES,
-    blake3_wire_digest,
+    blake3_wire_digest, compare_known_answer_outputs,
 };
 use fquarry_verify::monitors::{COVERAGE_WITNESS_SCHEMA_V2, CoverageWitness};
 use fquarry_verify::oracles::{ComparisonRule, VerifiedIndependence};
@@ -561,6 +562,54 @@ proptest! {
                 prop_assert_eq!(err.first_failure_index, expected_idx);
             }
         }
+    }
+
+    /// INV-VERIFY-2, the answers: a gate holds only if the registered answers, the bundle's and those of the rerun are
+    /// the same. One that is changed (a planted negative that passes), left out, doubled, added or renamed fails it.
+    #[test]
+    fn prop_one_other_answer_in_the_bundle_or_the_rerun_fails_inv_verify_2(
+        answers in prop::collection::vec(any::<u64>(), 1..=128),
+        pick in any::<prop::sample::Index>(),
+        change in 0_u8..5,
+        in_rerun in any::<bool>(),
+    ) {
+        let registered: Vec<OutputDigest> = answers
+            .iter()
+            .enumerate()
+            .map(|(i, answer)| OutputDigest {
+                name: format!("case_{i:03}"),
+                digest: blake3_wire_digest(&answer.to_le_bytes()),
+            })
+            .collect();
+        let at = pick.index(registered.len());
+        let mut turned = registered.clone();
+        turned.rotate_left(at);
+        prop_assert!(compare_known_answer_outputs(&registered, &registered, &turned).is_ok());
+
+        let mut changed = registered.clone();
+        match change {
+            0 => changed[at].digest = blake3_wire_digest(b"another answer"),
+            1 => drop(changed.remove(at)),
+            2 => changed.push(registered[at].clone()),
+            3 => changed.push(OutputDigest {
+                name: "case_more".to_string(),
+                digest: registered[at].digest.clone(),
+            }),
+            _ => changed[at].name = "case_other".to_string(),
+        }
+        let (bundle, rerun) = if in_rerun {
+            (&registered, &changed)
+        } else {
+            (&changed, &registered)
+        };
+        let reason = compare_known_answer_outputs(&registered, bundle, rerun)
+            .expect_err("another set of answers must fail");
+        prop_assert_eq!(reason.refusal_code(), "FQUARRY-REF-233");
+        let verdict = GateVerdict::Fail {
+            first_failure: "<rerun_output>".to_string(),
+            reason,
+        };
+        prop_assert_eq!(verdict.exit_code(), ExitCode::VerificationFailure);
     }
 
     /// AC 5(b): VerifyBundle canonical round-trip `decode(encode(b)) == b`;

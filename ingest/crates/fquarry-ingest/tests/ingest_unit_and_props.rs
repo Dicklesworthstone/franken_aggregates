@@ -1525,6 +1525,74 @@ proptest! {
         prop_assert_eq!(sc.full_y_den, (x + z) as u128);
     }
 
+    /// INV-DATA-6: a corpus for real data is refused when it says that it is synthetic, or when any one of its sources
+    /// was not captured or has a withheld cell read as zero. What is only withheld stays, and the corpus is admitted.
+    #[test]
+    fn prop_one_source_that_is_not_real_refuses_the_whole_corpus(
+        withheld in prop::collection::vec(0u64..50, 2..=12),
+        pick in any::<prop::sample::Index>(),
+        zeros in 1u64..50,
+        change in 0u8..5,
+    ) {
+        let sources: Vec<CompiledSourceRef> = withheld
+            .iter()
+            .enumerate()
+            .map(|(i, cells)| CompiledSourceRef {
+                source_id: format!("source.{i}"),
+                dialect_id: "msha_pipe_zip_v1".into(),
+                vintage_tag: "2025".into(),
+                licence_tier: "T1PublicDomain".into(),
+                origin: ArtifactOriginWire::RealPublicCapture,
+                content_sha256: digest_of(&format!("bytes.{i}")),
+                terms_sha256: digest_of(&format!("terms.{i}")),
+                quarantine_sha256: digest_of(&format!("quarantine.{i}")),
+                unit_native: "st".into(),
+                suppressed_cells_count: *cells,
+                zero_coerced_suppressions: 0,
+                week1_roster_member: true,
+            })
+            .collect();
+        let compile = |sources: Vec<CompiledSourceRef>, synthetic: bool| {
+            compile_corpus_manifest(CorpusCompileInput {
+                corpus_id: "prop-real".into(),
+                tier: CorpusTier::Mvc0,
+                synthetic,
+                real_only: true,
+                sources,
+                licence_manifest_sha256: digest_of("sources.toml"),
+                grants_digest: digest_of("grants"),
+                notice_bundle_sha256: digest_of("fmt-notice-1"),
+                predicate_set_digest: digest_of("predicates"),
+                calibration_nodes: vec!["a".into()],
+                holdout_nodes: vec!["b".into()],
+                lineage_graph: vec![
+                    node("a", Some("ga"), vec![], true),
+                    node("b", Some("gb"), vec![], true),
+                ],
+                evaluation_purpose: SplitEvaluationPurpose::IndependentPhysicalValidation,
+                compiled_geo_digests: vec![],
+            })
+        };
+        let (admitted, _) = compile(sources.clone(), false).expect("every source is real");
+        prop_assert_eq!(&admitted.sources, &sources);
+
+        let mut other = sources;
+        let one = pick.index(other.len());
+        match change {
+            0 => other[one].origin = ArtifactOriginWire::SyntheticFixture,
+            1 => other[one].origin = ArtifactOriginWire::RealEntityAnalog,
+            2 => other[one].origin = ArtifactOriginWire::OracleLaneTransferred,
+            3 => other[one].zero_coerced_suppressions = zeros,
+            _ => {}
+        }
+        let err = compile(other, change == 4).unwrap_err();
+        let expected = if change == 3 { (FQUARRY_REF_254, 3) } else { (FQUARRY_REF_259, 8) };
+        prop_assert_eq!((err.code.as_str(), err.exit_code), expected);
+        if change < 4 {
+            prop_assert!(err.message.contains(&format!("`source.{one}`")), "{}", err.message);
+        }
+    }
+
     /// Property (e): any single-byte mutation at any offset of any adopted blob, payload or terms, gives REF-267.
     #[test]
     fn prop_single_byte_tamper_always_refuses_267(
