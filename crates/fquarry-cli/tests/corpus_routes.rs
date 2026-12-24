@@ -462,6 +462,9 @@ fn data_catalog_dialect_list_and_quarantine_controls_plus_defect7_planted_negati
     ]));
     assert_eq!(qcew_ref.exit, ExitCode::DomainRefusal);
     assert_eq!(qcew_ref.refusal.as_ref().unwrap().code, "FQUARRY-REF-254");
+    // No manifest exists yet, so the next step cannot be an audit of one.
+    let remedy = &qcew_ref.next_actions[0].argv;
+    assert_eq!(run(&remedy[1..]).exit, ExitCode::Ok);
 
     // With the publisher's own flag column the zeros are absences, and only the ingest worker makes them so.
     fs::write(
@@ -482,6 +485,42 @@ fn data_catalog_dialect_list_and_quarantine_controls_plus_defect7_planted_negati
     ]));
     assert_eq!(flagged.exit, ExitCode::Degraded);
     assert_eq!(flagged.refusal.as_ref().unwrap().code, "FQUARRY-REF-531");
+}
+
+/// A refused build leaves no manifest behind, so the next step that it names has to run without one.
+#[test]
+fn a_refused_corpus_build_names_a_next_step_that_runs() {
+    let dir = scratch_dir("corpus_next_step");
+    let (stage, _) = stage_real_mvc0_inputs(&dir, true, ArtifactOriginWire::SyntheticFixture);
+    let inputs = stage.join("corpus_inputs.json");
+    let staged: Value = serde_json::from_slice(&fs::read(&inputs).unwrap()).unwrap();
+
+    let mut zeros = staged.clone();
+    zeros["sources"][0]["zero_coerced_suppressions"] = json!(1);
+    let mut circular = staged;
+    circular["lineage_graph"][1]["edges"] = json!([
+        {"target": "va.dmm:2025:source_tons", "role": "EstimatorInput"}
+    ]);
+    for (broken, code) in [(zeros, "FQUARRY-REF-254"), (circular, "FQUARRY-REF-270")] {
+        fs::write(&inputs, serde_json::to_vec(&broken).unwrap()).unwrap();
+        let out = dir.join("mvc0.json");
+        let (exit, refused) = run_bin(
+            &[
+                "corpus",
+                "build",
+                "--tier",
+                "mvc-0",
+                "--out",
+                out.to_str().unwrap(),
+                "--json",
+            ],
+            &[("FQUARRY_CORPUS_STAGE_DIR", stage.to_str().unwrap())],
+        );
+        assert_eq!((exit, refused.refusal.unwrap().code.as_str()), (3, code));
+        assert!(!out.exists());
+        let next = &refused.next_actions[0].argv;
+        assert_eq!(run(&next[1..]).exit, ExitCode::Ok, "{next:?}");
+    }
 }
 
 #[test]

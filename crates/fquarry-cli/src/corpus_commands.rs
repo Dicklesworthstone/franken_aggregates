@@ -690,15 +690,7 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
                 "G-DATA-SYNTH",
                 "suppressed_cell_coerced_to_zero",
                 format!("row {rows_in} of `{source_id}` coerces an agency-suppressed cell to 0"),
-                NextAction {
-                    argv: vec![
-                        "fquarry".into(),
-                        "corpus".into(),
-                        "audit".into(),
-                        "--check-absences".into(),
-                    ],
-                    requires: ScopeKind::PublicRead,
-                },
+                read_about("FQUARRY-REF-254"),
             ));
         }
 
@@ -1786,15 +1778,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
                     "source `{}` contains {} zero-coerced suppressed cell(s)",
                     src.source_id, src.zero_coerced_suppressions
                 ),
-                NextAction {
-                    argv: vec![
-                        "fquarry".into(),
-                        "corpus".into(),
-                        "audit".into(),
-                        "--check-absences".into(),
-                    ],
-                    requires: ScopeKind::PublicRead,
-                },
+                read_about("FQUARRY-REF-254"),
             ));
         }
 
@@ -1944,15 +1928,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
                 "G-DATA-CIRC",
                 "circular_or_unproved_lineage",
                 msg,
-                NextAction {
-                    argv: vec![
-                        "fquarry".into(),
-                        "corpus".into(),
-                        "audit".into(),
-                        "--require-noncircular".into(),
-                    ],
-                    requires: ScopeKind::PublicRead,
-                },
+                read_about(code),
             ));
         }
     };
@@ -2648,6 +2624,19 @@ fn quarantine_remedy(file_path: &str, dialect_id: &str, source_id: &str) -> Next
             "--source".into(),
             source_id.to_owned(),
             "--emit-report".into(),
+        ],
+        requires: ScopeKind::PublicRead,
+    }
+}
+
+/// The next step where no manifest exists yet. `corpus audit` runs only with `--manifest`.
+fn read_about(code: &str) -> NextAction {
+    NextAction {
+        argv: vec![
+            "fquarry".into(),
+            "robot-docs".into(),
+            "refusal".into(),
+            code.to_owned(),
         ],
         requires: ScopeKind::PublicRead,
     }

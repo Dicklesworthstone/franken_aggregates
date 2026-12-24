@@ -47,7 +47,12 @@ fn args(file: &Path, dialect: &str, source: &str, worker: Option<&Path>) -> Vec<
 }
 
 fn invoke(args: &[String], cwd: &Path) -> (Vec<u8>, Envelope<Value>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_fquarry"))
+    // The compiled-in path exists only where this test was built, so a script that ships its
+    // programs names the `fquarry` that it means by an absolute path.
+    let program = std::env::var_os("FQUARRY_TEST_BIN")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_fquarry").into());
+    assert!(Path::new(&program).is_absolute());
+    let output = Command::new(program)
         .args(args)
         .current_dir(cwd)
         .output()

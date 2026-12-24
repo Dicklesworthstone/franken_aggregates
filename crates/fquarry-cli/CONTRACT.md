@@ -295,6 +295,8 @@ and `independently_admitted = false` describe its assurance: this does not authe
 capture provenance, rights, the caller-selected executable, or a real-source gate.
 The explicit ignored cross-closure test requires `FQUARRY_INGEST_TEST_BIN` to identify
 a separately built worker on the executor; invoking it without that binary fails.
+`FQUARRY_TEST_BIN` names the `fquarry` that these tests start. Without it they start the one that
+Cargo built beside them.
 
 ## Registry and argv
 
