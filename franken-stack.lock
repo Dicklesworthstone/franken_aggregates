@@ -164,7 +164,7 @@ posture = "Consume"
 closure = "main"
 source_digest = "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362"
 licence_digest = "38b77832131f60bbdb8fcaa5cf5ac43928260ded4fa21b964eb96e1d7cf741e2"
-use_scope = "fquarry-core::registry strict TOML loader (toml =0.8.23; BD-007, plan §35, App. H.1)"
+use_scope = "fquarry-core::registry and ::verbs strict TOML loaders (toml =0.8.23; BD-007, BD-002, plan §35, App. H.1)"
 call_site = "crates/fquarry-core/src/registry.rs"
 targets = []
 
