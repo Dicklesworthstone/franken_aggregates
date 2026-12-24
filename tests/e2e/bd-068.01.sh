@@ -55,14 +55,19 @@ print(json.dumps({"case_id": case, "receipt_id": "none", "inputs_digest": blake3
                   "expected_digest": blake3_hex(jcs(answer))}))
 PY
 )" || exit 5
-  JUDGED=(--input "case=$OUT/$1.json" --detail-json "$detail")
+  JUDGED=(--input "case=$OUT/$1.json" --input "trust-root=$OUT/trust.json" --input "manifest=$OUT/manifest.json"
+    --detail-json "$detail")
 }
 
 "$XTASK" e2e-log begin --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" >"$OUT/begin.json" || exit 8
 step verifier-key 0 - -- "$XTASK" verify-bundle keygen --key "$OUT/verifier.key"
-PUBLIC_KEY="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["public_key_hex"])' \
+BD068_VERIFIER_KEY="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["public_key_hex"])' \
   "$OUT/verifier-key.out")"
-step register-synthetic-roster 0 - --output "roster=$OUT/roster.json" -- "${MILESTONE[@]}" roster "$OUT" "$PUBLIC_KEY"
+export BD068_VERIFIER_KEY BD068_TRUST_ROOT="$OUT/trust.json" BD068_SOURCE_TREE="$OUT/tree" \
+  BD068_MANIFEST="$OUT/manifest.json" BD025_VERIFIER_KEY="$BD068_VERIFIER_KEY" BD025_SOURCE_TREE="$OUT/tree" \
+  BD025_MANIFEST="$OUT/manifest.json"
+step register-synthetic-roster 0 - --output "trust-root=$OUT/trust.json" --output "manifest=$OUT/manifest.json" \
+  --output "roster=$OUT/roster.json" -- "${MILESTONE[@]}" roster "$OUT"
 step produce-three-receipts 0 - --output "receipts=$OUT/collect.json" --output "expected=$OUT/expected.json" \
   -- "${MILESTONE[@]}" receipts "$OUT" "$OUT/verifier.key"
 
@@ -72,7 +77,8 @@ step collect-three-stage-exit-0 0 - "${JUDGED[@]}" --output "receipt=$OUT/collec
   bash tests/e2e/bd-068.sh
 step sign-collection-receipt 0 - --output "receipt=$OUT/collection.signed.json" -- "$XTASK" sign-collection-receipt \
   --key "$OUT/verifier.key" --input "$OUT/collection.json" --out "$OUT/collection.signed.json" --json
-step prepare-assembly 0 - --output "assembly=$OUT/assemble.json" -- "${MILESTONE[@]}" assembly "$OUT"
+step prepare-assembly 0 - --output "assembly=$OUT/assemble.json" -- "${MILESTONE[@]}" assembly "$OUT" \
+  "$OUT/verifier.key"
 judged assemble "$OUT/expected-assembly.json"
 step assemble-milestone-exit-0 0 - "${JUDGED[@]}" --output "receipt=$OUT/milestone.json" \
   -- env "BD025_ASSEMBLE_INPUT=$OUT/assemble.json" "BD025_MILESTONE_RECEIPT_OUT=$OUT/milestone.json" \

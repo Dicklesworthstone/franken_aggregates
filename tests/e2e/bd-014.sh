@@ -30,7 +30,7 @@ PLANTED = {
     "neg-removed-stage-design": ("uncovered_keys", "GATE-SCOPE-01"),
     "neg-script-digest-mismatch": ("script_digest_mismatches", "GATE-FCST-03"),
     "neg-missing-roster": ("invalid_designs", "cannot read roster `crates/xtask/tests/fixtures/bd067_absent.json`"),
-    "neg-unknown-control": ("invalid_designs", "no step of the roster: verify-absent-step"),
+    "neg-unknown-control": ("invalid_designs", "no step of the roster: neg-absent-stage"),
     "neg-later-stage-without-producer": ("invalid_designs", "requires both producer and design_milestone"),
     "neg-later-stage-without-milestone": ("invalid_designs", "requires both producer and design_milestone"),
 }

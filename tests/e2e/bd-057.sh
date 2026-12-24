@@ -141,8 +141,8 @@ run() {
     /usr/bin/bash "$dir/tree/tests/e2e/bd-057.sh" clean
 }
 
-build() { # no debug information, because the verifier reads no program over 64 MiB
-  (cd "$CLEAN_DIR/tree" && CARGO_HOME="$CLEAN_RUN/cargo-home" CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked \
+build() {
+  (cd "$CLEAN_DIR/tree" && CARGO_HOME="$CLEAN_RUN/cargo-home" cargo build --locked \
     --offline --target-dir "$CLEAN_RUN/target" -p xtask -p fquarry-verify --bins "${CASES[@]/#/--example=}")
 }
 

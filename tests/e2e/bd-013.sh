@@ -20,6 +20,11 @@
 #   `single_os_user_local_pass_self_verified` (AC 9 remains pending a two-user runner;
 #   single-user runs never claim cross-UID custody).
 #
+# The stage is the committed `gate-verify-01/stage.json`, completed with the runner of the build under test, and the
+# bundle names that build: `$BATTERY_COMMIT`, `$BATTERY_TREE` (an export of it) and `$BATTERY_MANIFEST` as in
+# lib/battery.sh (default: an export of HEAD, measured here). `$BD013_STAGE_RECEIPT` names a new file in a folder of the
+# verifier, who writes the unsigned stage receipt for BD-068 there.
+#
 # The last step needs Linux with `bwrap` and `strace`: it reruns the gate with no network and nothing
 # writable. `$BD013_OUT_DIR` keeps the step log, what each step printed, and what a second verifier run
 # needs: the positive bundle and the trust root.
@@ -119,14 +124,10 @@ CUSTODY_MODE="single_os_user_local_pass_self_verified"
 [[ "$PRODUCER_OS_USER" == "$CURRENT_USER" ]] ||
   provision_fail 7 "run this script as ${PRODUCER_OS_USER}; ${CURRENT_USER} would build the bundles"
 if [[ "$PRODUCER_OS_USER" != "$VERIFIER_OS_USER" ]]; then
-  if sudo -n -u "$VERIFIER_OS_USER" true 2>/dev/null; then
-    TWO_USER_MODE="true"
-    CUSTODY_MODE="two_os_user_separated_custody"
-  else
-    echo "BD-013 WARNING: distinct FQUARRY_PRODUCER_USER/FQUARRY_VERIFIER_USER set, but non-interactive sudo unavailable; running honestly in single-user local mode." >&2
-    PRODUCER_OS_USER="$CURRENT_USER"
-    VERIFIER_OS_USER="$CURRENT_USER"
-  fi
+  sudo -n -u "$VERIFIER_OS_USER" true ||
+    provision_fail 7 "${CURRENT_USER} may not run commands as ${VERIFIER_OS_USER} without a password"
+  TWO_USER_MODE="true"
+  CUSTODY_MODE="two_os_user_separated_custody"
 fi
 
 # Run a command as the verifier OS user (two-user mode) or as the current user.
@@ -194,75 +195,43 @@ INPUTS_DIGEST="$(field "$KNOWN_ANSWERS" input digest)" ||
 step build 0 --detail-json "$(detail "$CURRENT_USER" bundle_id none verdict none receipt_id none)" \
   -- sha256sum "$XTASK_BIN_PATH" "$VERIFY_BIN" || provision_fail 5 "cannot read the two programs"
 
-# Step 2: independently generate trust root + signed bundles + signed witnesses in Python
-# (pure RFC 8032 Ed25519 + b3sum/pure-Python BLAKE3-256 + RFC 8785 JCS; zero SHA-256 fallback).
+# The build under test, under the names of lib/battery.sh: its commit, an export of it and its measured manifest.
+if [[ -n "${BATTERY_COMMIT:-}" ]]; then
+  [[ -n "${BATTERY_TREE:-}" ]] || provision_fail 5 "BATTERY_COMMIT needs BATTERY_TREE"
+  COMMIT="$BATTERY_COMMIT" TREE="$BATTERY_TREE"
+else
+  COMMIT="$(git rev-parse HEAD)" || provision_fail 5 "no repository here: set BATTERY_COMMIT and BATTERY_TREE"
+  TREE="${WORKDIR}/tree"
+  mkdir "$TREE" || provision_fail 5 "cannot create ${TREE}"
+  git archive "$COMMIT" | tar -x -C "$TREE" || provision_fail 5 "cannot export ${COMMIT}"
+fi
+MANIFEST="${BATTERY_MANIFEST:-${OUT_ROOT}/manifest.json}"
+[[ -n "${BATTERY_MANIFEST:-}" ]] ||
+  "$XTASK_BIN_PATH" check-allowlist --runner-kind rch --runner-host "$(hostname)" --manifest-out "$MANIFEST" \
+    >"${OUT_ROOT}/check-allowlist.out" || provision_fail 5 "no build manifest; see ${OUT_ROOT}/check-allowlist.out"
+VERIFY_DIGEST="$("$XTASK_BIN_PATH" check-rider blake3 --file "$VERIFY_BIN")" ||
+  provision_fail 5 "cannot digest ${VERIFY_BIN}"
+
+# The registered stage, and the same answers worked out again without product code.
+GATE="${REPO_ROOT}/crates/fquarry-verify/fixtures/known_answers/gate-verify-01"
+DERIVE=(python3 -I crates/fquarry-verify/fixtures/known_answers/derive_stages.py)
+"${DERIVE[@]}" check gate-verify-01 >/dev/null || exit 8
+"${DERIVE[@]}" oracle gate-verify-01 >"${OUT_ROOT}/oracle.out" || exit 8
+
+# The principals are the OS users. One user alone plays both parts under two names, and its verdict is a self-check.
+PRODUCER="local-producer" VERIFIER="local-verifier"
+[[ "$TWO_USER_MODE" != "true" ]] || PRODUCER="$PRODUCER_OS_USER" VERIFIER="$VERIFIER_OS_USER"
+
+# Step 2: the producer runs the toy gate and signs its bundle, and each control's bundle; the trust root is staged for
+# the verifier. All of it in Python without product code: RFC 8032 Ed25519, BLAKE3 and RFC 8785 JCS. The witness key
+# belongs to the same process, so the witness shows the format and is nobody else's testimony.
 GEN_SCRIPT="${WORKDIR}/gen_fixtures.py"
 cat >"$GEN_SCRIPT" <<'PY' || provision_fail 5 "cannot write fixture generator ${GEN_SCRIPT}"
-import hashlib, json, os, struct, subprocess, sys
+import hashlib, json, os, struct, sys, time
 
-def blake3_hex(data: bytes) -> str:
-    try:
-        p = subprocess.run(["b3sum", "--no-names"], input=data, capture_output=True, check=True)
-        return p.stdout.decode("utf-8").strip()
-    except FileNotFoundError:
-        pass
-    IV = [
-        0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
-        0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
-    ]
-    MSG_PERM = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
-    CHUNK_START, CHUNK_END, PARENT, ROOT = 1, 2, 4, 8
-    def rotr(x, n): return ((x >> n) | ((x << (32 - n)) & 0xFFFFFFFF)) & 0xFFFFFFFF
-    def g(s, a, b, c, d, mx, my):
-        s[a] = (s[a] + s[b] + mx) & 0xFFFFFFFF; s[d] = rotr(s[d] ^ s[a], 16)
-        s[c] = (s[c] + s[d]) & 0xFFFFFFFF; s[b] = rotr(s[b] ^ s[c], 12)
-        s[a] = (s[a] + s[b] + my) & 0xFFFFFFFF; s[d] = rotr(s[d] ^ s[a], 8)
-        s[c] = (s[c] + s[d]) & 0xFFFFFFFF; s[b] = rotr(s[b] ^ s[c], 7)
-    def compress(cv, bw, counter, blen, flags):
-        s = list(cv) + IV[:4] + [counter & 0xFFFFFFFF, (counter >> 32) & 0xFFFFFFFF, blen, flags]
-        m = list(bw)
-        for r in range(7):
-            g(s,0,4,8,12,m[0],m[1]); g(s,1,5,9,13,m[2],m[3])
-            g(s,2,6,10,14,m[4],m[5]); g(s,3,7,11,15,m[6],m[7])
-            g(s,0,5,10,15,m[8],m[9]); g(s,1,6,11,12,m[10],m[11])
-            g(s,2,7,8,13,m[12],m[13]); g(s,3,4,9,14,m[14],m[15])
-            if r < 6: m = [m[i] for i in MSG_PERM]
-        for i in range(8):
-            s[i] ^= s[i + 8]; s[i + 8] ^= cv[i]
-        return s
-    def words(blk): return list(struct.unpack("<16I", blk + b"\x00" * (64 - len(blk))))
-    def chunk_out(chunk, counter):
-        cv = list(IV)
-        if not chunk: return (cv, [0]*16, counter, 0, CHUNK_START | CHUNK_END)
-        off = 0
-        while off < len(chunk):
-            blk = chunk[off:off+64]
-            flags = (CHUNK_START if off == 0 else 0) | (CHUNK_END if off + 64 >= len(chunk) else 0)
-            bw = words(blk)
-            if off + 64 >= len(chunk): return (cv, bw, counter, len(blk), flags)
-            cv = compress(cv, bw, counter, len(blk), flags)[:8]
-            off += 64
-    def parent_out(l, r): return (list(IV), list(l) + list(r), 0, 64, PARENT)
-    def out_cv(o): return compress(*o)[:8]
-    if len(data) <= 1024:
-        o = chunk_out(data, 0)
-        rw = compress(o[0], o[1], o[2], o[3], o[4] | ROOT)[:8]
-        return b"".join(struct.pack("<I", w) for w in rw).hex()
-    stack = []
-    total_chunks = (len(data) + 1023) // 1024
-    for idx in range(total_chunks):
-        chunk = data[idx*1024:(idx+1)*1024]
-        if idx == total_chunks - 1:
-            o = chunk_out(chunk, idx)
-            while stack: o = parent_out(stack.pop(), out_cv(o))
-            rw = compress(o[0], o[1], o[2], o[3], o[4] | ROOT)[:8]
-            return b"".join(struct.pack("<I", w) for w in rw).hex()
-        cv = out_cv(chunk_out(chunk, idx))
-        cnt = idx + 1
-        while (cnt & 1) == 0:
-            cv = out_cv(parent_out(stack.pop(), cv))
-            cnt >>= 1
-        stack.append(cv)
+sys.dont_write_bytecode = True
+sys.path.append("tests/e2e/lib")
+from b3sum import blake3_hex
 
 # Pure-Python RFC 8032 Ed25519
 Q = 2**255 - 19
@@ -312,121 +281,57 @@ def preimage(tag: bytes, schema: str, purpose: str, body: dict) -> bytes:
     payload = {"codec": "rfc8785-jcs-v1", "schema": schema, "purpose": purpose, "body": body}
     return struct.pack(">Q", len(tag)) + tag + jcs(payload)
 
-known_answers_path = sys.argv[1]
-bundles_dir = sys.argv[2]
-staging_trust_dir = sys.argv[3]
-two_user = sys.argv[4] == "true"
+(known_answers, toy_input, stage_file, manifest_file, oracle_file, commit, program_digest, producer, verifier,
+ bundles_dir, staging_trust_dir, kept_in) = sys.argv[1:]
 
-with open(known_answers_path, "r", encoding="utf-8") as f:
-    ka = json.load(f)
+def read_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
-producer_seed = bytes([0x51] * 32)
-witness_seed = bytes([0x62] * 32)
-authority_seed = bytes([0x73] * 32)
-rogue_seed = bytes([0x99] * 32)
-
+ka, given, manifest = read_json(known_answers), read_json(toy_input), read_json(manifest_file)
+with open(oracle_file, "rb") as f:
+    derivation = blake3_hex(f.read())
+producer_seed, witness_seed, rogue_seed = (os.urandom(32) for _ in range(3))
 producer_pk_hex, _ = ed25519_sign(producer_seed, b"")
 witness_pk_hex, _ = ed25519_sign(witness_seed, b"")
-authority_pk_hex, _ = ed25519_sign(authority_seed, b"")
 
-toolchain = {"channel": "stable", "digest": blake3_hex(b"rust-toolchain:stable:m0")}
-manifest = {
-    "source_tree": blake3_hex(b"bd013-e2e-clean-tree"),
-    "generated_sources": [],
-    "allowlisted_env": [["CARGO_TERM_COLOR", "never"]],
-    "build_scripts_and_proc_macros": [],
-    "toolchain": toolchain,
-    "lock_checksums": blake3_hex(b"Cargo.lock:m0"),
-    "feature_union": blake3_hex(b"features:default"),
-    "runner": {
-        "kind": "RchWorker",
-        "host": "rch-worker-01.local",
-        "toolchain": toolchain,
-        "clean_input_manifest": None,
-    },
+# The build is the measured one, and the stage is the committed one with the runner of that build.
+runner = manifest["runner"]
+toolchain = runner["toolchain"]
+runner_receipt = {**runner, "clean_input_manifest": blake3_hex(jcs(manifest))}
+stage = {
+    **read_json(stage_file)["registration"],
+    "allowed_runner_hosts": [runner["host"]],
+    "allowed_runner_kinds": [runner["kind"]],
+    "runner_digest": blake3_hex(jcs({key: runner[key] for key in ("host", "kind", "toolchain")})),
 }
-manifest_digest = blake3_hex(jcs(manifest))
-runner_receipt = {
-    "kind": "RchWorker",
-    "host": "rch-worker-01.local",
-    "toolchain": toolchain,
-    "clean_input_manifest": manifest_digest,
-}
-runner_id_digest = blake3_hex(jcs({
-    "host": runner_receipt["host"],
-    "kind": runner_receipt["kind"],
-    "toolchain": runner_receipt["toolchain"],
-}))
-
-steps_names = [
-    "toy_step_01_prepare_inputs",
-    "toy_step_02_exact_balance",
-    "toy_step_03_seal_summary",
-]
-roster = {
-    "schema": "fquarry.step_roster.v1",
-    "roster_id": ka["roster_id"],
-    "steps": [
-        {"step": s, "world": "Replay", "required_detail_fields": ["cut"]}
-        for s in steps_names
-    ],
-}
-assert blake3_hex(jcs(roster)) == ka["roster_digest"], "roster_digest mismatch"
-
-expected_steps = [
-    {"step": s, "expected_cut": ka["cut"], "expected_world": "Replay", "expected_exit_code": None}
-    for s in steps_names
-]
-
-stage_body = {
-    "gate": ka["gate_id"],
-    "scope": "bd-013-e2e-toy-gate",
-    "determinism_class": "BitwisePortable",
-    "operating_characteristic": {
-        "Deterministic": {
-            "expected_roster": ka["roster_digest"],
-            "mutated_controls": ka["mutated_controls_digest"],
-        }
-    },
-    "expected_roster": roster,
-    "expected_steps": expected_steps,
-    "terminal_position": "3",
-    "comparison_rule": {"kind": "exact_digest"},
-    "runner_digest": runner_id_digest,
-    "allowed_runner_kinds": ["RchWorker"],
-    "allowed_runner_hosts": ["rch-worker-01.local"],
-    "allowed_args": [
-        {"flag": "--mode", "allowed_values": ["deterministic"]},
-        {"flag": "--cut", "allowed_values": [ka["cut"]]},
-    ],
-    "allowed_oracles": ["b3sum-1.8.7-cli"],
-    "allowed_observations": [],
-    "registered_entrypoint": {"kind": "builtin_toy_gate_v1"},
-    "expected_outputs": ka["expected_outputs"],
-    "require_custody": True,
-    "require_recomputation": True,
-    "require_implementation": True,
-    "require_empirical_measurement": False,
-    "max_support_level": "external_deterministic_control",
-}
-stage_digest = blake3_hex(jcs(stage_body))
-stage = dict(stage_body)
+stage_digest = blake3_hex(jcs(stage))
 stage["registered_stage"] = stage_digest
+steps_names = [step["step"] for step in stage["expected_steps"]]
 
-def build_trust_root(verifier_principal: str, sign_ext: bool):
-    root = {
+# The producer's run of the toy gate. What each step answers is not compared with anything here: the verifier does that.
+moved = {key: given[key] for key in ("opening_dry_st", "shipped_dry_st")}
+closing = {"closing_dry_st": str(int(given["opening_dry_st"]) - int(given["shipped_dry_st"]))}
+performed = {}
+for name, fields in {
+    "toy_step_01_prepare_inputs": {"input_count": "1"},
+    "toy_step_02_exact_balance": {**moved, **closing},
+    "toy_step_03_seal_summary": {**closing, "steps_verified": str(len(steps_names))},
+}.items():
+    began = time.perf_counter_ns()
+    answer = blake3_hex(jcs({"cut": given["cut"], "stage": name, "synthetic": given["synthetic"], **fields}))
+    performed[name] = answer, str((time.perf_counter_ns() - began) // 1_000_000)
+window_start = time.time_ns()
+
+def build_trust_root(verifier_principal: str):
+    return {
         "schema": "fquarry.trust_root.v1",
         "trust_root_id": "bd-013-e2e-trust-root",
         "verifier_principal": verifier_principal,
-        "external_provenance": {
-            "authority": "owner-two-user-runner",
-            "key_ceremony_digest": blake3_hex(b"bd013-ceremony"),
-            "issued_at_utc": "2026-11-30T00:00:00Z",
-            "root_signature": None,
-        } if sign_ext else None,
+        "external_provenance": None,
         "trusted_principals": [
             {
-                "principal": "fquarry-producer-e2e",
+                "principal": producer,
                 "key_id": "producer-e2e-key-1",
                 "algorithm": "ed25519",
                 "public_key_hex": producer_pk_hex,
@@ -442,36 +347,14 @@ def build_trust_root(verifier_principal: str, sign_ext: bool):
         ],
         "stages": [stage],
     }
-    if sign_ext:
-        ext = root["external_provenance"]
-        body = {
-            "external_authority": ext["authority"],
-            "external_issued_at_utc": ext["issued_at_utc"],
-            "external_key_ceremony_digest": ext["key_ceremony_digest"],
-            "schema": root["schema"],
-            "stages": root["stages"],
-            "trust_root_id": root["trust_root_id"],
-            "trusted_principals": root["trusted_principals"],
-            "trusted_witness_keys": root["trusted_witness_keys"],
-            "verifier_principal": root["verifier_principal"],
-        }
-        pre = preimage(b"fquarry.verify.trust_root.sig.v1", "fquarry.trust_root.v1", "trust_root_external_provenance_v1", body)
-        _, sig_hex = ed25519_sign(authority_seed, pre)
-        ext["root_signature"] = {
-            "algorithm": "ed25519",
-            "key_id": "authority-e2e-key-1",
-            "signature_hex": sig_hex,
-        }
-    return root
 
-trust_root_bytes = jcs(build_trust_root("fquarry-verifier-e2e", two_user))
+trust_root_bytes = jcs(build_trust_root(verifier))
 trust_root_digest = blake3_hex(trust_root_bytes)
 with open(os.path.join(staging_trust_dir, "trust_root.json"), "wb") as f:
     f.write(trust_root_bytes)
 
-same_principal_root_bytes = jcs(build_trust_root("fquarry-producer-e2e", False))
 with open(os.path.join(staging_trust_dir, "trust_root_same_principal.json"), "wb") as f:
-    f.write(same_principal_root_bytes)
+    f.write(jcs(build_trust_root(producer)))
 
 def sign_witness(witness: dict, seed=witness_seed, key_id="witness-e2e-key-1"):
     payload = {k: v for k, v in witness.items() if k != "signature"}
@@ -487,18 +370,18 @@ def sign_witness(witness: dict, seed=witness_seed, key_id="witness-e2e-key-1"):
 def chain_steps(pairs):
     prev = ka["genesis_prev_toy_run_001"]
     out = []
-    out_by_name = {o["name"]: o["digest"] for o in ka["expected_outputs"]}
     for idx, (step_name, cut) in enumerate(pairs):
+        answer, took_ms = performed.get(step_name, (None, "0"))
         rec = {
             "run_id": ka["run_id"],
             "step": step_name,
             "world": "Replay",
             "command": f"toy-gate-v1 --step {step_name}",
-            "argv_digest": blake3_hex(step_name.encode("utf-8")),
+            "argv_digest": blake3_hex(jcs(["toy-gate-v1", "--step", step_name])),
             "exit_code": 0,
             "refusal_code": None,
-            "duration_ms": "1",
-            "output_digests": ({step_name: out_by_name[step_name]} if step_name in out_by_name else {}),
+            "duration_ms": took_ms,
+            "output_digests": {step_name: answer} if answer else {},
             "detail": {"cut": cut},
             "seq": str(idx),
             "prev": prev,
@@ -538,9 +421,9 @@ def base_bundle():
     witness = {
         "schema": "fquarry.coverage_witness.v2",
         "expected_roster_digest": ka["roster_digest"],
-        "window_start": "1700000000000000000",
-        "window_end": "1700000060000000000",
-        "observed_at": "1700000030000000000",
+        "window_start": str(window_start),
+        "window_end": str(window_start + 3_600_000_000_000),
+        "observed_at": str(time.time_ns()),
         "terminal_position": "3",
         "information_target": "3",
         "information_observed": "3",
@@ -562,8 +445,8 @@ def base_bundle():
             "components": [
                 {
                     "name": "fquarry-verify",
-                    "commit": "0123456789abcdef0123456789abcdef01234567",
-                    "binary_digest": blake3_hex(b"fquarry-verify-e2e"),
+                    "commit": commit,
+                    "binary_digest": program_digest,
                 }
             ],
             "unpinned": False,
@@ -572,16 +455,17 @@ def base_bundle():
         # into the shared known answers and so into every bundle generated after it.
         "inputs": [json.loads(json.dumps(ka["input"]))],
         "steps": steps,
-        "outputs": json.loads(json.dumps(ka["expected_outputs"])),
-        "producer": "fquarry-producer-e2e",
+        "outputs": [{"name": name, "digest": answer} for name, (answer, _) in performed.items()],
+        "producer": producer,
         "independence": [
-            {"Custody": {"principal": "fquarry-producer-e2e", "storage": "file:///spool/e2e/bundle.json"}},
+            {"Custody": {"principal": producer, "storage": f"file://{kept_in}/positive.json"}},
             {"Recomputation": {"pinned_inputs": ka["pinned_inputs_vec_digest"]}},
-            {"Implementation": {"oracle": "b3sum-1.8.7-cli", "derivation": ka["oracle_derivation_digest"]}},
+            {"Implementation": {"oracle": stage["allowed_oracles"][0], "derivation": derivation}},
         ],
         "runner": dict(runner_receipt),
         "clean_build_manifest": json.loads(json.dumps(manifest)),
-        "declared_support": "external_deterministic_control" if two_user else "local_deterministic_control",
+        # Nobody outside this run vouches for the trust root, so the verdict stays local in scope (OPEN-SURF-13).
+        "declared_support": "local_deterministic_control",
         "argv": ["--mode", "deterministic", "--cut", ka["cut"]],
         "signature": {"algorithm": "ed25519", "key_id": "producer-e2e-key-1", "signature_hex": "0" * 128},
     }
@@ -666,18 +550,19 @@ b = base_bundle()
 b["steps"][2]["prev"] = blake3_hex(b"broken-link")
 write_bundle("steplog_broken_hash", b)
 
-print(json.dumps({"bundle_id": pos_id, "trust_root_digest": trust_root_digest, "authority_key": authority_pk_hex}))
+print(json.dumps({"bundle_id": pos_id, "trust_root_digest": trust_root_digest}))
 PY
 
 STAGING_TRUST_DIR="${WORKDIR}/trust_staging"
 mkdir -p "$STAGING_TRUST_DIR" || provision_fail 5 "cannot create ${STAGING_TRUST_DIR}"
 chmod 0755 "$STAGING_TRUST_DIR" || provision_fail 5 "cannot chmod ${STAGING_TRUST_DIR}"
 step build-toy-bundle 0 --detail-json "$(detail "$PRODUCER_OS_USER" verdict none receipt_id none)" \
-  --detail-from-stdout bundle_id --input "known_answers=${KNOWN_ANSWERS}" \
+  --detail-from-stdout bundle_id --input "known_answers=${KNOWN_ANSWERS}" --input "toy_input=${GATE}/toy_fixture_input.json" \
+  --input "stage=${GATE}/stage.json" --input "manifest=${MANIFEST}" --input "oracle=${OUT_ROOT}/oracle.out" \
   --output "positive=${BUNDLES_DIR}/positive.json" --output "trust_root=${STAGING_TRUST_DIR}/trust_root.json" \
-  -- python3 -I "$GEN_SCRIPT" "$KNOWN_ANSWERS" "$BUNDLES_DIR" "$STAGING_TRUST_DIR" "$TWO_USER_MODE" ||
-  provision_fail 5 "fixture generation (${GEN_SCRIPT}) failed; see its stderr above"
-AUTHORITY_PK_HEX="$(field "${OUT_ROOT}/build-toy-bundle.out" authority_key)"
+  -- python3 -I "$GEN_SCRIPT" "$KNOWN_ANSWERS" "${GATE}/toy_fixture_input.json" "${GATE}/stage.json" "$MANIFEST" \
+  "${OUT_ROOT}/oracle.out" "$COMMIT" "$VERIFY_DIGEST" "$PRODUCER" "$VERIFIER" "$BUNDLES_DIR" "$STAGING_TRUST_DIR" \
+  "$OUT_ROOT" || provision_fail 5 "fixture generation (${GEN_SCRIPT}) failed; see its stderr above"
 
 TRUST_ROOT="${VERIFIER_DIR}/trust_root.json"
 TRUST_ROOT_SAME="${VERIFIER_DIR}/trust_root_same_principal.json"
@@ -737,9 +622,8 @@ control() {
   }
 }
 
-AUTHORITY=()
-[[ "$TWO_USER_MODE" != "true" ]] || AUTHORITY=(--authority-key "$AUTHORITY_PK_HEX")
-control verify-positive 0 - Pass - "${BUNDLES_DIR}/positive.json" --trust "$TRUST_ROOT" "${AUTHORITY[@]}" --json
+control verify-positive 0 - Pass - "${BUNDLES_DIR}/positive.json" --trust "$TRUST_ROOT" --source-tree "$TREE" \
+  ${BD013_STAGE_RECEIPT:+--stage-receipt "$BD013_STAGE_RECEIPT"} --json
 # judged NAME EXIT REFUSAL|- VERDICT KIND|- FILE: a control under the good trust root.
 judged() {
   control "$1" "$2" "$3" "$4" "$5" "${BUNDLES_DIR}/$6.json" --trust "$TRUST_ROOT"
@@ -803,8 +687,7 @@ OFFLINE=(bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc env -i)
 OFFLINE_TRACE="${OUT_ROOT}/verify-offline-readonly.err"
 SANDBOX=("${OFFLINE[@]}" strace -f -qq
   -e trace='%network,openat,?open,?openat2,?creat,truncate,ftruncate,/^(rename|link|unlink|symlink|mkdir|mknod)')
-control verify-offline-readonly 0 - Pass - "${RO_BUNDLE_DIR}/positive.json" --trust "${RO_TRUST_DIR}/trust_root.json" \
-  "${AUTHORITY[@]}"
+control verify-offline-readonly 0 - Pass - "${RO_BUNDLE_DIR}/positive.json" --trust "${RO_TRUST_DIR}/trust_root.json"
 
 if grep -E '^(\[pid +[0-9]+\] )?([a-z]*(socket|connect|send|recv|bind|listen|accept|rename|link|mkdir|mknod|truncate|creat)[a-z0-9]*\(|open.*O_(WRONLY|RDWR|CREAT|TRUNC|APPEND))' \
   "$OFFLINE_TRACE" >&2; then

@@ -11,7 +11,8 @@
 #
 # The bundle step runs the registered steps again in a log of their own, because a bundle holds those steps and nothing
 # else. Then each principal does its part with its own key: the producer drafts and seals, the witness signs what it
-# read in the log, and the verifier writes the trust root.
+# read in the log, and the verifier writes the trust root. For the bundle that passes, the verifier also writes
+# $OUT/verifier/stage-receipt.json, unsigned: what `fquarry-verify collect` takes once the verifier's key signed it.
 #
 # For a gate whose entry point is `external_binary`, the verifier reruns the case program itself. The cases then get the
 # exported commit and the measured runner instead of a fixture folder, and $OUT/stage.json adds these and the program's
@@ -302,14 +303,18 @@ step bundle 0 - --stdout-file "$OUT/bundle.out" --stderr-file "$OUT/bundle.err" 
 
 AS_VERIFIER=()
 [[ -z "$VERIFIER" ]] || AS_VERIFIER=(sudo -n -u "$VERIFIER" --)
-judge() { # BUNDLE: the verifier's command, one word per line
+judge() { # BUNDLE [OPTION...]: the verifier's command, one word per line
+  local bundle="$1"
+  shift
   printf '%s\n' ${AS_VERIFIER[@]+"${AS_VERIFIER[@]}"} env -i "$VERIFY" bundle --trust "$OUT/verifier/trust.json" \
-    --source-tree "$TREE" --json "$OUT/producer/$1"
+    --source-tree "$TREE" "$@" --json "$OUT/producer/$bundle"
 }
+RECEIPT="$OUT/verifier/stage-receipt.json"
 COMMAND=()
-while IFS= read -r word; do COMMAND+=("$word"); done < <(judge bundle.json)
-step verify 0 - --input "bundle=$OUT/producer/bundle.json" --stdout-file "$OUT/verify.out" \
-  --stderr-file "$OUT/verify.err" --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun \
+while IFS= read -r word; do COMMAND+=("$word"); done < <(judge bundle.json --stage-receipt "$RECEIPT")
+step verify 0 - --input "bundle=$OUT/producer/bundle.json" --output "stage-receipt=$RECEIPT" \
+  --stdout-file "$OUT/verify.out" --stderr-file "$OUT/verify.err" \
+  --detail-from-stdout receipt_id=/data/verdict/Pass/independent_rerun \
   --detail-from-stdout disposition=/data/verdict -- "${COMMAND[@]}"
 for change in omit reorder duplicate alter $(cut -f1 "$OUT/altered"); do
   case "$change" in

@@ -12,8 +12,26 @@
 #   cargo build -p fquarry-runtime --bin fquarry-test-worker                (BD011_WORKER_BIN)
 #   cargo build --release -p fquarry-runtime --example intake_schedules     (BD011_LAB_BIN)
 # Exit 0: every step matched. 8: a step differed. 5: the script could not start.
+#
+# `bd-011.sh stage` is the run that earns the receipt of this bead's INT-AS-001 stage. The cases are in
+# crates/xtask/examples/worker_case.rs, their inputs in int-as-001-worker/cases.toml and their answers in its
+# stage.json. tests/e2e/lib/battery.sh runs them, has the verifier rerun them, and describes the variables that choose
+# the programs, the commit and the OS users. BD011_LAB_BIN has to be the release build: a case has ten seconds.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+case "${1:-}" in
+  "") ;;
+  stage)
+    export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-011-$(date -u +%Y%m%dT%H%M%SZ)}"
+    BIN_DIR="${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-target}/debug}"
+    BATTERY_PINS="$(bash tests/e2e/lib/ship.sh "fquarry=$BIN_DIR/fquarry" \
+      "fquarry-test-worker=$BIN_DIR/fquarry-test-worker" \
+      "intake-schedules=${BD011_LAB_BIN:-$BIN_DIR/../release/examples/intake_schedules}")"
+    export BATTERY_PINS
+    exec bash tests/e2e/lib/battery.sh run int-as-001-worker worker_case
+    ;;
+  *) echo "usage: bd-011.sh [stage]" >&2; exit 2 ;;
+esac
 TARGET_DIR="$(cd "${CARGO_TARGET_DIR:-target}" 2>/dev/null && pwd || true)"
 XTASK="${BD011_XTASK_BIN:-$TARGET_DIR/debug/xtask}"
 FQUARRY="${BD011_FQUARRY_BIN:-$TARGET_DIR/debug/fquarry}"

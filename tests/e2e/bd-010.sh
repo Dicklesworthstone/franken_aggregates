@@ -11,8 +11,27 @@
 #   cargo build -p xtask -p fquarry-cli                                     (BD010_XTASK_BIN, BD010_FQUARRY_BIN)
 #   cargo build --release -p fquarry-runtime --example intake_schedules     (BD010_LAB_BIN)
 # Exit 0: every step matched. 8: a step differed. 5: the script could not start.
+#
+# `bd-010.sh stage` is the run that earns the receipt of this bead's INT-AS-001 stage. The cases are in
+# crates/xtask/examples/intake_case.rs, their inputs in int-as-001-intake/cases.toml and their answers in its
+# stage.json. tests/e2e/lib/battery.sh runs them, has the verifier rerun them, and describes the variables that choose
+# the programs, the commit and the OS users. All programs have to be release builds: the verifier admits 64 MiB. The
+# records hold the target graph and the witness's receipt id, which tell the runs on the two targets apart.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+case "${1:-}" in
+  "") ;;
+  stage)
+    export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-010-$(date -u +%Y%m%dT%H%M%SZ)}"
+    export BATTERY_CASE_DETAILS="witness=/report/witness"
+    BIN_DIR="${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-target}/release}"
+    export BATTERY_BIN_DIR="$BIN_DIR"
+    BATTERY_PINS="$(bash tests/e2e/lib/ship.sh "fquarry=$BIN_DIR/fquarry" "xtask=$BIN_DIR/xtask")"
+    export BATTERY_PINS
+    exec bash tests/e2e/lib/battery.sh run int-as-001-intake intake_case
+    ;;
+  *) echo "usage: bd-010.sh [stage]" >&2; exit 2 ;;
+esac
 TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 XTASK="${BD010_XTASK_BIN:-$TARGET_DIR/debug/xtask}"
 FQUARRY="${BD010_FQUARRY_BIN:-$TARGET_DIR/debug/fquarry}"
