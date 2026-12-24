@@ -18,8 +18,8 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "b7cd24f601e63c5512ca10cfdccb94dfcfae9e2ff6c4446fa2773a35d047b09a",
-        "mutated_controls": "ccb1198088d0d7ebde57958dc9a25eeee2cce04e3e78cf653d54e160e2885a78"
+        "expected_roster": "b6c702f0e284cfffef796321fad9faf5c2d65a5fd5e77377a601e6529be1b8e2",
+        "mutated_controls": "bf49ac760ecc773246b3488c8906f55ac022712e5067b2affea94c265cd70ffa"
       }
     },
     "expected_roster": {
@@ -112,6 +112,41 @@
         },
         {
           "step": "transferred-stand-in",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "run-chain",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "deleted-day",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "swapped-days",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "wrong-previous-day",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "edited-receipt-of-a-day",
           "world": "Sim",
           "required_detail_fields": [
             "cut"
@@ -1025,6 +1060,36 @@
         "expected_exit_code": 8
       },
       {
+        "step": "run-chain",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "deleted-day",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "swapped-days",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "wrong-previous-day",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "edited-receipt-of-a-day",
+        "expected_cut": "cut.m0.gate_data_02.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
         "step": "receipt-omitted",
         "expected_cut": "cut.m0.gate_data_02.v1",
         "expected_world": "Sim",
@@ -1733,7 +1798,7 @@
         "expected_exit_code": 0
       }
     ],
-    "terminal_position": "131",
+    "terminal_position": "136",
     "comparison_rule": {
       "kind": "exact_digest"
     },
@@ -1808,6 +1873,26 @@
       {
         "name": "transferred-stand-in",
         "digest": "8f7fdd782ab8bc6c95555c5f74600d8d609443c63b290a744c292343c112f26b"
+      },
+      {
+        "name": "run-chain",
+        "digest": "a84a1241fd650223e5e838c4807b8824ecfaaaa6514c5ccb1e1021ffd4ce6652"
+      },
+      {
+        "name": "deleted-day",
+        "digest": "f1bd54063638dc2715d76a008e91cb22301e01ca930028415be3e46404cb375d"
+      },
+      {
+        "name": "swapped-days",
+        "digest": "edc203e88a1994ab8abf775d77657a69ee7000266b3807e563fc38264fbb435e"
+      },
+      {
+        "name": "wrong-previous-day",
+        "digest": "58cd15b38b84c0d45417427085406a450b97b527d5df756a2b27dfcf4d7c3553"
+      },
+      {
+        "name": "edited-receipt-of-a-day",
+        "digest": "5e6b3ee2064c1d8398d94bc4c3986d439feea23826da348dc0d3f5fa98773abc"
       },
       {
         "name": "receipt-omitted",

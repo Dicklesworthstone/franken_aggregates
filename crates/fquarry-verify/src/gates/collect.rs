@@ -16,7 +16,8 @@ use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
 
 use crate::gates::bundle::{
-    IndependenceClaim, RunnerKind, VERIFY_BUDGET, VerifyBundle, decode_fixed_hex,
+    CleanBuildManifest, IndependenceClaim, RunnerKind, VERIFY_BUDGET, VerifyBundle,
+    decode_fixed_hex,
 };
 use crate::gates::stage_design::{StageDesignEntry, StageDesignKind, parse_stage_designs_toml};
 use crate::gates::trust_root::{StageRegistration, TrustRoot};
@@ -507,10 +508,36 @@ impl StageReceiptInput {
 
 /// Preregistered standalone JSONL smoke-log spec for bootstrap and standalone clock beads (§47).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BootstrapSmokeLogSpec {
     pub bead_id: String,
-    pub expected_steps: Vec<String>,
-    pub issues_stage_receipt: bool,
+    /// Each step with the exit code that it must have. No log matches an empty list.
+    pub steps: Vec<(String, i32)>,
+}
+
+/// The logs that `registries/bootstrap_logs.json` of a frozen tree registers for `milestone`.
+pub fn bootstrap_log_specs(
+    milestone: MilestoneId,
+    tree: &Path,
+) -> Result<Vec<BootstrapSmokeLogSpec>, String> {
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Registry {
+        schema: String,
+        milestones: BTreeMap<MilestoneId, Vec<BootstrapSmokeLogSpec>>,
+    }
+    const NAME: &str = "registries/bootstrap_logs.json";
+    let (mut registry, _): (Registry, _) = from_strict_json(&read_file(tree, NAME)?, VERIFY_BUDGET)
+        .map_err(|e| format!("{NAME}: {}", e.message))?;
+    if registry.schema != "fquarry.bootstrap_logs.v1" {
+        return Err(format!("{NAME}: unknown schema `{}`", registry.schema));
+    }
+    let specs = registry.milestones.remove(&milestone).unwrap_or_default();
+    let beads: BTreeSet<&str> = specs.iter().map(|spec| spec.bead_id.as_str()).collect();
+    if beads.len() != specs.len() {
+        return Err(format!("{NAME}: a bead has two lists"));
+    }
+    Ok(specs)
 }
 
 /// One record in a preregistered standalone bootstrap JSONL smoke log (§40.3 fields).
@@ -536,11 +563,18 @@ pub struct BootstrapCheckRecord {
 }
 
 /// Verify a standalone bootstrap or clock JSONL smoke log against its preregistered step list.
-/// Missing, reordered, or duplicate steps fail with exit 8. Never grants gate/milestone credit.
+/// A missing, reordered or duplicate step, or one with another exit code, fails with exit 8. Never grants
+/// gate/milestone credit.
 pub fn verify_bootstrap_smoke_log(
     spec: &BootstrapSmokeLogSpec,
     jsonl_content: &str,
 ) -> Result<BootstrapCheckRecord, String> {
+    if spec.steps.is_empty() {
+        return Err(format!(
+            "bootstrap log {}: no steps are registered for it",
+            spec.bead_id
+        ));
+    }
     let mut observed_steps = Vec::new();
     let mut seen = BTreeSet::new();
     for (idx, line) in jsonl_content.lines().enumerate() {
@@ -585,12 +619,16 @@ pub fn verify_bootstrap_smoke_log(
                 spec.bead_id, rec.step
             ));
         }
-        observed_steps.push(rec.step);
+        observed_steps.push((rec.step, rec.exit_code));
     }
-    if observed_steps != spec.expected_steps {
+    let longer = observed_steps.len().max(spec.steps.len());
+    if let Some(at) = (0..longer).find(|&at| spec.steps.get(at) != observed_steps.get(at)) {
         return Err(format!(
-            "bootstrap log {}: step mismatch (expected {:?}, observed {:?})",
-            spec.bead_id, spec.expected_steps, observed_steps
+            "bootstrap log {}: step mismatch at step {} (expected {:?}, observed {:?})",
+            spec.bead_id,
+            at + 1,
+            spec.steps.get(at),
+            observed_steps.get(at)
         ));
     }
     Ok(BootstrapCheckRecord {
@@ -714,6 +752,81 @@ pub struct CollectionFailure {
     pub valid_unaffected_stages: Vec<WireDigest>,
 }
 
+impl CollectionFailure {
+    /// `held` has every stage to reproduce with its reason, the first one first.
+    fn held(held: Vec<(String, String)>, valid_unaffected_stages: Vec<WireDigest>) -> Box<Self> {
+        let (first_failure_stage, reason) = held[0].clone();
+        Box::new(Self {
+            exit_code: 8,
+            refusal_code: "FQUARRY-REF-233".into(),
+            first_failure_stage,
+            reason,
+            stages_to_reproduce: held.into_iter().map(|(stage, _)| stage).collect(),
+            valid_unaffected_stages,
+        })
+    }
+}
+
+/// Check every registered bootstrap and standalone clock log against its step list. That earns no gate or milestone
+/// credit (§47).
+pub fn check_bootstrap_logs(
+    specs: &[BootstrapSmokeLogSpec],
+    logs: &BTreeMap<String, String>,
+) -> Result<Vec<BootstrapCheckRecord>, Box<CollectionFailure>> {
+    let mut sorted: Vec<&BootstrapSmokeLogSpec> = specs.iter().collect();
+    sorted.sort_by(|a, b| a.bead_id.cmp(&b.bead_id));
+    sorted
+        .into_iter()
+        .map(|spec| {
+            let checked = match logs.get(&spec.bead_id) {
+                Some(jsonl) => verify_bootstrap_smoke_log(spec, jsonl),
+                None => Err(format!(
+                    "missing preregistered bootstrap smoke log for {}",
+                    spec.bead_id
+                )),
+            };
+            checked.map_err(|reason| {
+                CollectionFailure::held(vec![(spec.bead_id.clone(), reason)], Vec::new())
+            })
+        })
+        .collect()
+}
+
+/// The verdict of [`collect_milestone`] on one row, so that a log can hold a step for each row.
+///
+/// It sees only the receipts for the stages of that row. What shows only in the whole set (one receipt for two rows,
+/// for no row, or for the collector's own) is left to `collect_milestone`, so a passing row collects nothing. `None`
+/// for a key that is no input row of the roster.
+pub fn collect_row(
+    trust: &CollectionTrust,
+    roster: &FrozenMilestoneRoster,
+    build_cut_digest: &WireDigest,
+    receipts: &[StageReceiptInput],
+    stage_key: &WireDigest,
+) -> Option<Result<CollectedStageRecord, Box<CollectionFailure>>> {
+    let mut alone = roster.clone();
+    alone
+        .input_slots
+        .retain(|slot| &slot.stage_key == stage_key);
+    let slot = alone.input_slots.first()?;
+    let own: Vec<StageReceiptInput> = receipts
+        .iter()
+        .filter(|receipt| {
+            slot.stages
+                .iter()
+                .chain(slot.fallback.narrow_stage())
+                .any(|stage| stage.registered_stage == receipt.registered_stage)
+        })
+        .cloned()
+        .collect();
+    let trust = CollectionTrust {
+        registered_bootstrap_logs: Vec::new(),
+        ..trust.clone()
+    };
+    let collected = collect_milestone(&trust, &alone, build_cut_digest, &own, &BTreeMap::new());
+    Some(collected.map(|mut receipt| receipt.stage_records.remove(0)))
+}
+
 /// Execute whole-milestone collection over a frozen roster (`GATE-VERIFY-01`, BD-068.01).
 ///
 /// Emits an unsigned canonical `CollectionReceipt` (`signature_hex == ""`) so `fquarry-verify`
@@ -729,17 +842,7 @@ pub fn collect_milestone(
     receipts: &[StageReceiptInput],
     bootstrap_logs: &BTreeMap<String, String>,
 ) -> Result<CollectionReceipt, Box<CollectionFailure>> {
-    let fail = |held: Vec<(String, String)>, valid_unaffected_stages: Vec<WireDigest>| {
-        let (first_failure_stage, reason) = held[0].clone();
-        Box::new(CollectionFailure {
-            exit_code: 8,
-            refusal_code: "FQUARRY-REF-233".into(),
-            first_failure_stage,
-            reason,
-            stages_to_reproduce: held.into_iter().map(|(stage, _)| stage).collect(),
-            valid_unaffected_stages,
-        })
-    };
+    let fail = CollectionFailure::held;
 
     // Canonicalize receipt inspection order so even error reports are 100% permutation-invariant!
     let mut sorted_receipts: Vec<&StageReceiptInput> = receipts.iter().collect();
@@ -814,21 +917,7 @@ pub fn collect_milestone(
     }
 
     // 4. Verify preregistered bootstrap & standalone clock smoke logs (no gate/milestone credit).
-    let mut bootstrap_checks = Vec::new();
-    let mut sorted_boot = trust.registered_bootstrap_logs.clone();
-    sorted_boot.sort_by(|a, b| a.bead_id.cmp(&b.bead_id));
-    for spec in &sorted_boot {
-        let checked = match bootstrap_logs.get(&spec.bead_id) {
-            Some(jsonl) => verify_bootstrap_smoke_log(spec, jsonl),
-            None => Err(format!(
-                "missing preregistered bootstrap smoke log for {}",
-                spec.bead_id
-            )),
-        };
-        bootstrap_checks.push(
-            checked.map_err(|reason| fail(vec![(spec.bead_id.clone(), reason)], Vec::new()))?,
-        );
-    }
+    let bootstrap_checks = check_bootstrap_logs(&trust.registered_bootstrap_logs, bootstrap_logs)?;
 
     // 5. Evaluate every slot in canonical frozen roster order.
     let mut stage_records = Vec::with_capacity(roster.input_slots.len());
@@ -1387,16 +1476,108 @@ fn slot_of_row(
     })
 }
 
-/// Delivered-capability summary attached to a milestone bundle (§6.6, BD-025).
+/// What a person states about a milestone (§6.6). Every field says something: where there is nothing to report it says
+/// that, for example "none issued".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityStatement {
+    pub milestone: MilestoneId,
+    /// The domain job that a person can complete from the shipped surface.
+    pub person_can: String,
+    /// The same for a fresh agent.
+    pub agent_can: String,
+    pub decision_coverage: String,
+    pub unresolved_inputs: String,
+    pub runtime_and_inference_cost: String,
+    pub guarantee_earned: String,
+    /// The FA-n and FP-n receipts that were issued.
+    pub acceptance_receipts: String,
+    /// How this compares with the milestone's TARGET in §45.2.
+    pub against_target: String,
+}
+
+/// Delivered-capability report of a milestone bundle (§6.6, BD-025). It is evidence, not a gate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveredCapabilityReport {
-    pub milestone: MilestoneId,
+    pub statement: CapabilityStatement,
+    /// The optional rows that passed, by gate with their scopes. Both lists come from the collection receipt, so the
+    /// statement cannot admit a capability.
     pub admitted_capabilities: Vec<String>,
     pub withheld_or_pending_capabilities: Vec<String>,
 }
 
-/// Final assembled milestone receipt emitted by `fquarry-verify assemble` (BD-025 / BD-068.01).
-/// Issues NO stage verdict of its own (§46.3).
+impl DeliveredCapabilityReport {
+    pub fn new(
+        statement: CapabilityStatement,
+        collection: &CollectionReceipt,
+    ) -> Result<Self, AssemblyFailure> {
+        if statement.milestone != collection.milestone {
+            return Err(AssemblyFailure::new(
+                format!(
+                    "delivered capability report milestone {} does not match collection milestone {}",
+                    statement.milestone, collection.milestone
+                ),
+                Vec::new(),
+            ));
+        }
+        let blank = [
+            ("person_can", &statement.person_can),
+            ("agent_can", &statement.agent_can),
+            ("decision_coverage", &statement.decision_coverage),
+            ("unresolved_inputs", &statement.unresolved_inputs),
+            (
+                "runtime_and_inference_cost",
+                &statement.runtime_and_inference_cost,
+            ),
+            ("guarantee_earned", &statement.guarantee_earned),
+            ("acceptance_receipts", &statement.acceptance_receipts),
+            ("against_target", &statement.against_target),
+        ]
+        .into_iter()
+        .find(|(_, text)| text.trim().is_empty());
+        if let Some((topic, _)) = blank {
+            return Err(AssemblyFailure::new(
+                format!("the delivered capability statement says nothing on `{topic}` (§6.6)"),
+                Vec::new(),
+            ));
+        }
+        let (mut admitted, mut withheld) = (Vec::new(), Vec::new());
+        for record in &collection.stage_records {
+            if record.treatment == StageTreatment::Exit {
+                continue;
+            }
+            let gate = &record.gate;
+            match &record.outcome {
+                CollectedStageOutcome::Passed {
+                    admitted_scopes, ..
+                } => admitted.push(format!("{gate}: {}", admitted_scopes.join(", "))),
+                CollectedStageOutcome::WithheldCapability { reason, .. } => {
+                    withheld.push(format!("{gate}: {reason}"));
+                }
+                CollectedStageOutcome::MonitorReported { status, .. } => {
+                    withheld.push(format!("{gate}: monitor, {status}"));
+                }
+                CollectedStageOutcome::NotYetEvaluatedAtCut => {
+                    withheld.push(format!("{gate}: not yet evaluated at this cut"));
+                }
+                CollectedStageOutcome::PassedNarrowed {
+                    admitted_scopes, ..
+                } => withheld.push(format!(
+                    "{gate}: narrowed to {}",
+                    admitted_scopes.join(", ")
+                )),
+            }
+        }
+        Ok(Self {
+            statement,
+            admitted_capabilities: admitted,
+            withheld_or_pending_capabilities: withheld,
+        })
+    }
+}
+
+/// Final assembled milestone receipt emitted by `fquarry-verify assemble` (BD-025 / BD-068.01), unsigned.
+/// `xtask sign-collection-receipt` signs it. Issues NO stage verdict of its own (§46.3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MilestoneReceipt {
     pub schema: String,
@@ -1408,6 +1589,7 @@ pub struct MilestoneReceipt {
     pub narrowed_stages: Vec<String>,
     pub delivered_capabilities: DeliveredCapabilityReport,
     pub issues_stage_verdicts: bool,
+    pub signature_hex: String,
 }
 
 impl MilestoneReceipt {
@@ -1422,6 +1604,17 @@ pub struct AssemblyFailure {
     pub refusal_code: String,
     pub reason: String,
     pub missing_exit_stages: Vec<WireDigest>,
+}
+
+impl AssemblyFailure {
+    fn new(reason: String, missing_exit_stages: Vec<WireDigest>) -> Self {
+        Self {
+            exit_code: 8,
+            refusal_code: "FQUARRY-REF-233".into(),
+            reason,
+            missing_exit_stages,
+        }
+    }
 }
 
 /// `required_exit_stages` of a frozen tree's `registries/scope.toml`, which has to be the scope of `milestone`. Read
@@ -1451,23 +1644,24 @@ pub fn required_exit_stages(
         .collect()
 }
 
-/// Milestone-bundle assembly check (BD-025 / BD-068.01, §45.1 & §46.3).
-/// Issues NO stage verdicts; verifies the collection receipt signature, BD-067's frozen cut,
-/// and exact 1-to-1 coverage of `MilestoneScope.required_exit_stages`.
-pub fn assemble_milestone_bundle(
+/// What a collection receipt holds that passed [`check_collection`]. It fills the collector's own row (§41.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CheckedCollection {
+    pub collection_receipt_digest: WireDigest,
+    /// Sorted. The receipt accepts each of them once, and no other exit.
+    pub required_exit_stages: Vec<WireDigest>,
+    pub narrowed_stages: Vec<String>,
+}
+
+/// Check a collection receipt before anything is assembled from it (BD-025 / BD-068.01, §45.1 & §46.3): the verifier's
+/// signature, BD-067's frozen cut and exact 1-to-1 coverage of `MilestoneScope.required_exit_stages`.
+pub fn check_collection(
     collection: &CollectionReceipt,
     scope_gate_receipt_cut: &WireDigest,
-    scope_allowlist_digest: &WireDigest,
     required_exit_stages: &[WireDigest],
-    delivered_capabilities: DeliveredCapabilityReport,
     verifier_verifying_key: &VerifyingKey,
-) -> Result<MilestoneReceipt, AssemblyFailure> {
-    let fail = |reason: String, missing: Vec<WireDigest>| AssemblyFailure {
-        exit_code: 8,
-        refusal_code: "FQUARRY-REF-233".into(),
-        reason,
-        missing_exit_stages: missing,
-    };
+) -> Result<CheckedCollection, AssemblyFailure> {
+    let fail = AssemblyFailure::new;
 
     if required_exit_stages.is_empty() {
         return Err(fail(
@@ -1480,15 +1674,6 @@ pub fn assemble_milestone_bundle(
             format!(
                 "unsupported collection receipt schema `{}`; expected `{COLLECTION_RECEIPT_SCHEMA_V1}`",
                 collection.schema
-            ),
-            Vec::new(),
-        ));
-    }
-    if delivered_capabilities.milestone != collection.milestone {
-        return Err(fail(
-            format!(
-                "delivered capability report milestone {} does not match collection milestone {}",
-                delivered_capabilities.milestone, collection.milestone
             ),
             Vec::new(),
         ));
@@ -1593,121 +1778,82 @@ pub fn assemble_milestone_bundle(
     let coll_bytes = collection
         .canonical_jcs_bytes()
         .map_err(|e| fail(e, Vec::new()))?;
-    let mut sorted_req: Vec<WireDigest> = required_set.into_iter().collect();
-    sorted_req.sort();
     narrowed_stages.sort();
 
+    Ok(CheckedCollection {
+        collection_receipt_digest: blake3_wire_digest(&coll_bytes),
+        required_exit_stages: required_set.into_iter().collect(),
+        narrowed_stages,
+    })
+}
+
+/// Assemble the milestone receipt from a collection receipt that passes [`check_collection`]. Issues NO stage verdicts.
+pub fn assemble_milestone_bundle(
+    collection: &CollectionReceipt,
+    scope_gate_receipt_cut: &WireDigest,
+    scope_allowlist_digest: &WireDigest,
+    required_exit_stages: &[WireDigest],
+    statement: CapabilityStatement,
+    verifier_verifying_key: &VerifyingKey,
+) -> Result<MilestoneReceipt, AssemblyFailure> {
+    let checked = check_collection(
+        collection,
+        scope_gate_receipt_cut,
+        required_exit_stages,
+        verifier_verifying_key,
+    )?;
     Ok(MilestoneReceipt {
         schema: MILESTONE_RECEIPT_SCHEMA_V1.into(),
         milestone: collection.milestone,
         build_cut_digest: collection.build_cut_digest.clone(),
         scope_allowlist_digest: scope_allowlist_digest.clone(),
-        collection_receipt_digest: blake3_wire_digest(&coll_bytes),
-        required_exit_stages: sorted_req,
-        narrowed_stages,
-        delivered_capabilities,
+        collection_receipt_digest: checked.collection_receipt_digest,
+        required_exit_stages: checked.required_exit_stages,
+        narrowed_stages: checked.narrowed_stages,
+        delivered_capabilities: DeliveredCapabilityReport::new(statement, collection)?,
         issues_stage_verdicts: false,
+        signature_hex: String::new(),
     })
 }
 
 // ---------------------------------------------------------------------------
-// BD-067 cut-freeze, control-suite runner, ScopeCheckEvidence bundle-builder,
-// and test-key stand-in receipt helper (landed in BD-068.01 before cut freeze).
+// The frozen cut, and the stand-in receipt of BD-067's control D1. The scope check, its controls and its evidence are
+// in `xtask::scope` and `xtask::controls`.
 // ---------------------------------------------------------------------------
 
-/// Frozen release-cut descriptor recorded by BD-067 before collection runs.
+/// The frozen release cut that a collection and an assembly run on. Every digest is computed from the tree and the
+/// manifest, so it names no commit: an export of the tree does not hold one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CutFreezeRecord {
     pub milestone: MilestoneId,
-    pub git_commit_hex: String,
+    pub source_tree: WireDigest,
     pub clean_build_manifest_digest: WireDigest,
     pub scope_toml_digest: WireDigest,
     pub stage_registry_digest: WireDigest,
 }
 
 impl CutFreezeRecord {
+    /// Refuses a tree that `manifest` does not describe.
+    pub fn of_tree(
+        milestone: MilestoneId,
+        tree: &Path,
+        manifest: &CleanBuildManifest,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            milestone,
+            source_tree: manifest.verify_directory_tree(tree)?,
+            clean_build_manifest_digest: manifest.digest().map_err(|e| e.message)?,
+            scope_toml_digest: blake3_wire_digest(&read_file(tree, "registries/scope.toml")?),
+            stage_registry_digest: blake3_wire_digest(&read_file(
+                tree,
+                "registries/stage_designs.toml",
+            )?),
+        })
+    }
+
     pub fn cut_digest(&self) -> Result<WireDigest, String> {
         let bytes = to_jcs_bytes(self, VERIFY_BUDGET).map_err(|e| e.message)?;
         Ok(blake3_wire_digest(&bytes))
-    }
-}
-
-/// Synthetic workspace & control manifest evaluated by BD-067's invariant suite.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SyntheticTreeManifest {
-    pub required_packages: Vec<String>,
-    pub present_packages: Vec<String>,
-    pub workflow_paths: Vec<String>,
-    pub control_ids: Vec<String>,
-}
-
-/// Result of evaluating a synthetic tree manifest (invariant under input ordering).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SyntheticTreeScopeVerdict {
-    pub exit_code: u8,
-    pub refusal_code: Option<String>,
-    pub canonical_digest: WireDigest,
-    pub violations: Vec<String>,
-}
-
-/// Evaluate a synthetic workspace/control manifest canonically:
-/// - Invariant under arbitrary permutations of `present_packages` and `control_ids`.
-/// - Any added unscheduled package, removed required package, or added `.github/workflows/`
-///   path flips exit code to `8` (`FQUARRY-REF-534`).
-pub fn evaluate_synthetic_tree_scope(
-    manifest: &SyntheticTreeManifest,
-) -> SyntheticTreeScopeVerdict {
-    let required: BTreeSet<&str> = manifest
-        .required_packages
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let present: BTreeSet<&str> = manifest
-        .present_packages
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let mut workflows: Vec<&str> = manifest.workflow_paths.iter().map(String::as_str).collect();
-    workflows.sort_unstable();
-    let mut controls: Vec<&str> = manifest.control_ids.iter().map(String::as_str).collect();
-    controls.sort_unstable();
-    controls.dedup();
-
-    let mut violations = Vec::new();
-    for req in &required {
-        if !present.contains(req) {
-            violations.push(format!("missing_required_package:{req}"));
-        }
-    }
-    for pres in &present {
-        if !required.contains(pres) {
-            violations.push(format!("unscheduled_package:{pres}"));
-        }
-    }
-    for wf in &workflows {
-        if wf.contains(".github/workflows") {
-            violations.push(format!("forbidden_github_workflow:{wf}"));
-        }
-    }
-
-    let sorted_present: Vec<&str> = present.into_iter().collect();
-    let canonical_payload = to_jcs_bytes(
-        &(&sorted_present, &controls, &workflows, &violations),
-        VERIFY_BUDGET,
-    )
-    .expect("canonical synthetic tree verdict");
-    let canonical_digest = blake3_wire_digest(&canonical_payload);
-
-    let (exit_code, refusal_code) = if violations.is_empty() {
-        (0, None)
-    } else {
-        (8, Some("FQUARRY-REF-534".into()))
-    };
-    SyntheticTreeScopeVerdict {
-        exit_code,
-        refusal_code,
-        canonical_digest,
-        violations,
     }
 }
 

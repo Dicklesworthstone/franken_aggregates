@@ -19,9 +19,10 @@ use std::process::ExitCode as ProcessExitCode;
 use ed25519_dalek::VerifyingKey;
 use fquarry_verify::gates::bundle::{CleanBuildManifest, VERIFY_BUDGET};
 use fquarry_verify::gates::collect::{
-    BootstrapSmokeLogSpec, CollectionReceipt, CollectionTrust, DeliveredCapabilityReport,
-    FrozenMilestoneRoster, MilestoneId, StageReceiptInput, assemble_milestone_bundle,
-    collect_milestone, milestone_slots, required_exit_stages,
+    CapabilityStatement, CollectionReceipt, CollectionTrust, CutFreezeRecord,
+    DeliveredCapabilityReport, FrozenMilestoneRoster, MilestoneId, StageReceiptInput,
+    assemble_milestone_bundle, bootstrap_log_specs, check_bootstrap_logs, check_collection,
+    collect_milestone, collect_row, milestone_slots, required_exit_stages,
 };
 use fquarry_verify::gates::trust_root::load_trust_root;
 use fquarry_verify::gates::verdict::{
@@ -116,7 +117,7 @@ fn parse_and_run(args: &[String]) -> ProcessExitCode {
             let mut stdout = io::stdout().lock();
             let _ = writeln!(
                 stdout,
-                "Usage:\n  fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--stage-receipt <new file>] [--json] <bundle>\n  {}\n  fquarry-verify collect --milestone <M0..M4> --trust <root-ref> --source-tree <dir> --manifest <build-manifest.json> --verifier-key <64-hex> --input <receipts.json> [--out <new file>]\n  fquarry-verify assemble --milestone <M0..M4> --source-tree <dir> --manifest <build-manifest.json> --verifier-key <64-hex> --input <assembly.json> [--out <new file>]",
+                "Usage:\n  fquarry-verify bundle --trust <root-ref> [--source-tree <dir>] [--authority-key <64-hex>] [--stage-receipt <new file>] [--json] <bundle>\n  {}\n  fquarry-verify collect --milestone <M0..M4> --trust <root-ref> --source-tree <dir> --manifest <build-manifest.json> --verifier-key <64-hex> --input <receipts.json> [--only <cut|roster|bootstrap-logs|row key>] [--out <new file>]\n  fquarry-verify assemble --milestone <M0..M4> --source-tree <dir> --manifest <build-manifest.json> --verifier-key <64-hex> --input <assembly.json> [--only <cut|capabilities|row key>] [--out <new file>]",
                 journal_cli::USAGE,
             );
             ProcessExitCode::from(ExitCode::Ok.as_u8())
@@ -422,9 +423,9 @@ impl<'a> Flags<'a> {
         parse_verifying_key_hex(self.need("--verifier-key")?, "--verifier-key").map_err(usage)
     }
 
-    /// The source tree and the digest of the build manifest of the frozen cut. Nothing in the input file can name
-    /// another cut, and a tree that the manifest does not describe is refused.
-    fn frozen_cut(&self) -> Result<(&'a Path, WireDigest), Refused> {
+    /// The source tree and the record of the frozen cut. Nothing in the input file can name another cut, and a tree
+    /// that the manifest does not describe is refused.
+    fn frozen_cut(&self) -> Result<(&'a Path, CutFreezeRecord), Refused> {
         let tree = Path::new(self.need("--source-tree")?);
         let raw = read_input_file(
             "build manifest",
@@ -434,8 +435,13 @@ impl<'a> Flags<'a> {
         .map_err(|e| refused(&e))?;
         let manifest = CleanBuildManifest::decode_strict(&raw, VERIFY_BUDGET)
             .map_err(|e| invalid(format!("build manifest: {}", e.message)))?;
-        manifest.verify_directory_tree(tree).map_err(invalid)?;
-        Ok((tree, manifest.digest().map_err(|e| invalid(e.message))?))
+        let cut = CutFreezeRecord::of_tree(self.milestone()?, tree, &manifest).map_err(invalid)?;
+        Ok((tree, cut))
+    }
+
+    /// `--only PART`: print one part and nothing else, so that a driver's log can hold a step for each.
+    fn only(&self) -> Option<&'a str> {
+        self.0.get("--only").copied()
     }
 
     fn input<T: serde::de::DeserializeOwned>(&self) -> Result<T, Refused> {
@@ -460,9 +466,7 @@ impl<'a> Flags<'a> {
 #[serde(deny_unknown_fields)]
 struct CollectInput {
     receipts: Vec<StageReceiptInput>,
-    /// Bootstrap logs grant no credit (§47); their step lists come with them until every script has a roster file.
-    #[serde(default)]
-    bootstrap_specs: Vec<BootstrapSmokeLogSpec>,
+    /// The text of each log by its bead. The frozen tree says which logs and steps there must be.
     #[serde(default)]
     bootstrap_logs: BTreeMap<String, String>,
 }
@@ -471,7 +475,16 @@ struct CollectInput {
 #[serde(deny_unknown_fields)]
 struct AssembleInput {
     collection_receipt: CollectionReceipt,
-    delivered_capabilities: DeliveredCapabilityReport,
+    /// What a person states about the milestone (§6.6). Only the whole receipt and `--only capabilities` need it.
+    #[serde(default)]
+    statement: Option<CapabilityStatement>,
+}
+
+fn no_such_part(part: &str, known: &str) -> Refused {
+    usage(format!(
+        "`--only {}` names no part; expected {known} or the key of a row",
+        truncate_utf8_bounded(part, 128)
+    ))
 }
 
 fn run_collect(args: &[String]) -> Result<ProcessExitCode, Refused> {
@@ -485,6 +498,7 @@ fn run_collect(args: &[String]) -> Result<ProcessExitCode, Refused> {
             "--manifest",
             "--verifier-key",
             "--input",
+            "--only",
             "--out",
         ],
     )?;
@@ -493,25 +507,36 @@ fn run_collect(args: &[String]) -> Result<ProcessExitCode, Refused> {
     let root = load_trust_root(Path::new(flags.need("--trust")?), VERIFY_BUDGET)
         .map_err(|e| refused(&e.into()))?;
     let (tree, cut) = flags.frozen_cut()?;
-    let input: CollectInput = flags.input()?;
+    if flags.only() == Some("cut") {
+        return flags.deliver(&cut);
+    }
+    let cut = cut.clean_build_manifest_digest;
     let roster = milestone_slots(milestone, tree, &root)
         .and_then(|slots| FrozenMilestoneRoster::freeze(milestone, &slots))
         .map_err(|message| (ExitCode::VerificationFailure, FQUARRY_REF_233, message))?;
+    if flags.only() == Some("roster") {
+        return flags.deliver(&roster);
+    }
     let trust = CollectionTrust {
         verifier_principal: root.verifier_principal.as_str().to_owned(),
         verifier_verifying_key,
-        registered_bootstrap_logs: input.bootstrap_specs,
+        registered_bootstrap_logs: bootstrap_log_specs(milestone, tree)
+            .map_err(|message| (ExitCode::VerificationFailure, FQUARRY_REF_233, message))?,
     };
-    match collect_milestone(
-        &trust,
-        &roster,
-        &cut,
-        &input.receipts,
-        &input.bootstrap_logs,
-    ) {
-        Ok(receipt) => flags.deliver(&receipt),
-        Err(failure) => Ok(emit_json_and_exit(&failure, ExitCode::VerificationFailure)),
-    }
+    let input: CollectInput = flags.input()?;
+    let (receipts, logs) = (&input.receipts, &input.bootstrap_logs);
+    let answer = match flags.only() {
+        None => collect_milestone(&trust, &roster, &cut, receipts, logs)
+            .map(|receipt| flags.deliver(&receipt)),
+        Some("bootstrap-logs") => check_bootstrap_logs(&trust.registered_bootstrap_logs, logs)
+            .map(|checks| flags.deliver(&checks)),
+        Some(part) => WireDigest::parse_hex(part)
+            .ok()
+            .and_then(|key| collect_row(&trust, &roster, &cut, receipts, &key))
+            .ok_or_else(|| no_such_part(part, "`cut`, `roster`, `bootstrap-logs`"))?
+            .map(|record| flags.deliver(&record)),
+    };
+    answer.unwrap_or_else(|failure| Ok(emit_json_and_exit(&failure, ExitCode::VerificationFailure)))
 }
 
 fn run_assemble(args: &[String]) -> Result<ProcessExitCode, Refused> {
@@ -524,14 +549,22 @@ fn run_assemble(args: &[String]) -> Result<ProcessExitCode, Refused> {
             "--manifest",
             "--verifier-key",
             "--input",
+            "--only",
             "--out",
         ],
     )?;
     let milestone = flags.milestone()?;
     let verifier_verifying_key = flags.verifier_key()?;
     let (tree, cut) = flags.frozen_cut()?;
-    let input: AssembleInput = flags.input()?;
-    if input.collection_receipt.milestone != milestone {
+    if flags.only() == Some("cut") {
+        return flags.deliver(&cut);
+    }
+    let cut = cut.clean_build_manifest_digest;
+    let AssembleInput {
+        collection_receipt: collection,
+        statement,
+    } = flags.input()?;
+    if collection.milestone != milestone {
         return Err((
             ExitCode::VerificationFailure,
             FQUARRY_REF_233,
@@ -548,17 +581,46 @@ fn run_assemble(args: &[String]) -> Result<ProcessExitCode, Refused> {
         .map_err(|e| e.to_string())
         .and_then(|text| required_exit_stages(milestone, &text))
         .map_err(|e| invalid(format!("registries/scope.toml: {e}")))?;
-    match assemble_milestone_bundle(
-        &input.collection_receipt,
-        &cut,
-        &blake3_wire_digest(&scope),
-        &required,
-        input.delivered_capabilities,
-        &verifier_verifying_key,
-    ) {
-        Ok(receipt) => flags.deliver(&receipt),
-        Err(failure) => Ok(emit_json_and_exit(&failure, ExitCode::VerificationFailure)),
-    }
+    let stated = || {
+        statement
+            .clone()
+            .ok_or_else(|| invalid("the input holds no `statement` (§6.6)".to_owned()))
+    };
+    let check = || check_collection(&collection, &cut, &required, &verifier_verifying_key);
+    let answer = match flags.only() {
+        None => assemble_milestone_bundle(
+            &collection,
+            &cut,
+            &blake3_wire_digest(&scope),
+            &required,
+            stated()?,
+            &verifier_verifying_key,
+        )
+        .map(|receipt| flags.deliver(&receipt)),
+        Some("capabilities") => {
+            let statement = stated()?;
+            check()
+                .and_then(|_| DeliveredCapabilityReport::new(statement, &collection))
+                .map(|report| flags.deliver(&report))
+        }
+        Some(part) => check().map(|checked| {
+            // The collection receipt itself fills the collector's own row.
+            if collection
+                .collector_output_stage
+                .as_ref()
+                .is_some_and(|own| own.as_str() == part)
+            {
+                return flags.deliver(&checked);
+            }
+            let record = collection
+                .stage_records
+                .iter()
+                .find(|record| record.stage_key.as_str() == part)
+                .ok_or_else(|| no_such_part(part, "`cut`, `capabilities`"))?;
+            flags.deliver(record)
+        }),
+    };
+    answer.unwrap_or_else(|failure| Ok(emit_json_and_exit(&failure, ExitCode::VerificationFailure)))
 }
 
 fn main() -> ProcessExitCode {

@@ -50,6 +50,74 @@ source = "msha.mines"
 kind = "oracle_transferred"
 refused = "FQUARRY-REF-259"
 
+# The chain of runs (BD-018.03): each run manifest holds the SHA-256 of the one before. The case program writes a store
+# with one run for each of `spans` (start and end). `roster` has the rows of two sources that gave no file in run 2,
+# and their receipts of run 2 stand in every run, so the store needs no captured file. `verify-runs` of the shipped
+# mirror has to accept the store, and to refuse it with one change. After a change of run 2 the later runs name the
+# changed manifest. The chain of the real mirror is not here: that needs the captured files (`bd-018.sh captured`).
+[chain]
+sources = ["bls.ppi", "bls.ppi_notice"]
+spans = [[100, 110], [200, 210], [300, 310]]
+roster = '''
+schema_version = "FMT-DATASRC-1"
+roster_id = "gate-data-02-run-chain"
+milestone = "M0"
+frozen_at_utc = "2026-11-29T00:00:00Z"
+catalog_verified_date = "2026-11-28"
+
+[[sources]]
+source_id = "bls.ppi"
+priority_group = "bls.eia_macro"
+canonical_url = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+resolution_mode = "DirectAppE"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_api_json_v1"
+cadence = "Monthly (Oct 2026p)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "bls_ppi_active_series"
+guard_rule = "Active WPU1321/PCU212312/PCU212321 only; reject discontinued PPI IDs (E822-E823)"
+snapshot_lane = "RL-AGG-03"
+mor_case_refs = ["E822", "E823"]
+
+[[sources]]
+source_id = "bls.ppi_notice"
+priority_group = "bls.eia_macro"
+canonical_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+resolution_mode = "DirectAppE"
+publisher = "USDOL BLS"
+terms_url = "https://www.bls.gov/ppi/notices/2025/bls-to-discontinue-selected-ppis.htm"
+dialect_id = "bls_notice_html_v1"
+cadence = "Static (2025 notice)"
+licence = { tier = "T1PublicDomain" }
+expected_status = "Live"
+health_body_canary = "html_nonempty_no_soft_error"
+guard_rule = "BLS PPI discontinuation notice (Oct 2025; E823)"
+mor_case_refs = ["E823"]
+'''
+
+[[chain.changed]]
+name = "deleted-day"
+change = "drop_second"
+refused = "run manifest 2 is missing or repeated; found 3"
+
+[[chain.changed]]
+name = "swapped-days"
+change = "swap_second_and_third"
+refused = "the file of run manifest 2 holds something else"
+
+[[chain.changed]]
+name = "wrong-previous-day"
+change = "second_names_another"
+refused = "run manifest 2 names another predecessor"
+
+# `@` is the digest of the receipt of the first source, and `#` that of the same receipt with a space after it.
+[[chain.changed]]
+name = "edited-receipt-of-a-day"
+change = "edit_receipt"
+refused = "CAS blob tamper detected for cas://sha256/@: expected sha256 @, observed #"
+
 # The same capture with one change. The case program then names every receipt in the run again, as somebody would who
 # rewrites the whole record, so that only the rule under test can find the change.
 #   drop         the source whose receipt is left out

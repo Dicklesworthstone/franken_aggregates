@@ -56,21 +56,31 @@ From a verdict to a milestone, each step in a program of its own:
 3. `fquarry-verify collect --milestone M --trust ROOT --source-tree DIR --manifest FILE --verifier-key HEX --input FILE`
    answers with the unsigned `fquarry.collection_receipt.v1`, which the same signer signs.
 4. `fquarry-verify assemble` checks that receipt against `required_exit_stages` of the tree's `registries/scope.toml`
-   and answers with the `fquarry.milestone_receipt.v1`. It issues no stage verdict.
+   and answers with the unsigned `fquarry.milestone_receipt.v1`, which the same signer signs. It issues no stage
+   verdict. Its input adds a person's statement about the milestone (§6.6); a topic without a word is refused.
 
-**Where each fact comes from.** `--input` holds the receipts, not the rules that judge them (the step lists of the
-bootstrap logs are the exception, see the no-claims):
+`--only PART` prints one part and nothing else, so that a driver's log can hold a step for each: `cut` for both;
+`roster` and `bootstrap-logs` for `collect`; `capabilities` for `assemble`; and the key of a row. `collect` judges a
+row from the receipts for its own stages, so a receipt in the wrong place shows only in the whole collection.
+`assemble` checks the whole collection receipt before it prints a row of it, and answers for the collector's own row
+with what it checked. The drivers are `tests/e2e/bd-068.sh` and `tests/e2e/bd-025.sh`.
+
+**Where each fact comes from.** `--input` holds the receipts and the bootstrap logs, not the rules that judge them:
 
 | Fact | Source |
 |---|---|
 | rows, treatments, beads | `registries/stage_designs.toml` of the frozen tree, which must match the manifest's `source_tree` |
 | stages of a row, their scope, steps, outputs, runners and claims | the trust root's `StageRegistration` of the gate and scope that the row's `stage.json` names |
 | build cut | the digest of `--manifest`; every receipt must name it |
+| the bootstrap logs, their steps and each step's exit code | `registries/bootstrap_logs.json` of the frozen tree |
+| admitted, withheld and pending capabilities | the optional rows of the signed collection receipt, never the statement |
 | verifier | `TrustRoot.verifier_principal`; its key comes from the command line |
 
 A battery registers its stage with the paths, case program and runner of its run (`$OUT/stage.json` of
 `tests/e2e/lib/battery.sh`). A milestone's trust root therefore has to be made from those files, all with the frozen
-manifest: `xtask verify-bundle trust-root --stage RUN1/stage.json --stage RUN2/stage.json … --manifest FILE`.
+manifest: `xtask verify-bundle trust-root --stage RUN1/stage.json --stage RUN2/stage.json … --manifest FILE`. To rerun
+their bundles under it, it also needs each run's `--producer` and `--witness` key; a run's key ids carry digits of its
+own keys, so they never collide.
 
 **Rules.**
 - A row passes when every stage that it names has one signed `Pass` under its own registration: same gate, scope, cut,
@@ -82,11 +92,12 @@ manifest: `xtask verify-bundle trust-root --stage RUN1/stage.json --stage RUN2/s
 - A failed exit stage closes only as a registered `narrow:` stage with its own independent `Pass`, never for a gate on
   §45.1's list; the failed verdict stays in the record. A `capability` row withholds only itself, a `monitor` row only
   reports, and an optional row without a receipt is `not_yet_evaluated_at_cut`.
-- A bootstrap smoke log is checked against its step list and earns no gate.
+- A bootstrap smoke log must hold its registered steps in order, each with its registered exit code. It earns no gate.
+  A log with an empty list, such as that of a tape which is not sealed yet, holds the collection.
 
 **No-claims.** A collection says that the declared stages passed at one cut, not that the set of stages suffices. No
 row registers a `narrow:` stage yet, and no program writes a receipt for a failed verdict, so a narrowed close is
-tested in the library only. The step lists of the bootstrap logs come from the caller of `collect`.
+tested in the library only. A checked bootstrap log says which steps a script recorded, not that they ran at this cut.
 
 ## Exit Codes and Refusals (§12.4, §40.8)
 

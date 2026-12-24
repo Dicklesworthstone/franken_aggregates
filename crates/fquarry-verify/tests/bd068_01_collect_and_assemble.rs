@@ -1,4 +1,4 @@
-//! Whole-milestone collection, bundle assembly and the BD-067 scope invariant (BD-068.01, plan §§41.2, 45.1, 45.3, 46.3).
+//! Whole-milestone collection and bundle assembly (BD-068.01, plan §§41.2, 45.1, 45.3, 46.3).
 //!
 //! Test keys sign the receipts, and their stages are made up, so no pass here says anything about a gate. Only the
 //! tests of `milestone_slots` read the real registry of this tree.
@@ -13,14 +13,13 @@ use fquarry_verify::gates::bundle::{
     CleanBuildManifest, OutputDigest, RunnerKind, RunnerReceipt, ToolchainDigest, VERIFY_BUDGET,
 };
 use fquarry_verify::gates::collect::{
-    BootstrapSmokeLogSpec, CollectedStageOutcome, CollectionFailure, CollectionReceipt,
-    CollectionTrust, CutFreezeRecord, DeliveredCapabilityReport, FallbackRule,
+    BootstrapSmokeLogSpec, CapabilityStatement, CollectedStageOutcome, CollectionFailure,
+    CollectionReceipt, CollectionTrust, CutFreezeRecord, DeliveredCapabilityReport, FallbackRule,
     FrozenMilestoneRoster, InputReceiptStatus, MilestoneId, MilestoneStageSlot,
     NarrowFallbackClaim, OutputComparisonMode, ReceiptIndependenceClaim, RegisteredStage,
-    STAGE_RECEIPT_SCHEMA_V1, StageReceiptInput, StageTreatment, SyntheticTreeManifest,
-    assemble_milestone_bundle, collect_milestone, evaluate_synthetic_tree_scope,
-    make_unsigned_test_standin_receipt, milestone_slots, required_exit_stages,
-    verify_bootstrap_smoke_log,
+    STAGE_RECEIPT_SCHEMA_V1, StageReceiptInput, StageTreatment, assemble_milestone_bundle,
+    bootstrap_log_specs, collect_milestone, collect_row, make_unsigned_test_standin_receipt,
+    milestone_slots, required_exit_stages, verify_bootstrap_smoke_log,
 };
 use fquarry_verify::gates::stage_design::{
     StageDesignKind, compute_stage_key, parse_section_45_3_rows, parse_stage_designs_toml,
@@ -672,6 +671,38 @@ fn optional_rows_are_recorded_as_they_stand_and_never_hold_the_exit() {
         &CollectedStageOutcome::NotYetEvaluatedAtCut
     );
 
+    // The milestone report says the same of them, and nothing of the exit.
+    let report = |statement| DeliveredCapabilityReport::new(statement, &collected);
+    let delivered = report(statement(MilestoneId::M0)).expect("report");
+    assert_eq!(
+        delivered.admitted_capabilities,
+        [format!("GATE-GEO-04: {}", rows[1].stages[0].scope)]
+    );
+    let mut withheld_gates: Vec<&str> = delivered
+        .withheld_or_pending_capabilities
+        .iter()
+        .map(|line| line.split(':').next().expect("gate"))
+        .collect();
+    withheld_gates.sort_unstable();
+    assert_eq!(
+        withheld_gates,
+        [
+            "GATE-FCST-03",
+            "GATE-FCST-04",
+            "INT-SLICE-001",
+            "INT-SLICE-002",
+            "INT-SLICE-003"
+        ]
+    );
+    let mut silent = statement(MilestoneId::M0);
+    silent.unresolved_inputs = " ".into();
+    let failure = report(silent).expect_err("a blank topic");
+    assert!(
+        failure.reason.contains("unresolved_inputs"),
+        "{}",
+        failure.reason
+    );
+
     // A receipt that is supplied has to hold, also for a row that could do without one.
     let mut spoilt = receipts.to_vec();
     spoilt[1] = bench.changed(&spoilt[1], |receipt| {
@@ -746,6 +777,42 @@ fn m1_collects_windows_two_rows_of_one_gate_and_every_half_of_a_shared_row() {
             .stages_to_reproduce
             .contains(&d("INT-NUM-001 of BD-029").as_str().to_owned())
     );
+}
+
+#[test]
+fn a_row_alone_gets_the_verdict_that_it_has_in_the_collection() {
+    let bench = m1();
+    let alone = |receipts: &[StageReceiptInput], key: &WireDigest| {
+        collect_row(&bench.trust, &bench.roster, &bench.cut, receipts, key)
+    };
+    let good = bench.passes();
+    for record in bench.collect(&good).expect("collection").stage_records {
+        let row = alone(&good, &record.stage_key).expect("a row of the roster");
+        assert_eq!(row.expect("passes"), record);
+    }
+
+    // One half of the shared row is missing: that row fails as the collection does, and the others stand.
+    let left: Vec<_> = good
+        .iter()
+        .filter(|receipt| !receipt.scope.contains("BD-035"))
+        .cloned()
+        .collect();
+    let whole = bench.refused(&left, "omitted required exit stage GATE-HAUL-02 of BD-035");
+    for slot in &bench.roster.input_slots {
+        let row = alone(&left, &slot.stage_key).expect("a row of the roster");
+        if slot.gate == "GATE-HAUL-02" {
+            let failure = row.expect_err("the other half is missing");
+            assert_eq!(failure.reason, whole.reason);
+            assert_eq!(failure.stages_to_reproduce, whole.stages_to_reproduce);
+        } else {
+            row.expect("the other rows stand");
+        }
+    }
+
+    let own = bench.roster.collector_output_stage.clone().expect("own");
+    for key in [own, d("no such row")] {
+        assert!(alone(&good, &key).is_none(), "{key}");
+    }
 }
 
 #[test]
@@ -977,11 +1044,18 @@ fn required_exit_stages_are_read_only_from_the_scope_of_the_milestone() {
 
 // The assembly.
 
-fn capabilities(milestone: MilestoneId) -> DeliveredCapabilityReport {
-    DeliveredCapabilityReport {
+fn statement(milestone: MilestoneId) -> CapabilityStatement {
+    let says = |topic: &str| format!("made up for this test: {topic}");
+    CapabilityStatement {
         milestone,
-        admitted_capabilities: Vec::new(),
-        withheld_or_pending_capabilities: Vec::new(),
+        person_can: says("the job of a person"),
+        agent_can: says("the job of an agent"),
+        decision_coverage: says("coverage"),
+        unresolved_inputs: says("inputs"),
+        runtime_and_inference_cost: says("cost"),
+        guarantee_earned: says("guarantee"),
+        acceptance_receipts: says("none issued"),
+        against_target: says("comparison"),
     }
 }
 
@@ -996,7 +1070,7 @@ fn the_assembly_needs_one_accepted_stage_for_every_required_exit() {
             &bench.cut,
             &d("scope.toml"),
             required,
-            capabilities(milestone),
+            statement(milestone),
             &bench.key.verifying_key(),
         )
     };
@@ -1053,7 +1127,7 @@ fn ac10_collect_emits_unsigned_and_assemble_refuses_unsigned_or_wrong_key_receip
             &bench.cut,
             &d("scope.toml"),
             &bench.roster.required_exit_stages(),
-            capabilities(MilestoneId::M0),
+            statement(MilestoneId::M0),
             &bench.key.verifying_key(),
         )
     };
@@ -1082,7 +1156,7 @@ fn a_narrowed_close_stays_visible_in_the_milestone_receipt() {
         &bench.cut,
         &d("scope.toml"),
         &bench.roster.required_exit_stages(),
-        capabilities(MilestoneId::M0),
+        statement(MilestoneId::M0),
         &bench.key.verifying_key(),
     )
     .expect("assembly");
@@ -1096,8 +1170,7 @@ fn a_narrowed_close_stays_visible_in_the_milestone_receipt() {
 fn bootstrap_logs_are_checked_step_by_step_and_grant_no_credit() {
     let spec = BootstrapSmokeLogSpec {
         bead_id: "BD-001".into(),
-        expected_steps: vec!["a".into(), "b".into()],
-        issues_stage_receipt: false,
+        steps: vec![("a".into(), 0), ("b".into(), 8)],
     };
     let line = |step: &str, world: &str, exit_code: i32| {
         json!({
@@ -1106,7 +1179,7 @@ fn bootstrap_logs_are_checked_step_by_step_and_grant_no_credit() {
         })
         .to_string()
     };
-    let (a, b) = (line("a", "Replay", 0), line("b", "Replay", 0));
+    let (a, b) = (line("a", "Replay", 0), line("b", "Replay", 8));
     let good = format!("{a}\n{b}\n");
     let checked = verify_bootstrap_smoke_log(&spec, &good).expect("the declared steps");
     assert_eq!((checked.step_count, checked.credit_granted), (2, false));
@@ -1114,11 +1187,29 @@ fn bootstrap_logs_are_checked_step_by_step_and_grant_no_credit() {
         (format!("{b}\n{a}\n"), "step mismatch"),
         (format!("{a}\n"), "step mismatch"),
         (format!("{a}\n{a}\n"), "duplicate step"),
-        (format!("{a}\n{}\n", line("b", "Bogus", 0)), "invalid world"),
+        (format!("{a}\n{}\n", line("b", "Bogus", 8)), "invalid world"),
         (format!("{a}\n{}\n", line("b", "Replay", 1)), "exit code 1"),
+        // The steps are right, but one of them did not end as it had to.
+        (
+            format!("{}\n{b}\n", line("a", "Replay", 8)),
+            "mismatch at step 1",
+        ),
+        (
+            format!("{a}\n{}\n", line("b", "Replay", 0)),
+            "mismatch at step 2",
+        ),
+        (format!("{good}{}\n", line("c", "Replay", 0)), "at step 3"),
     ] {
         let error = verify_bootstrap_smoke_log(&spec, &log).expect_err(why);
         assert!(error.contains(why), "{error}");
+    }
+    let unregistered = BootstrapSmokeLogSpec {
+        bead_id: "BD-048".into(),
+        steps: Vec::new(),
+    };
+    for log in ["", good.as_str()] {
+        let error = verify_bootstrap_smoke_log(&unregistered, log).expect_err("an empty list");
+        assert!(error.contains("no steps are registered"), "{error}");
     }
 
     // A registered log is needed, and it replaces no stage receipt.
@@ -1139,11 +1230,71 @@ fn bootstrap_logs_are_checked_step_by_step_and_grant_no_credit() {
     assert!(collect(&receipts[1..], &logs).is_err());
 }
 
+/// The registry of this repository: the logs that BD-068 has to check, each with its steps. Where a script's log is
+/// committed, it matches its list, which was written from the script.
+#[test]
+fn the_registered_bootstrap_logs_are_those_of_bd_068() {
+    let tree = repo_root();
+    let specs = bootstrap_log_specs(MilestoneId::M0, &tree).expect("registry");
+    let beads: Vec<&str> = specs.iter().map(|spec| spec.bead_id.as_str()).collect();
+    assert_eq!(
+        beads,
+        [
+            "BD-001",
+            "BD-001.01",
+            "BD-001.02",
+            "BD-003",
+            "BD-004",
+            "BD-005",
+            "BD-006",
+            "BD-008",
+            "BD-017",
+            "BD-018.01",
+            "BD-048"
+        ]
+    );
+    for spec in &specs {
+        // The capture's log is the one against its own server on the loopback. The forecast tape is not sealed yet.
+        let log = match spec.bead_id.as_str() {
+            "BD-018.01" => "bd-018.01.loopback".to_owned(),
+            "BD-048" => continue,
+            bead => bead.to_lowercase(),
+        };
+        let text = read(&tree, &format!("tests/e2e/logs/{log}.smoke.jsonl"));
+        let checked = verify_bootstrap_smoke_log(spec, &text).expect("the committed log");
+        assert_eq!(checked.step_count, spec.steps.len());
+    }
+    assert_eq!(bootstrap_log_specs(MilestoneId::M1, &tree), Ok(Vec::new()));
+
+    let folder = tempfile::tempdir().expect("temp folder");
+    fs::create_dir(folder.path().join("registries")).expect("folder");
+    let refused = |text: &str| {
+        fs::write(folder.path().join("registries/bootstrap_logs.json"), text).expect("write");
+        bootstrap_log_specs(MilestoneId::M0, folder.path()).expect_err(text)
+    };
+    let one = r#"{"bead_id":"BD-001","steps":[["a",0]]}"#;
+    for (text, why) in [
+        (
+            format!(r#"{{"schema":"other","milestones":{{"M0":[{one}]}}}}"#),
+            "unknown schema",
+        ),
+        (
+            format!(
+                r#"{{"schema":"fquarry.bootstrap_logs.v1","milestones":{{"M0":[{one},{one}]}}}}"#
+            ),
+            "two lists",
+        ),
+    ] {
+        let error = refused(&text);
+        assert!(error.contains(why), "{error}");
+    }
+}
+
 #[test]
 fn a_cut_freeze_record_names_one_cut() {
     let record = |scope: &str| CutFreezeRecord {
         milestone: MilestoneId::M0,
-        git_commit_hex: "397a6ce".into(),
+        source_tree: d("tree"),
         clean_build_manifest_digest: d("manifest"),
         scope_toml_digest: d(scope),
         stage_registry_digest: d("stages"),
@@ -1196,6 +1347,10 @@ impl Frozen {
             (
                 "registries/stage_designs.toml",
                 format!("{first}\n{own_row}"),
+            ),
+            (
+                "registries/bootstrap_logs.json",
+                r#"{"milestones":{},"schema":"fquarry.bootstrap_logs.v1"}"#.into(),
             ),
             ("stages/one/stage.json", stage),
         ] {
@@ -1319,7 +1474,7 @@ fn ac10_cli_collects_from_tree_and_trust_root_and_assembles_the_signed_receipt()
     );
 
     let mut receipt: CollectionReceipt = serde_json::from_value(collected).expect("receipt");
-    let assembly = |receipt: &CollectionReceipt| json!({ "collection_receipt": receipt, "delivered_capabilities": capabilities(MilestoneId::M0) });
+    let assembly = |receipt: &CollectionReceipt| json!({ "collection_receipt": receipt, "statement": statement(MilestoneId::M0) });
     let (code, _) = frozen.run("assemble", &assembly(&receipt), &[]);
     assert_eq!(code, 8, "unsigned");
     let preimage = receipt.signing_preimage().expect("preimage");
@@ -1331,16 +1486,72 @@ fn ac10_cli_collects_from_tree_and_trust_root_and_assembles_the_signed_receipt()
         assembled["scope_allowlist_digest"],
         json!(blake3_wire_digest(&scope))
     );
-    let mut own_list = assembly(&receipt);
-    own_list["required_exit_stages"] = json!([]);
-    let (code, _) = frozen.run("assemble", &own_list, &[]);
-    assert_eq!(code, 8, "the input cannot name the exits");
+    for name in [
+        "required_exit_stages",
+        "delivered_capabilities",
+        "admitted_capabilities",
+    ] {
+        let mut own_list = assembly(&receipt);
+        own_list[name] = json!([]);
+        let (code, _) = frozen.run("assemble", &own_list, &[]);
+        assert_eq!(code, 8, "{name} is not the input's to say");
+    }
+    let unstated = json!({ "collection_receipt": receipt });
+    let (code, _) = frozen.run("assemble", &unstated, &[]);
+    assert_eq!(code, 8, "a milestone receipt needs the statement");
+
+    // Each part alone, which a driver logs as a step: the same answers as in the two receipts.
+    let part = |command: &str, input: &Value, only: &str| {
+        let (code, answer) = frozen.run(command, input, &["--only", only]);
+        assert_eq!(code, 0, "{command} --only {only}: {answer}");
+        answer
+    };
+    let (none, cut) = (json!({}), part("collect", &json!({}), "cut"));
+    assert_eq!(
+        cut["clean_build_manifest_digest"],
+        json!(receipt.build_cut_digest)
+    );
+    assert_eq!(cut["scope_toml_digest"], json!(blake3_wire_digest(&scope)));
+    assert_eq!(part("assemble", &none, "cut"), cut);
+    let roster = part("collect", &none, "roster");
+    assert_eq!(roster["roster_digest"], json!(receipt.roster_digest));
+    let key = roster["input_slots"][0]["stage_key"].as_str().expect("key");
+    let own = roster["collector_output_stage"].as_str().expect("own key");
+    let record = json!(receipt.stage_records[0]);
+    assert_eq!(part("collect", &receipts, key), record);
+    assert_eq!(part("collect", &receipts, "bootstrap-logs"), json!([]));
+    assert_eq!(part("assemble", &unstated, key), record);
+    let checked = part("assemble", &unstated, own);
+    for name in ["collection_receipt_digest", "required_exit_stages"] {
+        assert_eq!(checked[name], assembled[name]);
+    }
+    assert_eq!(
+        part("assemble", &assembly(&receipt), "capabilities"),
+        assembled["delivered_capabilities"]
+    );
+    let mut unsigned = receipt.clone();
+    unsigned.signature_hex.clear();
+    let unsigned = json!({ "collection_receipt": unsigned });
+    for (command, input, only, expected) in [
+        ("collect", &json!({ "receipts": [] }), key, 8),
+        ("collect", &receipts, own, 2),
+        ("collect", &receipts, "capabilities", 2),
+        ("assemble", &unsigned, key, 8),
+        ("assemble", &unsigned, own, 8),
+        ("assemble", &unstated, "capabilities", 8),
+        ("assemble", &unstated, "roster", 2),
+    ] {
+        let (code, answer) = frozen.run(command, input, &["--only", only]);
+        assert_eq!(code, expected, "{command} --only {only}: {answer}");
+    }
 
     // A tree that the manifest does not describe is not the frozen cut.
     fs::write(frozen.dir.path().join("tree/added.rs"), "").expect("write");
     for (command, input) in [("collect", &receipts), ("assemble", &assembly(&receipt))] {
-        let (code, answer) = frozen.run(command, input, &[]);
-        assert_eq!(code, 8, "{command}: {answer}");
+        for more in [&[][..], &["--only", "cut"]] {
+            let (code, answer) = frozen.run(command, input, more);
+            assert_eq!(code, 8, "{command} {more:?}: {answer}");
+        }
     }
 }
 
@@ -1360,6 +1571,7 @@ fn cli_flags_are_needed_and_given_once() {
         &["collect", "--milestone", "M0", "--milestone", "M0"],
         &["collect", "--milestone", "M0", "--verifier-key", "00"],
         &["collect", "--slots", "x"],
+        &["collect", "--only", "cut", "--only", "roster"],
         &["assemble", "--milestone"],
         &["assemble", "--milestone", "M0", "--trust", "root.json"],
         &["bundle", "--stage-receipt"],
@@ -1405,41 +1617,5 @@ proptest! {
         let failure = bench.collect(&shuffled).expect_err("one receipt is spoilt");
         prop_assert_eq!(failure.exit_code, 8);
         prop_assert_eq!(&failure.stages_to_reproduce, &[named]);
-    }
-
-    /// BD-067: the verdict on a synthetic tree does not depend on order, and any added or removed package and any
-    /// workflow file turns it into a refusal.
-    #[test]
-    fn prop_bd067_tree_verdict_permutation_invariant_and_mutation_sensitive(
-        order in (2_usize..=10).prop_flat_map(|n| Just((0..n).collect::<Vec<_>>()).prop_shuffle()),
-        mutation in 0_u8..3,
-    ) {
-        let mut packages: Vec<String> = order.iter().map(|i| format!("fquarry-crate-{i}")).collect();
-        let shuffled = packages.clone();
-        packages.sort();
-        let tree = |present: &[String], controls: [&str; 3]| SyntheticTreeManifest {
-            required_packages: packages.clone(),
-            present_packages: present.to_vec(),
-            workflow_paths: Vec::new(),
-            control_ids: controls.map(ToOwned::to_owned).to_vec(),
-        };
-        let verdict = evaluate_synthetic_tree_scope(&tree(&packages, ["C1", "C2", "C3"]));
-        prop_assert_eq!(verdict.exit_code, 0);
-        prop_assert_eq!(
-            &verdict,
-            &evaluate_synthetic_tree_scope(&tree(&shuffled, ["C3", "C1", "C2"]))
-        );
-
-        let mut changed = tree(&shuffled, ["C1", "C2", "C3"]);
-        match mutation {
-            0 => changed.present_packages.push("fquarry-rogue".into()),
-            1 => {
-                changed.present_packages.pop();
-            }
-            _ => changed.workflow_paths.push(".github/workflows/ci.yml".into()),
-        }
-        let verdict = evaluate_synthetic_tree_scope(&changed);
-        prop_assert_eq!(verdict.exit_code, 8);
-        prop_assert_eq!(verdict.refusal_code.as_deref(), Some("FQUARRY-REF-534"));
     }
 }

@@ -1,5 +1,5 @@
 {
-  "roster_id": "bd-068.01.collect-assemble.m0.v2",
+  "roster_id": "bd-068.01.collect-assemble.m0.v3",
   "schema": "fquarry.step_roster.v1",
   "steps": [
     {
@@ -25,11 +25,6 @@
         "receipt_id"
       ],
       "step": "collect-three-stage-exit-0",
-      "world": "Replay"
-    },
-    {
-      "required_detail_fields": [],
-      "step": "sign-collection-receipt",
       "world": "Replay"
     },
     {

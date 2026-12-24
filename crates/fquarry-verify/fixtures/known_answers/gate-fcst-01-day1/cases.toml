@@ -1,0 +1,288 @@
+# GATE-FCST-01 M0, the Day-1 half (BD-048): the original forecast tape in registries/day1_tape (§11.4, §11.7).
+#
+# crates/xtask/examples/program_case.rs runs the commands and describes the fields. The first two cases and the last of
+# the tape look at the whole of it, and between them each row of the roster shows its commitment, its witness and the
+# time that Bitcoin gives it. The controls put together files of the tape that do not belong together. Late intake and
+# early publication are controls of BD-020's half, which has a tape of its own for them.
+#
+# `fcst_day1` in derive_stages.py works out every answer from the bytes of the tape: RFC 8785, BLAKE3, SHA-256 and the
+# headers of the blocks. No value was read from a run. It does not check the Ed25519 signatures. On 2026-12-24 OpenSSL
+# 4.1.0 checked those of the 13 records and of manifest 4, and refused each record with one changed bit.
+#
+# §11 gives the codes: 308 for an intake without a time proof, or with one for other inputs or another opportunity, and
+# 222 for a tape whose chronology nobody can check.
+
+[[cases]]
+name = "lanes"
+program = "xtask"
+words = [
+  "forecast-day1", "check-lanes",
+  "--file", "@registries/forecast_lanes.toml",
+  "--expected-digest", "59b249eedb483ccad820b331c23adf5f39929309ab7a21a29c4edbb822651d6a",
+]
+
+[[cases]]
+name = "roster"
+program = "xtask"
+words = [
+  "forecast-day1", "freeze-roster",
+  "--lanes", "@registries/forecast_lanes.toml",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--out", "frozen.json",
+]
+
+[[cases]]
+name = "rl-agg-03.wpu1321.2026-12"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2026-12/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2026-12.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2026-12.time.json",
+]
+
+[[cases]]
+name = "rl-agg-03.wpu1321.2027-01"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2027-01/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2027-01.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2027-01.time.json",
+]
+
+[[cases]]
+name = "rl-agg-03.wpu1321.2027-02"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2027-02/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2027-02.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2027-02.time.json",
+]
+
+[[cases]]
+name = "rl-agg-03.wpu1321.2027-03"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2027-03/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2027-03.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2027-03.time.json",
+]
+
+[[cases]]
+name = "rl-agg-02.stone.us.2026q4"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-02.stone.us.2026q4/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-02.stone.us.2026q4.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-02.stone.us.2026q4.time.json",
+]
+
+[[cases]]
+name = "rl-agg-02.sand-gravel.us.2026q4"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-02.sand-gravel.us.2026q4/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-02.sand-gravel.us.2026q4.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-02.sand-gravel.us.2026q4.time.json",
+]
+
+[[cases]]
+name = "rl-agg-02.stone.tx.2026q4"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-02.stone.tx.2026q4/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-02.stone.tx.2026q4.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-02.stone.tx.2026q4.time.json",
+]
+
+[[cases]]
+name = "rl-agg-02.sand-gravel.tx.2026q4"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-02.sand-gravel.tx.2026q4/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-02.sand-gravel.tx.2026q4.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-02.sand-gravel.tx.2026q4.time.json",
+]
+
+[[cases]]
+name = "rl-agg-02.stone.us.2027q1"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-02.stone.us.2027q1/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-02.stone.us.2027q1.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-02.stone.us.2027q1.time.json",
+]
+
+[[cases]]
+name = "rl-agg-02.sand-gravel.us.2027q1"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-02.sand-gravel.us.2027q1/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-02.sand-gravel.us.2027q1.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-02.sand-gravel.us.2027q1.time.json",
+]
+
+[[cases]]
+name = "rl-agg-02.stone.tx.2027q1"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-02.stone.tx.2027q1/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-02.stone.tx.2027q1.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-02.stone.tx.2027q1.time.json",
+]
+
+[[cases]]
+name = "rl-agg-02.sand-gravel.tx.2027q1"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-02.sand-gravel.tx.2027q1/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-02.sand-gravel.tx.2027q1.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-02.sand-gravel.tx.2027q1.time.json",
+]
+
+[[cases]]
+name = "rl-agg-01.vmc.shipments.2027q1"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-01.vmc.shipments.2027q1/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-01.vmc.shipments.2027q1.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-01.vmc.shipments.2027q1.time.json",
+]
+
+[[cases]]
+name = "rl-agg-05.msha.hours.2027q1"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-05.msha.hours.2027q1/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-05.msha.hours.2027q1.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-05.msha.hours.2027q1.time.json",
+]
+
+# Every file of the tape at once, with the byte streams.
+[[cases]]
+name = "tape"
+program = "xtask"
+words = [
+  "forecast-day1", "verify-tape",
+  "--lanes", "@registries/forecast_lanes.toml",
+  "--tape-dir", "@registries/day1_tape",
+  "--witness-config", "@registries/witness_trust.json",
+]
+
+# The baselines of these two rows have the same length.
+[[cases]]
+name = "neg-baseline-of-another-row"
+program = "xtask"
+words = [
+  "forecast-day1", "write-commitment",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--spec", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2026-12/commitment.json",
+  "--dist", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2026-12/distribution.bin",
+  "--baseline", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2027-01/baseline.bin",
+  "--inputs", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2026-12/as_of_inputs.bin",
+  "--out-dir", "new",
+]
+mentions = { "/message" = ["pinned Baseline stream digest mismatch"] }
+
+[[cases]]
+name = "neg-witness-of-another-row"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2026-12/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2027-01.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2027-01.time.json",
+]
+mentions = { "/message" = ["does not bind commitment"] }
+
+# The record is right. The proof belongs to the same manifest, but its salt opens the entry of another row.
+[[cases]]
+name = "neg-proof-of-another-row"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2026-12/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2026-12.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2027-01.time.json",
+]
+mentions = { "/message" = ["manifest 4 does not hold this commitment"] }
+
+[[cases]]
+name = "neg-no-time-proof"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2026-12/commitment.json",
+  "--witness-config", "@registries/witness_trust.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2026-12.json",
+]
+mentions = { "/message" = ["has no time evidence"] }
+
+[[cases]]
+name = "neg-no-trust-file"
+program = "xtask"
+words = [
+  "forecast-day1", "check-witness",
+  "--roster", "@registries/day1_tape/roster.json",
+  "--commitment", "@registries/day1_tape/commitments/rl-agg-03.wpu1321.2026-12/commitment.json",
+  "--witness-record", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2026-12.json",
+  "--time-evidence", "@registries/day1_tape/witnesses/rl-agg-03.wpu1321.2026-12.time.json",
+]
+mentions = { "/message" = ["witness trust root is not configured"] }
+
+# The header says that the owner provided a witness, and nothing here shows it.
+[[cases]]
+name = "neg-tape-without-trust-file"
+program = "xtask"
+words = [
+  "forecast-day1", "verify-tape",
+  "--lanes", "@registries/forecast_lanes.toml",
+  "--tape-dir", "@registries/day1_tape",
+]
+mentions = { "/message" = ["trust_status"] }
