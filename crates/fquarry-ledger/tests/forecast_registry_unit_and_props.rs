@@ -3758,6 +3758,26 @@ proptest! {
         }
     }
 
+    // INV-FCST-3: eligibility is computed from the witness and the audited information. No amount of
+    // information stands in for the witness, and 340 of the 341 registered items are not enough.
+    #[test]
+    fn prop_promotion_needs_the_witness_and_the_registered_information(
+        audited in prop_oneof![0u64..341, 338u64..345, any::<u64>()],
+        witnessed in any::<bool>(),
+    ) {
+        let monitor = register_gate_fcst_03_dot_monitor(audited).unwrap();
+        prop_assert_eq!(monitor.skill_claim_status == "Pending", audited < 341);
+        let answer = monitor
+            .evaluate_promotion_eligibility(witnessed)
+            .map_err(|error| (error.code(), error.exit_code()));
+        let expected = match (witnessed, audited < 341) {
+            (false, _) => Err(("FQUARRY-REF-308", 8)),
+            (true, true) => Err(("FQUARRY-REF-223", 4)),
+            (true, false) => Ok(()),
+        };
+        prop_assert_eq!(answer, expected);
+    }
+
     // Property (d): every due row stays in the count, whether its submission was refused as late, is
     // still open or is missing from the tape, and the ratio is 1 iff every row is closed.
     #[test]
