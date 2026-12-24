@@ -100,8 +100,8 @@ wp = "WP-04"
 bead = "BD-010, BD-011"
 fallback = "narrow: independently witnessed local std supervision after the §35.7 fix cycle"
 kind = "deterministic"
-expected_roster = "crates/fquarry-runtime/tests/fixtures/bd010_roster.json, crates/fquarry-runtime/tests/fixtures/bd011_roster.json"
-mutated_controls = "changed-payload, missing-cell, scenario-not-synthetic, damaged-frame, unregistered-verb, witness-of-another-target, lab-release-before-reap, cancel-pre, recover-crash, io-failure, commit-after-abort"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/int-as-001-intake/stage.json, crates/fquarry-verify/fixtures/known_answers/int-as-001-worker/stage.json"
+mutated_controls = "1c446498cb70cafd937d7dfeb3f5d14f9e5120c3999edd5b3f04d533666a5953, 95e873bd9e496629af0a7aa43ae9206e92b9a43766bd612dce82edc223e1f605"
 
 [[stages]]
 stage_key = "ccb64cfd5a1dd2c83868b547fad607056622782c576d6adead34d8f90ed7b322"
@@ -112,8 +112,8 @@ wp = "WP-05"
 bead = "BD-012"
 fallback = "date moves (KILL-GYM-SEAL)"
 kind = "deterministic"
-expected_roster = "crates/fquarry-sealer/tests/fixtures/bd012_roster.json"
-mutated_controls = "deny-file, deny-ipc, deny-handles, reject-artifact, planted-disclosure, missing-witness"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-seal-01/stage.json"
+mutated_controls = "b02c3c6e47bd2554a654637d35dfa60ae44816ca6b1c82467511b183eff3773a"
 
 [[stages]]
 stage_key = "57e2d002e745543753cace2695a674a3811c61c698b543c595bd65865d00652c"
