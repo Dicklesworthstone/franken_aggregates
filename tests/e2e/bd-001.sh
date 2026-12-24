@@ -101,6 +101,14 @@ elif name == "handoff":
         require(receipt["admitted"] is False, f"{short}: a producer's receipt claims admission")
 else:
     raise SystemExit(f"unknown step {name}")
+# Every record names the same inputs: the clean build manifest that the first step printed for this tree.
+if name != "allowlist":
+    try:
+        report = json.loads((out / "allowlist.json").read_bytes())
+    except ValueError:
+        report = {}
+manifest = report.get("build_manifest_digest")
+require(manifest is not None, "the first step printed no clean build manifest digest")
 if problems:
     code = code or 8
 record = {
@@ -109,7 +117,7 @@ record = {
     "refusal_code": "FQUARRY-REF-534" if problems and name in ("allowlist", "controls") else
                     "FQUARRY-REF-530" if problems else None,
     "duration_ms": (time.monotonic_ns() - started) // 1_000_000, "output_digests": {"stdout": b3(raw)},
-    "detail": {"commit": commit, "inputs_digest": b3(stack_lock), "problems": problems, **detail},
+    "detail": {"commit": commit, "inputs_digest": manifest, "problems": problems, **detail},
 }
 (out / f"{name}.json").write_bytes(raw)
 with open(out / "smoke.jsonl", "ab") as log:
