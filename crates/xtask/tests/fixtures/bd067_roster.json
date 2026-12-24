@@ -18,6 +18,7 @@
     {"step": "n11", "world": "Replay"},
     {"step": "n12", "world": "Replay"},
     {"step": "d1", "world": "Replay"},
+    {"step": "d2", "world": "Replay"},
     {"step": "bundle", "world": "Replay"},
     {"step": "verify", "world": "Replay"}
   ]

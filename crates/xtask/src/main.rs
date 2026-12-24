@@ -95,6 +95,7 @@ fn run() -> i32 {
         "forecast-day1" => xtask::forecast_day1::run_cli(&args[1..]),
         "check-rider" => xtask::rider::run_cli(&args[1..]),
         "gen-refusals" => xtask::gen_refusals::run_gen_refusals_cli(&args[1..]),
+        "gen-verbs" => xtask::gen_verbs::run_cli(&args[1..]),
         "registry-check" => xtask::gen_refusals::run_registry_check_cli(&args[1..]),
         "slices" => run_slices_cmd(&args[1..]),
         "sign-collection-receipt" => xtask::sign_collection::run_cli(&args[1..]),
@@ -1064,6 +1065,9 @@ fn print_help() {
     );
     println!(
         "  xtask gen-refusals    [--root <dir>] [--registry <path>] [--out <path>] [--check] [--output <path>]"
+    );
+    println!(
+        "  xtask gen-verbs       [--root <dir>] [--registry <path>] [--scope <path>] [--out <path>] [--check]"
     );
     println!(
         "  xtask registry-check  [--root <dir>] [--registry <path>] [--run-controls | --control <NC1..NC5>] [--output <path>]"

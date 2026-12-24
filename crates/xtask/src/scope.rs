@@ -2579,6 +2579,14 @@ fn check_routes_and_remedies(
         }
     }
 
+    // The command table that the `fquarry` program is built with, whenever the tree has one.
+    if let Some(drift) = crate::gen_verbs::table_drift(root) {
+        violations.push(ScopeViolation::new(
+            ViolationKind::MutatedUntrackedGeneratedSource,
+            drift,
+        ));
+    }
+
     if refusals_path.exists() {
         match fs::read_to_string(&refusals_path) {
             Ok(text) => {

@@ -5,7 +5,9 @@
 //! - `tree-check`: the exact M0 scope of that tree;
 //! - `p1`, `n1` to `n12`: a frozen control of plan §36.7. It finds `Accepted`, or the violation that it plants;
 //! - `d1`: the milestone collector gets one receipt for each M0 exit stage, except that GATE-TALLY-01's slot holds
-//!   GATE-PLANT-01's receipt again. The receipts are stand-ins, signed with a key that no trust root holds.
+//!   GATE-PLANT-01's receipt again. The receipts are stand-ins, signed with a key that no trust root holds;
+//! - `d2`: the command table of the `fquarry` program with one word changed. A folder that holds only the table and
+//!   its two registries is checked before and after the change, and the change adds one violation: the drifted table.
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -23,7 +25,10 @@ use fquarry_wire::hex::encode_hex;
 use serde_json::json;
 use xtask::controls::{ControlExecution, FROZEN_CONTROL_IDS, run_frozen_control};
 use xtask::external_case::{self, Cases, Finding, Options};
-use xtask::scope::{Milestone, ScopeCheckOptions, run_scope_check};
+use xtask::gen_verbs::{
+    DEFAULT_GENERATED_VERBS_REL, DEFAULT_SCOPE_REGISTRY_REL, DEFAULT_VERBS_REGISTRY_REL,
+};
+use xtask::scope::{Milestone, ScopeCheckOptions, ScopeViolation, run_scope_check};
 
 struct Scope {
     options: Options,
@@ -181,6 +186,62 @@ impl Scope {
             report: json!({ "receipts": receipts.len(), "collects_without_the_duplicate": complete, "failure": failure }),
         })
     }
+
+    fn changed_command_table(&self) -> Result<Finding, String> {
+        let staged = tempfile::tempdir().map_err(|e| e.to_string())?;
+        for relative in [
+            DEFAULT_SCOPE_REGISTRY_REL,
+            DEFAULT_VERBS_REGISTRY_REL,
+            DEFAULT_GENERATED_VERBS_REL,
+        ] {
+            let to = staged.path().join(relative);
+            let folder = to.parent().ok_or("a staged file has no folder")?;
+            std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+            std::fs::copy(self.options.tree.join(relative), &to)
+                .map_err(|e| format!("{relative}: {e}"))?;
+        }
+        let check = || {
+            let mut options =
+                ScopeCheckOptions::bootstrap(staged.path().to_path_buf(), BTreeMap::new());
+            options.exact_milestone = Some(Milestone::M0);
+            options.runner_kind_raw = self.options.runner_kind.clone();
+            options.runner_host = self.options.runner_host.clone();
+            run_scope_check(&options)
+        };
+
+        let names_the_table =
+            |violation: &ScopeViolation| violation.detail.contains(DEFAULT_GENERATED_VERBS_REL);
+        let before = check();
+        if before.violations.iter().any(names_the_table) {
+            return Err("the command table of this commit is not the one of its registries".into());
+        }
+        let table = staged.path().join(DEFAULT_GENERATED_VERBS_REL);
+        let source = std::fs::read_to_string(&table).map_err(|e| e.to_string())?;
+        let changed = source.replacen("GATE-SURF-01", "GATE-SURF-02", 1);
+        if changed == source {
+            return Err("the command table has no word to change".into());
+        }
+        std::fs::write(&table, changed).map_err(|e| e.to_string())?;
+        let after = check();
+
+        let added: Vec<_> = after
+            .violations
+            .iter()
+            .filter(|violation| !before.violations.contains(violation))
+            .collect();
+        Ok(Finding {
+            exit_code: after.exit_code,
+            refusal_code: after.refusal_code.clone(),
+            found: added
+                .iter()
+                .map(|violation| format!("{:?}", violation.kind))
+                .collect::<Vec<_>>()
+                .join(","),
+            holds: after.violations.len() == before.violations.len() + 1
+                && added.iter().all(|violation| names_the_table(violation)),
+            report: json!({ "added": added }),
+        })
+    }
 }
 
 impl Cases for Scope {
@@ -191,7 +252,7 @@ impl Cases for Scope {
         ["tree-check".to_owned()]
             .into_iter()
             .chain(frozen)
-            .chain(["d1".to_owned()])
+            .chain(["d1".to_owned(), "d2".to_owned()])
             .collect()
     }
 
@@ -199,6 +260,7 @@ impl Cases for Scope {
         match case {
             "tree-check" => self.tree_check(),
             "d1" => self.receipt_in_two_slots(),
+            "d2" => self.changed_command_table(),
             _ => self.frozen_control(&case.to_uppercase()),
         }
     }

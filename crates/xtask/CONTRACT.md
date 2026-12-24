@@ -24,6 +24,7 @@ Unregistered subcommands are refused with exit code 2 (`FQUARRY-REF-492`).
 | `time-witness` | BD-048.01 (WP-09) | BD-048, BD-020, the witness service on the mirror host | GATE-FCST-01 | Retire once another service signs commitments and first prints with proofs that `fquarry forecast` accepts. |
 | `check-rider` | BD-019.01 (WP-08) | BD-019.01, BD-019, BD-013, BD-068, verification runner | GATE-LIC-01 | Retire only if superseded by an admitted verifier-native rider checker with parity receipts. |
 | `gen-refusals` | BD-007 (WP-02) | BD-007, BD-009, BD-010, BD-019, BD-024, BD-067 | GATE-CORE-01 | Retire only if superseded by a verified registry compiler producing byte-identical `fquarry-core::refusal::generated` tables with parity receipts. |
+| `gen-verbs` | BD-002 (WP-01) | BD-002, BD-024.03, BD-067, the `fquarry` command table | GATE-SCOPE-01 | Retire only if superseded by a verified registry compiler producing a byte-identical `fquarry-cli::registry::generated` table with parity receipts. |
 | `registry-check` | BD-007 (WP-02) | BD-007, BD-024, BD-067, verification runner | GATE-CORE-01 | Retire only if superseded by an admitted verifier-native registry validator enforcing all App. H.1 / App. I controls with parity receipts. |
 
 Later beads add and register their own subcommands in `crates/xtask/src/allowlist.rs` and this table:
@@ -264,6 +265,27 @@ Status: implemented at BD-007 (WP-02, M0); producer verification is `PassSelfVer
   `fquarry-verify` receipt (ADJ-R1-3, Lesson L5).
 - Static template validation does not replace BD-024.03's runtime `G-NEXT-1` verification of rendered remedies
   against live receiving parsers across all milestones.
+
+---
+
+## Contract Section: `xtask gen-verbs` (BD-002)
+
+- **Input:** `registries/verbs.toml` and `registries/scope.toml` below `--root`, or the files of `--registry` and
+  `--scope`.
+- **Output:** `crates/fquarry-cli/src/registry/generated.rs`, or `--out`. `--check` writes nothing and compares. One
+  canonical JSON line reports the status (`written`, `up_to_date`, `drift`, `missing`), the counts, the bound ids
+  without a row, and the BLAKE3 digests of both inputs, of the effective view, and of the table.
+- **Byte stability:** the text depends on the two files only. No time, folder, locale, hash seed or row order enters it.
+- `check-allowlist` makes the same comparison and reports a difference as `MutatedUntrackedGeneratedSource`.
+
+| Code | Exit | When |
+|---|---:|---|
+| `FQUARRY-REF-534` | 8 | `--check` finds another table or none; the registries are invalid |
+| `FQUARRY-REF-235` | 5 | a file cannot be read or written |
+| `FQUARRY-REF-492` | 2 | an unknown flag or a flag without its value |
+
+- **No claim:** the command shows that the table belongs to the registries. That the roster is the one of plan §34.7
+  is what `tests/gen_verbs.rs` checks, and that the commands work is GATE-SURF-01.
 
 ---
 

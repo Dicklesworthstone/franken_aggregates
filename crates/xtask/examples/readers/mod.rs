@@ -1,19 +1,19 @@
-#![forbid(unsafe_code)]
-//! The readers behind GATE-DATA-03 M0 (BD-019.04, .05, .06, .07 and .09) for `tests/e2e/lib/battery.sh` and for the
-//! verifier's rerun. `xtask::external_case` describes the common options.
+//! The cases of the two stages of GATE-DATA-03 M0, for `tests/e2e/lib/battery.sh` and for the verifier's rerun:
+//! `data_03_readers_case` and `data_03_case`. `xtask::external_case` describes the common options.
 //!
 //! - `--pins`: the folder that `tests/e2e/lib/ship.sh` filled with `fquarry`, `fquarry-ingest`, `fquarry-mirror` and
 //!   `range-audit`. Each case runs one of them, as a user would.
 //! - `--archives`: the folder that `tests/e2e/lib/reader_files.py` filled with the made-up files and `inputs.json`.
 //!
-//! `gate-data-03-readers/cases.toml` holds the cases and says what each field of one means. This program knows none
-//! of the answers: it copies out what the fixture names, and `stage.json` holds what that has to be. The cases of
-//! one run share a folder, and a case first runs those that it needs.
+//! The `cases.toml` of a stage holds its cases, and that of `gate-data-03-readers` says what each field of one means.
+//! This program knows none of the answers: it copies out what the fixture names, and `stage.json` holds what that has
+//! to be. The cases of one run share a folder, and a case first runs those that it needs.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead as _, BufReader, Write as _};
+use std::marker::PhantomData;
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -30,15 +30,16 @@ use tempfile::TempDir;
 use xtask::canonical::to_canonical_json_bytes;
 use xtask::external_case::{self, Cases, Finding, Options};
 
-#[allow(dead_code, reason = "this gate has no pinned sibling program")]
-mod pins;
-#[allow(dead_code, reason = "this gate has no ledger to damage")]
-mod shipped;
+use crate::pins::{once, read, sha256};
+use crate::shipped::{Shipped, envelope, one_line};
 
-use pins::{once, read, sha256};
-use shipped::{Shipped, envelope, one_line};
+/// What sets one stage apart from another.
+pub trait Stage {
+    const MODE: &'static str;
+    /// The cases, as a path in the tree.
+    const GIVEN: &'static str;
+}
 
-const GIVEN: &str = "crates/fquarry-verify/fixtures/known_answers/gate-data-03-readers/cases.toml";
 const ROSTER: &str = "registries/m0_week1_mirror.toml";
 const DIALECTS: &str = "registries/dialects.toml";
 const PROGRAMS: [&str; 4] = ["fquarry", "fquarry-ingest", "fquarry-mirror", "range-audit"];
@@ -52,6 +53,9 @@ struct Given {
     asks: BTreeMap<String, Ask>,
     made: Made,
     cases: Vec<Case>,
+    /// What the script of the stage expects of files that this program does not get.
+    #[serde(default, rename = "captured")]
+    _captured: IgnoredAny,
 }
 
 /// The builder of the files reads the rest.
@@ -84,10 +88,13 @@ struct Case {
     same: Vec<[String; 3]>,
     query: Option<Query>,
     damage: Option<Damage>,
+    change: Option<Change>,
     #[serde(default)]
     other_pin: bool,
     #[serde(default)]
     hidden: Vec<String>,
+    #[serde(default)]
+    tells: Vec<String>,
     leaves_no: Option<String>,
     /// The content of the case's file, for its builder.
     #[serde(default, rename = "made")]
@@ -116,6 +123,19 @@ struct Damage {
     copy: String,
     to: String,
     digest: [String; 2],
+    #[serde(default)]
+    missing: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    copy: String,
+    to: String,
+    file: Option<String>,
+    set: BTreeMap<String, Value>,
+    #[serde(default)]
+    seal: bool,
 }
 
 struct Programs {
@@ -145,7 +165,8 @@ struct Answered {
     stderr: Vec<u8>,
 }
 
-struct Readers {
+struct Readers<S> {
+    stage: PhantomData<S>,
     tree: PathBuf,
     archives: PathBuf,
     given: Given,
@@ -187,12 +208,12 @@ fn is_nothing(value: &Value) -> bool {
     }
 }
 
-/// Whether `text` contains `number` by itself and not as a part of a longer word, such as a digest.
-fn gives_away(text: &[u8], number: &str) -> bool {
+/// Whether `text` has `word` by itself and not as a part of a longer one.
+fn has_word(text: &[u8], word: &str) -> bool {
     let text = String::from_utf8_lossy(text);
-    text.match_indices(number).any(|(start, _)| {
+    text.match_indices(word).any(|(start, _)| {
         let before = text[..start].chars().next_back();
-        let after = text[start + number.len()..].chars().next();
+        let after = text[start + word.len()..].chars().next();
         [before, after]
             .into_iter()
             .flatten()
@@ -216,27 +237,72 @@ fn files_in(path: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// Copy the folder `from` to `to`, and change one byte in the file whose name is `digest`.
-fn damaged_copy(from: &Path, to: &Path, digest: &str) -> Result<(), String> {
-    let mut damaged = 0;
+/// Copy the file `from`, or every file below it, to `to`. The copies can be written to.
+fn copied(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut copies = Vec::new();
     for file in files_in(from)? {
-        let copy = to.join(file.strip_prefix(from).map_err(|e| e.to_string())?);
+        let copy = match file.strip_prefix(from).map_err(|e| e.to_string())? {
+            below if below.as_os_str().is_empty() => to.to_owned(),
+            below => to.join(below),
+        };
         let parent = copy.parent().ok_or("a file without a folder")?;
         fs::create_dir_all(parent).map_err(at(parent))?;
         fs::copy(&file, &copy).map_err(at(&copy))?;
-        if file.file_name().is_some_and(|name| name == digest) {
-            fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).map_err(at(&copy))?;
-            let mut bytes = read(&copy)?;
-            let middle = bytes.len() / 2;
-            *bytes.get_mut(middle).ok_or("the file to damage is empty")? ^= 1;
-            write(&copy, bytes)?;
-            damaged += 1;
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).map_err(at(&copy))?;
+        copies.push(copy);
+    }
+    Ok(copies)
+}
+
+/// Copy the folder `from` to `to`, where the file whose name is `digest` has another byte or is `missing`.
+fn damaged_copy(from: &Path, to: &Path, digest: &str, missing: bool) -> Result<(), String> {
+    let mut copies = copied(from, to)?;
+    copies.retain(|copy| copy.file_name().is_some_and(|name| name == digest));
+    let [copy] = copies.as_slice() else {
+        let found = copies.len();
+        return Err(format!("{} has {found} files {digest}", from.display()));
+    };
+    if missing {
+        return fs::remove_file(copy).map_err(at(copy));
+    }
+    let mut bytes = read(copy)?;
+    let middle = bytes.len() / 2;
+    *bytes.get_mut(middle).ok_or("the file to damage is empty")? ^= 1;
+    write(copy, bytes)
+}
+
+/// Copy a JSON file, or a folder with one, and set other values at some places of it.
+fn changed_copy(from: &Path, to: &Path, change: &Change) -> Result<(), String> {
+    copied(from, to)?;
+    let path = change.file.as_ref().map_or(to.into(), |file| to.join(file));
+    let mut value: Value =
+        serde_json::from_slice(&read(&path)?).map_err(|e| format!("{}: {e}", path.display()))?;
+    for (place, new) in &change.set {
+        let old = value
+            .pointer_mut(place)
+            .ok_or_else(|| format!("{} has no {place}", path.display()))?;
+        if old == new {
+            return Err(format!("{place} is already {new}"));
         }
+        *old = new.clone();
     }
-    match damaged {
-        1 => Ok(()),
-        found => Err(format!("{} has {found} files {digest}", from.display())),
+    if change.seal {
+        value["manifest_sha256"] = manifest_digest(&value)?.into();
     }
+    write(&path, to_canonical_json_bytes(&value)?)
+}
+
+/// The digest that FMT-CORPUS-1 gives a manifest: BLAKE3 over a domain and the canonical JSON of all other fields.
+fn manifest_digest(manifest: &Value) -> Result<String, String> {
+    let mut fields = manifest
+        .as_object()
+        .ok_or("a manifest that is no object")?
+        .clone();
+    fields.remove("manifest_sha256");
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"fquarry.fmt_corpus_1.manifest.v1\0");
+    hasher.update(&to_canonical_json_bytes(&fields)?);
+    Ok(hasher.finalize().to_hex().to_string())
 }
 
 /// Give out `pages` on a free port of this computer for as long as this program runs. Any other page answers 503.
@@ -274,14 +340,15 @@ fn reply(mut stream: &TcpStream, pages: &BTreeMap<String, Vec<u8>>) -> io::Resul
     stream.write_all(body)
 }
 
-impl Readers {
+impl<S: Stage> Readers<S> {
     fn open(options: Options) -> Result<Self, String> {
         let [pins, archives]: [String; 2] = options
             .own
             .try_into()
             .map_err(|_| "two folders, `--pins` and `--archives`")?;
         Ok(Self {
-            given: parse(&options.tree.join(GIVEN))?,
+            stage: PhantomData,
+            given: parse(&options.tree.join(S::GIVEN))?,
             programs: Programs::open(&options.tree, pins.into(), &PROGRAMS)?,
             tree: options.tree,
             archives: archives.into(),
@@ -463,9 +530,14 @@ impl Readers {
         if let Some(query) = &case.query {
             self.write_query(folder, case, query)?;
         }
-        if let Some(Damage { copy, to, digest }) = &case.damage {
-            let digest = self.told(&digest[0], &digest[1])?;
-            damaged_copy(&folder.join(copy), &folder.join(to), &digest)?;
+        if let Some(damage) = &case.damage {
+            let digest = self.told(&damage.digest[0], &damage.digest[1])?;
+            let (from, to) = (folder.join(&damage.copy), folder.join(&damage.to));
+            damaged_copy(&from, &to, &digest, damage.missing)?;
+        }
+        if let Some(change) = &case.change {
+            let to = folder.join(change.to.replace("{}", &case.name));
+            changed_copy(&folder.join(&change.copy), &to, change)?;
         }
         let programs = if case.other_pin {
             self.altered()?
@@ -547,12 +619,18 @@ impl Readers {
                 failures.push(format!("{place} is not that of {earlier}"));
             }
         }
-        for number in &case.hidden {
+        // Also as a part of a longer word: a telephone number may have its country code in front.
+        for hidden in &case.hidden {
             if [&answered.stdout, &answered.stderr]
                 .into_iter()
-                .any(|text| gives_away(text, number))
+                .any(|text| String::from_utf8_lossy(text).contains(hidden.as_str()))
             {
-                failures.push("the answer gives a withheld number away".into());
+                failures.push("the answer gives away what it has to hide".into());
+            }
+        }
+        for name in &case.tells {
+            if !has_word(&answered.stdout, name) {
+                failures.push(format!("the answer does not name {name}"));
             }
         }
         if let Some(path) = &case.leaves_no
@@ -564,8 +642,8 @@ impl Readers {
     }
 }
 
-impl Cases for Readers {
-    const MODE: &'static str = "gate-data-03-readers-m0-v1";
+impl<S: Stage> Cases for Readers<S> {
+    const MODE: &'static str = S::MODE;
 
     fn names(&self) -> Vec<String> {
         let cases = self.given.cases.iter();
@@ -605,9 +683,9 @@ impl Cases for Readers {
     }
 }
 
-fn main() -> ExitCode {
+pub fn run<S: Stage>() -> ExitCode {
     external_case::run(&["--pins", "--archives"], |options| {
-        Readers::open(options).unwrap_or_else(|message| {
+        Readers::<S>::open(options).unwrap_or_else(|message| {
             eprintln!("{message}");
             std::process::exit(5)
         })
