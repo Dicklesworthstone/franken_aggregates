@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# BD-019.04, .05, .06, .07 and .09: how the shipped programs read, check, keep and refuse the kinds of files behind
-# GATE-DATA-03, up to the verdict of the independent verifier. The five beads share one stage, which has one roster and
-# one verdict, so the script of each runs all of it:
+# BD-019.04 to .09: how the shipped programs read, check, keep and refuse the kinds of files behind GATE-DATA-03, up to
+# the verdict of the independent verifier. The six beads share one stage, which has one roster and one verdict, so the
+# script of each runs all of it, except bd-019.08.sh, which is a log of its own:
 #   .04  accept-bare-quote to rfc4180-unchanged: MSHA files, which do not escape the quotes inside a cell
 #   .05  two-tables to operator-named-total: workbooks with one table per county, each with its printed subtotal
 #   .06  extract to wrong-digest: tables on the pages of a PDF, read by the pinned extractor
 #   .07  capture to adopt-unavailable: from a receipt of the mirror to a typed claim
+#   .08  whole-document to arcgis-cut-off: the table in a JSON document that a pointer names
 #   .09  planted-leak to too-large: what a table with withheld cells, or a plant with missing meters, still gives away
 # Every file is made up. So this is not the exit of GATE-DATA-03, which bd-019.03.sh produces. The captured files of
 # the agencies are read by the `captured` modes of bd-019.05.sh, bd-019.06.sh and bd-019.07.sh.

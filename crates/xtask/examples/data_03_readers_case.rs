@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
-//! The readers behind GATE-DATA-03 M0 (BD-019.04, .05, .06, .07 and .09), on made-up files. `readers` describes the
-//! options and runs the cases of `gate-data-03-readers/cases.toml`.
+//! The readers behind GATE-DATA-03 M0 (BD-019.04 to .09), on made-up files. `readers` describes the options and runs
+//! the cases of `gate-data-03-readers/cases.toml`.
 
 #[allow(dead_code, reason = "this gate has no pinned sibling program")]
 mod pins;

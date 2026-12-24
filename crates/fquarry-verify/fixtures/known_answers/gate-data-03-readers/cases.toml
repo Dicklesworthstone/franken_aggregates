@@ -1,4 +1,4 @@
-# The readers behind GATE-DATA-03 (BD-019.04, .05, .06, .07 and .09), on files that this fixture makes up.
+# The readers behind GATE-DATA-03 (BD-019.04 to .09), on files that this fixture makes up.
 #
 # This is not the exit of GATE-DATA-03, which BD-019.03 produces: it shows how the shipped programs read, check, keep
 # and refuse files of these forms, and nothing about the real corpus. Every row, name and figure here is invented.
@@ -12,6 +12,7 @@
 # - what a table gives away by moving figures between withheld cells while every row and column keeps its total. A
 #   cell that cannot move is exact. One that stays at or above four fifths of its highest value is narrow
 #   (CONTRACT.md of `fquarry-core`, "Range audit"), and any other is wide;
+# - the rows of a JSON document by following the pointer of its selection as RFC 6901 says;
 # - the sources of MVC-0 from the table of §38.8, and the pinned PDF extractor from registries/dialects.toml.
 #
 # A case runs one command: the words of its `ask`, or its own. `%` is the folder of the run, `&` the folder with the
@@ -108,6 +109,18 @@ words = """fquarry data quarantine --file %/{}.pdf --pdf-table %/totals.json --w
   --dialect ok_dom_pdf_v1 --source ok.dom --emit-report --check-pii --json"""
 read = ["{}.pdf", "/data/content_digest"]
 
+[asks.records]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.json --json-table %/{}.table.json --worker-bin &/fquarry-ingest
+  --dialect sec_edgar_json_v1 --source sec.edgar --emit-report --check-pii --json"""
+read = ["{}.json", "/data/content_digest"]
+
+[asks.arcgis]
+shows = "quarantine"
+words = """fquarry data quarantine --file %/{}.json --json-table %/{}.table.json --worker-bin &/fquarry-ingest
+  --dialect ntad_arcgis_json_v1 --source dot.ntad --emit-report --check-pii --json"""
+read = ["{}.json", "/data/content_digest"]
+
 [asks.claims]
 shows = "claims"
 words = "fquarry claim show --input %/{}.query.json --json"
@@ -146,7 +159,8 @@ terms = "Invented terms"
   ["Invented Gravel", "V2", "Sand & Gravel", 250],
 ]
 
-# What the commands are told about each layout. `like` is another one without its totals.
+# What the commands are told about each layout. `like` is another one without its totals, and what stands beside it
+# replaces what that one says. The selection of a JSON document is `<its case>.table`.
 [made.selections.counties]
 sheet = "2025"
 header_row = 2
@@ -227,6 +241,36 @@ columns = [
   { left = 25000, right = 31000, content = "code", output_header = "MATERIAL_CODE" },
   { left = 31000, right = 37000, content = "integer", output_header = "RSLA" },
 ]
+
+[made.selections."whole-document.table"]
+pointer = ""
+shape = "record_array"
+columns = [{ field = "record_id", output_header = "ID" }, { field = "quantity", output_header = "SOURCE_TONS" }]
+[made.selections."one-key.table"]
+like = "whole-document.table"
+pointer = "/records"
+[made.selections."nested-pointer.table"]
+like = "whole-document.table"
+pointer = "/a/b/0/rows"
+[made.selections."escaped-slash.table"]
+like = "whole-document.table"
+pointer = "/tons~1year"
+[made.selections."escaped-tilde.table"]
+like = "whole-document.table"
+pointer = "/tons~01year"
+[made.selections."missing-pointer.table"]
+like = "whole-document.table"
+pointer = "/absent"
+
+[made.selections."arcgis-answer.table"]
+pointer = ""
+shape = "arcgis_feature_set"
+columns = [{ field = "id", output_header = "ID" }, { field = "value", output_header = "SOURCE_TONS" }]
+[made.selections."arcgis-rows-alone.table"]
+like = "arcgis-answer.table"
+pointer = "/features"
+[made.selections."arcgis-cut-off.table"]
+like = "arcgis-answer.table"
 
 # BD-019.04: MSHA does not escape the quotes inside a cell.
 
@@ -530,6 +574,67 @@ words = "fquarry-ingest adopt --mirror-dir %/gone --store %/refused-store --sour
 needs = ["unavailable"]
 leaves_no = "refused-store"
 refused = ["FQUARRY-REF-267", "unavailable_mirror_receipt"]
+
+# BD-019.08: the table that a JSON pointer names. Rows of 999 tons lie where a wrong reading of the pointer ends.
+
+[[cases]]
+name = "whole-document"
+ask = "records"
+made.json = '[{"record_id": "r1", "quantity": 25}, {"record_id": "r2", "quantity": 3}]'
+
+[[cases]]
+name = "one-key"
+ask = "records"
+made.json = '''{"/records": [{"record_id": "x", "quantity": 999}],
+"records": [{"record_id": "k1", "quantity": 25}]}'''
+
+[[cases]]
+name = "nested-pointer"
+ask = "records"
+made.json = '''{"a": {"b": [{"rows": [{"record_id": "n1", "quantity": 40}, {"record_id": "n2", "quantity": 2}]},
+{"rows": [{"record_id": "x", "quantity": 999}]}]}, "rows": [{"record_id": "x", "quantity": 999}]}'''
+
+# `~1` is a slash in a key and `~0` a tilde. Read in the wrong order, `~01` would become a slash too.
+[[cases]]
+name = "escaped-slash"
+ask = "records"
+made.json = '''{"tons/year": [{"record_id": "s1", "quantity": 7}],
+"tons~1year": [{"record_id": "x", "quantity": 999}]}'''
+
+[[cases]]
+name = "escaped-tilde"
+ask = "records"
+made.json = '''{"tons/year": [{"record_id": "x", "quantity": 999}],
+"tons~1year": [{"record_id": "t1", "quantity": 11}]}'''
+
+[[cases]]
+name = "missing-pointer"
+ask = "records"
+made.json = '{"records": [{"record_id": "x", "quantity": 999}]}'
+refused = ["FQUARRY-REF-261", "json_pointer_not_found"]
+
+# An answer in the form of ArcGIS. The first value is 2^53 + 1, which no 64-bit float holds.
+[[cases]]
+name = "arcgis-answer"
+ask = "arcgis"
+made.json = '''{"exceededTransferLimit": false, "features": [
+{"attributes": {"id": "A", "value": 9007199254740993}, "geometry": {"x": 1.25, "y": 2.5}},
+{"attributes": {"id": "B", "value": 7}}]}'''
+
+# The rows alone do not say whether the server had more of them. So the selection has to name the answer around them.
+[[cases]]
+name = "arcgis-rows-alone"
+ask = "arcgis"
+made.json = '''{"exceededTransferLimit": false, "features": [
+{"attributes": {"id": "A", "value": 9007199254740993}, "geometry": {"x": 1.25, "y": 2.5}},
+{"attributes": {"id": "B", "value": 7}}]}'''
+refused = ["FQUARRY-REF-261", "invalid_or_over_budget_json_record"]
+
+[[cases]]
+name = "arcgis-cut-off"
+ask = "arcgis"
+made.json = '{"features": [{"attributes": {"id": "A", "value": 7}}], "exceededTransferLimit": true}'
+refused = ["FQUARRY-REF-261", "arcgis_truncated_response"]
 
 # BD-019.09: what a table with withheld cells, or a plant with missing meters, still gives away. `range-audit` is the
 # example `range_audit_case` of `fquarry-core`. `made.values` is a whole table, of which `withheld` is not printed.

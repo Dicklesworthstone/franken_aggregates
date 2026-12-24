@@ -5759,6 +5759,23 @@ def reader_catalog(pages, extractor):
         "margins": {"evidence": "no_margin_evidence", "lines": []}}
 
 
+def reader_document(text, selection):
+    """The rows at an RFC 6901 pointer, or nothing. An ArcGIS answer gives its rows only together with the flag that
+    says whether the server had more, and only if it did not."""
+    at = json.loads(text)
+    for token in selection["pointer"].split("/")[1:]:
+        key = token.replace("~1", "/").replace("~0", "~")
+        at = at[int(key)] if isinstance(at, list) else at.get(key)
+        if at is None:
+            return None
+    if selection["shape"] == "arcgis_feature_set":
+        if isinstance(at, list) or at["exceededTransferLimit"]:
+            return None
+        at = [feature["attributes"] for feature in at["features"]]
+    [tons] = [column["field"] for column in selection["columns"] if column["output_header"] == "SOURCE_TONS"]
+    return reader_counts(len(at), sum(row[tons] for row in at))
+
+
 def reader_moves(room, start, end):
     """The most that can go from `start` to `end`, where `room` limits each (from, to). `None` is no limit."""
     moved = 0
@@ -6034,8 +6051,8 @@ def data_03(load, _digest):
 
 
 def data_03_readers(load, _digest):
-    """How the shipped programs read, check, keep and refuse the files of BD-019.04, .05, .06, .07 and .09. The rows are
-    made up, so this is no exit of GATE-DATA-03. No second program implements these rules: no oracle."""
+    """How the shipped programs read, check, keep and refuse the files of BD-019.04 to .09. The rows are made up, so
+    this is no exit of GATE-DATA-03. No second program implements these rules: no oracle."""
     given = load("cases")
     cut, made = "cut.m0.gate_data_03_readers.v1", given["made"]
     pages = made["pages"]
@@ -6089,6 +6106,10 @@ def data_03_readers(load, _digest):
                     away = figures[0] - sum(figures[1:])
                     assert case["hidden"] == [str(away), f"{away:,}"], name
             return found
+        if selection := made["selections"].get(f"{name}.table"):
+            found = reader_document(content["json"], made["selections"].get(selection.get("like"), {}) | selection)
+            assert (found is None) == ("refused" in case), name
+            return found or {}
         if name == "unavailable":
             return {"source": source, "status": "Unavailable", "http": 503}
         if "refused" in case:

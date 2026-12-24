@@ -8,7 +8,8 @@
 #   XTASK_BIN, FQUARRY_BIN (its file name must be `fquarry`), FQUARRY_INGEST_BIN
 #   RUNTIME_TEST_BIN      the unit test executable of `fquarry-runtime`
 #   CROSS_CLOSURE_BIN     the test executable of `crates/fquarry-cli/tests/quarantine_worker.rs`
-# All data are synthetic. The result is a producer's own check (`PassSelfVerified`), never a gate `Pass`.
+# All data are synthetic. The result is a producer's own check (`PassSelfVerified`), never a gate `Pass`. The verdict of
+# the independent verifier on this route is that on the stage gate-data-03-readers: see bd-019.04.sh.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

@@ -18,8 +18,8 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "6067e4e3bf9456c5f766ace4a76536c63208f491006fce1ba941b8b3cc92e725",
-        "mutated_controls": "3466541c11eec016e8b82ba87c571ae0b7ddffccbb047f7dbd4f3bd38ce463d0"
+        "expected_roster": "c4cb8e863142c26515be964b5e2b16fd0df5a55ec2803315a345aad5af33ffae",
+        "mutated_controls": "a43f07806bef3f2a2a47a03a188cfefa749c2974ce7d0a6b3c3e1236868d4b52"
       }
     },
     "expected_roster": {
@@ -273,6 +273,69 @@
         },
         {
           "step": "adopt-unavailable",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "whole-document",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "one-key",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "nested-pointer",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "escaped-slash",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "escaped-tilde",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "missing-pointer",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "arcgis-answer",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "arcgis-rows-alone",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "arcgis-cut-off",
           "world": "Sim",
           "required_detail_fields": [
             "cut"
@@ -547,6 +610,60 @@
         "expected_exit_code": 8
       },
       {
+        "step": "whole-document",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "one-key",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "nested-pointer",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "escaped-slash",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "escaped-tilde",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "missing-pointer",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "arcgis-answer",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "arcgis-rows-alone",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "arcgis-cut-off",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
         "step": "planted-leak",
         "expected_cut": "cut.m0.gate_data_03_readers.v1",
         "expected_world": "Sim",
@@ -589,7 +706,7 @@
         "expected_exit_code": 7
       }
     ],
-    "terminal_position": "43",
+    "terminal_position": "52",
     "comparison_rule": {
       "kind": "exact_digest"
     },
@@ -756,6 +873,42 @@
       {
         "name": "adopt-unavailable",
         "digest": "50fc55a9444c97a0946ca26bbb1b49ae9524f2a9bec015297b104361e28d7f8f"
+      },
+      {
+        "name": "whole-document",
+        "digest": "1f5b38ff3a5f2c4ab1f42fdc95146bee76ee06296fb8afdb451dfb0a34952ad2"
+      },
+      {
+        "name": "one-key",
+        "digest": "bbdc2435f8af59f7c3420ce7c2473981ec78df52c85d16f9ef21e430450fe2c1"
+      },
+      {
+        "name": "nested-pointer",
+        "digest": "56aa714cceeb3b771a6b99a53f77b59879914f493b464f1e63a6fc301ff4c837"
+      },
+      {
+        "name": "escaped-slash",
+        "digest": "0ca384fcab44589e2f6bd99ced9bf3a45745e15e787264571c62b1bab8a9ce05"
+      },
+      {
+        "name": "escaped-tilde",
+        "digest": "76895262a9c8d2b64b91797a8275769946e35fb6e0734a570b466b239391a388"
+      },
+      {
+        "name": "missing-pointer",
+        "digest": "56673e3824d50971d80c7cca5f898c88b4cea6bf8caf8923dcb8dc1c9995049f"
+      },
+      {
+        "name": "arcgis-answer",
+        "digest": "0a0480ccb4e966fe028a0a6107fe92cf85ef60c9ddddbf775c2472c432e7ce02"
+      },
+      {
+        "name": "arcgis-rows-alone",
+        "digest": "18a2cd5941b9d8301425f89da27d2fc82bdffa5642291e613b464eb3643a4eb7"
+      },
+      {
+        "name": "arcgis-cut-off",
+        "digest": "6659601ff59870cf5c9a3e6e1ec8741fd7694ebfed68ecd83fa9b8b7d84c5cc5"
       },
       {
         "name": "planted-leak",

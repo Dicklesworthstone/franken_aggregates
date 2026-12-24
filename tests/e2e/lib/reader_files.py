@@ -191,7 +191,8 @@ def files(cases):
     pages, selections = made["pages"], made["selections"]
     for name, selection in selections.items():
         if "like" in selection:
-            selection = {key: value for key, value in selections[selection["like"]].items() if key != "totals"}
+            other = {key: value for key, value in selections[selection["like"]].items() if key != "totals"}
+            selection = other | {key: value for key, value in selection.items() if key != "like"}
         yield f"{name}.json", json.dumps(selection).encode()
     yield "terms", pages["terms"].encode()
     yield "msha.mines", archive({"Mines.txt": lines(pages["msha.mines"])})
