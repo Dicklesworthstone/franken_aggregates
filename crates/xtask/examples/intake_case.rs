@@ -25,6 +25,9 @@ use fquarry_runtime::lab_harness::{
     AdverseSchedulePoint, LabFaultInjection, LabIntakeTrace, check_lab_trace,
     run_lab_intake_schedule_with_fault, run_registered_seed_determinism_protocol,
 };
+use fquarry_runtime::lab_search::{
+    Coverage, ScheduleSearchLimits, ScheduleSearchReport, replay_schedule, search_point,
+};
 use pins::{read, sha256};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -48,6 +51,7 @@ const LAB_DEADLINE_MS: u64 = 250;
 struct Given {
     seeds: String,
     adverse_seeds: String,
+    search_runs: String,
     retries: String,
     delivery: BTreeMap<String, Value>,
     changed: Changed,
@@ -387,6 +391,71 @@ impl Intake {
         })
     }
 
+    fn search_limits(&self) -> Result<ScheduleSearchLimits, String> {
+        Ok(ScheduleSearchLimits {
+            max_runs: self.given.search_runs.parse().map_err(text)?,
+            ..ScheduleSearchLimits::REGISTERED
+        })
+    }
+
+    /// The schedules of every point one by one, each of them once and under the requirements of the seeds.
+    fn lab_search(&self) -> Result<Finding, String> {
+        let limits = self.search_limits()?;
+        let search = |&point| Ok(search_point(limits, point, LabFaultInjection::None)?.0);
+        let points: Result<Vec<_>, String> = AdverseSchedulePoint::ALL.iter().map(search).collect();
+        let report = ScheduleSearchReport::new(limits, points?);
+        let reached: BTreeSet<_> = report
+            .points
+            .iter()
+            .map(|each| {
+                let coverage = match each.search.coverage {
+                    Coverage::Exhausted => "exhausted",
+                    Coverage::Bounded => "bounded",
+                };
+                let schedules = each.search.completed_schedules;
+                format!("{schedules} schedules each, {coverage}")
+            })
+            .collect();
+        let reached: Vec<_> = reached.into_iter().collect();
+        Ok(match report.check() {
+            Ok(()) => finding(
+                format!(
+                    "{} points, {}, none fails",
+                    report.points.len(),
+                    reached.join(" or ")
+                ),
+                true,
+                json!(report),
+            ),
+            Err(why) => stack_finding(true, why, json!(report)),
+        })
+    }
+
+    /// The same search in a program that releases the reservation before it reaps the worker, in one order only. The
+    /// search has to meet that order, and the schedule that it saves has to replay the defect, and nothing without it.
+    fn lab_search_planted(&self) -> Result<Finding, String> {
+        let point = AdverseSchedulePoint::NormalCommit;
+        let fault = LabFaultInjection::PlantedReleaseBeforeReap;
+        let (search, failing) = search_point(self.search_limits()?, point, fault)?;
+        let Some(failing) = failing else {
+            let found = "no schedule shows the defect".to_owned();
+            return Ok(finding(found, true, json!(search)));
+        };
+        let saved = failing
+            .schedule
+            .to_canonical_bytes()
+            .map_err(|refused| format!("the schedule could not be saved: {refused:?}"))?;
+        let again = replay_schedule(&saved, point, fault)?.err();
+        let without = replay_schedule(&saved, point, LabFaultInjection::None)?.err();
+        let holds = again.as_ref() == Some(&failing.message) && without.is_none();
+        let report = json!({ "search": search, "found_in_run": failing.run, "replayed": again,
+                             "replayed_without_the_defect": without });
+        Ok(Finding {
+            holds,
+            ..stack_finding(true, failing.message, report)
+        })
+    }
+
     fn normal(&self) -> Result<Finding, String> {
         let cell = self.opened()?;
         let answer = cell.intake(&self.reservation, &[])?;
@@ -600,6 +669,8 @@ impl Cases for Gate {
             "lab-adverse",
             "lab-root-first",
             "lab-double-commit",
+            "lab-search",
+            "lab-search-planted",
             "normal",
             "witness",
             "witness-of-another-target",
@@ -624,6 +695,8 @@ impl Cases for Gate {
             "lab-adverse" => intake.lab_adverse(LabFaultInjection::None),
             "lab-root-first" => intake.lab_adverse(LabFaultInjection::PlantedRootFirst),
             "lab-double-commit" => intake.lab_adverse(LabFaultInjection::PlantedDoubleCommit),
+            "lab-search" => intake.lab_search(),
+            "lab-search-planted" => intake.lab_search_planted(),
             "normal" => intake.normal(),
             "witness" => intake.witness(true),
             "witness-of-another-target" => intake.witness(false),

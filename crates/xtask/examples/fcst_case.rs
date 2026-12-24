@@ -2,7 +2,8 @@
 //! GATE-FCST-01 M0 (BD-020) for `tests/e2e/lib/battery.sh` and for the verifier's rerun. `xtask::external_case`
 //! describes the options, and the inputs are in `gate-fcst-01/cases.toml`.
 //!
-//! Each case has three parties:
+//! `original-tape` imports the tape that BD-048 captured on Day 1 and sealed. Every other case is made for this test and
+//! has three parties:
 //! - the forecaster commits to three forecasts and hands over a tape folder (§11.4), in most negative cases with one
 //!   change that the witness did not sign;
 //! - the witness has a test key. It signs a record of every commitment, the manifest that Bitcoin carries and what the
@@ -17,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ed25519_dalek::{Signer, SigningKey};
@@ -46,6 +47,10 @@ use xtask::external_case::{self, Cases, Finding, Options};
 
 const GIVEN: &str = "crates/fquarry-verify/fixtures/known_answers/gate-fcst-01/cases.toml";
 const PROOF: &str = "crates/fquarry-ledger/examples/gate_fcst_01_time_proof.json";
+/// The original tape and the witness that BD-048 used for it.
+const DAY1_TAPE: &str = "registries/day1_tape";
+const DAY1_TRUST: &str = "registries/witness_trust.json";
+const ORIGINAL: &str = "original-tape";
 const PROVISIONED: &str = "provisioned-tape";
 const MONITOR: &str = "dot-monitor";
 const TRUST: &str = "trust.json";
@@ -290,6 +295,7 @@ impl Tape {
 }
 
 struct Battery {
+    tree: PathBuf,
     given: Given,
     cut: EvidenceCutId,
     key: SigningKey,
@@ -335,6 +341,7 @@ impl Battery {
             ));
         }
         Ok(Self {
+            tree: tree.to_owned(),
             cut: EvidenceCutId::new(cut).map_err(text)?,
             key,
             trust,
@@ -545,22 +552,16 @@ impl Battery {
         write(&folder.join(TRUST), &to_canonical_json_bytes(&self.trust)?)
     }
 
-    /// Import the tape below `folder` into a new store beside it.
+    /// Import a tape folder into a new store.
     fn import(
         &self,
-        folder: &Path,
-        told: bool,
+        tape: &Path,
+        trust: Option<&Path>,
+        store: &Path,
     ) -> Result<WitnessTrustConfig, ForecastRegistryError> {
-        let file = folder.join(TRUST);
-        let trust = load_external_witness_trust_config(
-            told.then_some(file.as_path()),
-            None,
-            false,
-            "RL-AGG-03",
-        )?;
-        let tape = read_bd048_tape_dir(&folder.join(TAPE), &trust, false, None)?;
-        let store = folder.join(STORE);
-        ForecastTapeStore::import_or_verify(&store, &tape, &trust, &self.cut, false, None)?;
+        let trust = load_external_witness_trust_config(trust, None, false, "RL-AGG-03")?;
+        let tape = read_bd048_tape_dir(tape, &trust, false, None)?;
+        ForecastTapeStore::import_or_verify(store, &tape, &trust, &self.cut, false, None)?;
         Ok(trust)
     }
 
@@ -568,10 +569,12 @@ impl Battery {
         let folder = private_folder()?;
         let folder = folder.path();
         self.lay_out(folder, tape)?;
-        let trust = match self.import(folder, case.change != Some(Change::NoTrustFile)) {
+        let (file, store) = (folder.join(TRUST), folder.join(STORE));
+        let told = (case.change != Some(Change::NoTrustFile)).then_some(file.as_path());
+        let trust = match self.import(&folder.join(TAPE), told, &store) {
             Ok(trust) => trust,
             Err(error) => {
-                let stored = folder.join(STORE).exists();
+                let stored = store.exists();
                 let left = if stored {
                     "a store is left"
                 } else {
@@ -581,7 +584,7 @@ impl Battery {
             }
         };
 
-        let open = || ForecastTapeStore::open_existing(folder.join(STORE)).map_err(text);
+        let open = || ForecastTapeStore::open_existing(&store).map_err(text);
         let mut last = None;
         for (snapshot, artifact) in self.releases(case)? {
             let mut store = open()?;
@@ -639,8 +642,10 @@ impl Battery {
         let folder = folder.path();
         let tape = self.tape(None, None)?;
         self.lay_out(folder, &tape)?;
-        self.import(folder, true).map_err(text)?;
-        let store = ForecastTapeStore::open_existing(folder.join(STORE)).map_err(text)?;
+        let store = folder.join(STORE);
+        self.import(&folder.join(TAPE), Some(&folder.join(TRUST)), &store)
+            .map_err(text)?;
+        let store = ForecastTapeStore::open_existing(store).map_err(text)?;
         let state = store.state();
         let mut commitments = Vec::new();
         let mut times = BTreeSet::new();
@@ -678,6 +683,52 @@ impl Battery {
             ),
             holds,
             report: self.report(&tape, None)?,
+        })
+    }
+
+    /// The original Day-1 tape, which BD-048 captured and sealed, with the trust file of its witness: what the registry
+    /// records of every row, and that it keeps each file of the tape unchanged. Nothing is resolved at intake.
+    fn original(&self) -> Result<Finding, String> {
+        let folder = private_folder()?;
+        let (tape, store) = (self.tree.join(DAY1_TAPE), folder.path().join(STORE));
+        self.import(&tape, Some(&self.tree.join(DAY1_TRUST)), &store)
+            .map_err(text)?;
+        let opened = ForecastTapeStore::open_existing(&store).map_err(text)?;
+        let state = opened.state();
+        let rows = state.roster.rows.iter().map(|row| {
+            let name = &row.opportunity;
+            match state.registrations.get(name) {
+                Some(kept) => format!(
+                    "{name} {} before {}",
+                    kept.commitment,
+                    kept.witness_upper_bound_ns.as_nanos()
+                ),
+                None => format!("{name} without a forecast"),
+            }
+        });
+        let rows = rows.collect::<Vec<_>>().join(", ");
+        let count = audit_roster_coverage(state, None, false).map_err(text)?;
+
+        let mut files = contents(&tape.join("commitments"))?;
+        files.append(&mut contents(&tape.join("witnesses"))?);
+        files.insert(fs::read(tape.join("roster.json")).map_err(text)?);
+        let first = state.registrations.values().next().ok_or("no forecast")?;
+        Ok(Finding {
+            exit_code: 0,
+            refusal_code: None,
+            found: format!(
+                "roster {}: {rows}; {} of {} due rows closed",
+                state.roster_digest, count.closed_dispositions, count.due_roster_rows
+            ),
+            holds: count.is_original_capture
+                && state.evidence_cut == self.cut
+                && files.is_subset(&contents(&store)?),
+            report: json!({
+                "roster_digest": state.roster_digest,
+                "commitment_digest": first.commitment,
+                "witness_id": first.witness,
+                "evidence_cut_id": state.evidence_cut,
+            }),
         })
     }
 
@@ -831,7 +882,8 @@ impl Cases for Battery {
 
     fn names(&self) -> Vec<String> {
         let cases = self.given.cases.iter().map(|case| case.name.clone());
-        std::iter::once(PROVISIONED.to_owned())
+        [ORIGINAL.to_owned(), PROVISIONED.to_owned()]
+            .into_iter()
             .chain(cases)
             .chain([MONITOR.to_owned()])
             .collect()
@@ -839,6 +891,7 @@ impl Cases for Battery {
 
     fn run(&self, name: &str) -> Result<Finding, String> {
         match name {
+            ORIGINAL => return self.original(),
             PROVISIONED => return self.provisioned(),
             MONITOR => return self.monitor(),
             _ => {}

@@ -32,10 +32,10 @@ use fquarry_verify::plan_evidence::assemble::{
     AssemblyInputs, MeasuredBuild, assemble_plan_evidence_bundle,
 };
 use fquarry_verify::plan_evidence::{
-    BatteryProgram, CleanHostContext, ClosureId, EvidenceStatus, FA_MANIFEST_REFERENCE_COMMIT,
-    FA_PIN_FULL_COMMIT, HostObservation, M0_REPRODUCED_BATTERIES, MeasuredArchive,
-    PinResolutionSource, PlanEvidenceBundle, PlanEvidenceError, PremiseLabel, ReproduciblePin,
-    reproduce_battery, require_m0_answers, resolve_pin, validate_premises_and_sources,
+    CleanHostContext, ClosureId, EvidenceStatus, FA_MANIFEST_REFERENCE_COMMIT, FA_PIN_FULL_COMMIT,
+    HostObservation, M0_REPRODUCED_BATTERIES, MeasuredArchive, PinResolutionSource,
+    PlanEvidenceBundle, PlanEvidenceError, PremiseLabel, ReproduciblePin, reproduce_battery,
+    require_m0_answers, resolve_pin, validate_premises_and_sources,
 };
 use fquarry_wire::WireDigest;
 use fquarry_wire::hex::encode_hex;
@@ -47,6 +47,8 @@ use xtask::external_case::{self, Cases, Finding, Options};
 
 mod packs;
 use packs::{git, tool, unpack};
+mod rerun;
+use rerun::programs;
 
 /// The closures of M0 and their lock files. One build manifest covers the whole tree.
 const LOCKS: [(ClosureId, &str, &str); 3] = [
@@ -444,39 +446,10 @@ impl Reproduction {
         Ok(Outcome::new(found, locks.eq(expected), report))
     }
 
-    /// The case program of a battery that this verifier does not hold itself.
-    fn programs(&self, battery: &str) -> Result<BTreeMap<String, BatteryProgram>, String> {
-        let (name, flag, folder) = match battery {
-            "BD-016" => ("fa_pin_case", "--pins", &self.pins),
-            "BD-021.07" => ("qual_case", "--rows", &self.rows),
-            "BD-021.08" => ("matdb_case", "--pins", &self.pins),
-            "BD-021.15" => ("int_num_case", "--pins", &self.pins),
-            _ => return Ok(BTreeMap::new()),
-        };
-        let path = std::env::current_exe()
-            .map_err(|e| e.to_string())?
-            .with_file_name(name);
-        let program = BatteryProgram {
-            binary_digest: blake3_wire_digest(&fs::read(&path).map_err(at(&path))?),
-            executable_path: path.display().to_string(),
-            host_args: [
-                "--fixtures",
-                &self.tree.display().to_string(),
-                "--runner-kind",
-                &self.runner_kind,
-                "--runner-host",
-                &self.runner_host,
-                flag,
-                folder,
-            ]
-            .map(String::from)
-            .to_vec(),
-        };
-        Ok(BTreeMap::from([(battery.to_owned(), program)]))
-    }
-
     fn rerun(&self, battery: &str) -> Result<Outcome, Stop> {
-        let run = reproduce_battery(self.bundle()?, battery, &self.programs(battery)?)?;
+        let runner = [self.runner_kind.as_str(), &self.runner_host];
+        let programs = programs(battery, &self.tree, runner, &self.pins, &self.rows)?;
+        let run = reproduce_battery(self.bundle()?, battery, &programs)?;
         let found = run.outputs_digest.to_string();
         Ok(Outcome::new(found, true, json!({ "run": run })))
     }
