@@ -5,6 +5,8 @@
 # - Every M0 row carries `plan_evidence_bundle = None` (omitted until BD-057 assembles
 #   `PlanEvidenceBundle`) and `admission_witness = None` (BD-066 decides admission against
 #   the matching INT-AS-001 witness; nothing in this lock claims admission).
+# - `source_digest` of a crates.io row is the package checksum (SHA-256) of its closure's `Cargo.lock`,
+#   which admission compares; that of a git row is the BLAKE3-256 of the root `Cargo.toml` at the pin.
 # - `licence_digest` pins the exact BLAKE3-256 of the verified root `LICENSE` bytes
 #   (`MIT License (with OpenAI/Anthropic Rider)`, SHA-256 32a82e0a..., BLAKE3 1a54e768...).
 # - `franken_accounting @ 455fd0fd...` is absent from remote branches (`OPEN-PROG-3`), so it
@@ -18,7 +20,7 @@ schema_version = "fquarry.stack_lock.v1"
 consumer = "fquarry-runtime"
 posture = "Consume"
 closure = "main"
-source_digest = "d8463f62b30e774a34cdda652b0ce09c21489263be675a018328b69910fe0558"
+source_digest = "dd9be531765145b804069bc42322f736ef5b03e73717f0ff139110126eca7bf2"
 licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
 use_scope = "asupersync =0.7.0 slim-runtime-profile + process (default-features=false); sole main runtime owner"
 call_site = "crates/fquarry-runtime/src/lib.rs"
@@ -40,7 +42,7 @@ kill_ref = "KILL-SUB-RUNTIME"
 consumer = "fquarry-core"
 posture = "Consume"
 closure = "main"
-source_digest = "c00c21129a233e57bb932be97f2ef6969ced36ea2b4f4f420505ddea2f0a2df9"
+source_digest = "e5f87b64b45bc3951dc602ec21e0f9f92c8a924ee9db8a97730030a743386947"
 licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
 use_scope = "franken-kernel =0.7.0 admitted contract call site (E500)"
 targets = []
@@ -60,7 +62,7 @@ fallback = "Owned core contract types in fquarry-core::contract"
 consumer = "fquarry-core"
 posture = "Consume"
 closure = "main"
-source_digest = "0e2867f72024b2bf84f1c03b9492e0e3ab13462c50fc31607290a99106d3a7bd"
+source_digest = "a39a2796f4da0f2b58a9102f6418e5f910f6bb4db6f1a74094ba90d0ca2d9504"
 licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
 use_scope = "franken-evidence =0.7.0 candidate evidence ledger primitives (E500-E502)"
 targets = []
@@ -80,7 +82,7 @@ fallback = "Owned contract types in fquarry-core::contract"
 consumer = "fquarry-core"
 posture = "Consume"
 closure = "main"
-source_digest = "16782d459fe24965b93f9c700a553906cfd5e07b3c5268e127aad7bb826ce48c"
+source_digest = "890e526005830aa9e8421e0bff6d5ff5c9b373670717d8d3144d993f31a1dff1"
 licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
 use_scope = "franken-decision =0.7.0 candidate decision-card contract primitives (E500-E502)"
 targets = []
@@ -100,7 +102,7 @@ fallback = "Owned contract types in fquarry-core::contract"
 consumer = "fquarry-ingest"
 posture = "Consume"
 closure = "ingest"
-source_digest = "fcecddb3da97f6e9f79dd2f4a77df8bd8f2d7d1d6ac35d912ea31a5567188c9b"
+source_digest = "cc1f76a80cf39a38752787343499f6378269abe8314c4c665a641fe0b96bda71"
 licence_digest = "1a54e7681c481b4eeeb3f5c324ff4229036e9480b6822ed3b3f310602ece6d7d"
 use_scope = "fsqlite =0.5.1 isolated ingest staging only (never in main, INV-SUB-1)"
 targets = []
