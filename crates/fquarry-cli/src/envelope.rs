@@ -23,7 +23,7 @@ use fquarry_wire::exact::{ExactI128, ExactRatio, ExactU128, PosixNanos};
 use fquarry_wire::noclaim::NoClaimFlags;
 use fquarry_wire::{WireDigest, WireError, WorldRef};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::parser;
 use crate::queries::QueryError;
@@ -86,6 +86,49 @@ pub const fn status_for_exit(exit: ExitCode) -> Status {
         ExitCode::VerificationFailure => Status::VerificationFailed,
         ExitCode::DurableOutcomeUnknown => Status::OutcomeUnknown,
     }
+}
+
+/// The exit table of §12.4 for `robot-docs schemas`: what each code means and what the caller does then.
+pub fn exit_table() -> Value {
+    let row = |exit: ExitCode| {
+        let (meaning, response) = match exit {
+            ExitCode::Ok => (
+                "OK, including a complete Indeterminate claim",
+                "Read the claim and its proposed evidence step",
+            ),
+            ExitCode::Usage => ("Usage (FQUARRY-REF-492)", "Query the verb contract"),
+            ExitCode::DomainRefusal => (
+                "Domain-law refusal",
+                "Supply compatible units, bounds or a valid basis",
+            ),
+            ExitCode::Degraded => (
+                "Degraded with reasons and usable scoped information",
+                "Read listed gaps and the allowed fallback",
+            ),
+            ExitCode::FoundationIo => (
+                "Foundation I/O failure without established commit ambiguity",
+                "Diagnose the reader/storage path",
+            ),
+            ExitCode::ConflictOrStale => (
+                "Conflict or stale basis",
+                "Observe current state, then prepare a fresh proposal if warranted",
+            ),
+            ExitCode::SafetyOrAuthDenied => (
+                "Safety or authorization denial",
+                "Use the permitted analysis or named escalation path",
+            ),
+            ExitCode::VerificationFailure => (
+                "Verification failure",
+                "Inspect the verifier's evidence or regenerate a qualified artifact",
+            ),
+            ExitCode::DurableOutcomeUnknown => (
+                "Durable outcome unknown",
+                "Query the owning route on the original occurrence, request or posting slot",
+            ),
+        };
+        json!({"exit":exit, "meaning":meaning, "response":response})
+    };
+    ExitCode::ALL.into_iter().map(row).collect()
 }
 
 /// Lowest-scope fallback tour action (`fquarry robot-docs tour`).

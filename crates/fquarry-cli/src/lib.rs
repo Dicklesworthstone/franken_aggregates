@@ -329,7 +329,7 @@ fn execute(
             })))
         }
         "robot-docs schemas" => Ok(metadata(json!({
-            "envelope":ENVELOPE_SCHEMA_V1, "argv":registry.verbs(),
+            "envelope":ENVELOPE_SCHEMA_V1, "exit_table":envelope::exit_table(), "argv":registry.verbs(),
             "input_schemas":["fquarry.unit-query.v1","fquarry.time-query.v1",
                 "fquarry.claim-query.v1",table_claims::TABLE_QUERY_SCHEMA,
                 "fquarry.ledger-query.v1","fquarry.intake.v1"],

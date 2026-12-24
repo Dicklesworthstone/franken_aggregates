@@ -98,6 +98,30 @@ fn the_first_read_is_short_and_leads_on() {
     assert_eq!(doctor["read_verbs"], data["read_verbs"]);
 }
 
+/// §34.7: `robot-docs schemas` shows the exit table. Its rows are those of the plan, §12.4.
+#[test]
+fn schemas_print_the_exit_table_of_the_plan() {
+    let plan = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../COMPREHENSIVE_PLAN_FOR_FRANKEN_AGGREGATES.md"
+    );
+    let plan = fs::read_to_string(plan).unwrap().replace('`', "");
+    let expected: Vec<_> = plan
+        .lines()
+        .skip_while(|line| *line != "| Exit | Disposition | Operator response |")
+        .skip(2)
+        .map_while(|line| line.strip_prefix("| ")?.strip_suffix(" |"))
+        .map(|row| {
+            let cells: Vec<_> = row.split(" | ").collect();
+            let exit: u8 = cells[0].parse().unwrap();
+            json!({"exit":exit, "meaning":cells[1], "response":cells[2]})
+        })
+        .collect();
+    assert_eq!(expected.len(), 9);
+    let schemas = invoke(&["robot-docs", "schemas"]).data.unwrap();
+    assert_eq!(schemas["exit_table"], json!(expected));
+}
+
 #[test]
 fn unknown_future_and_duplicate_arguments_are_complete_usage_envelopes() {
     for args in [
