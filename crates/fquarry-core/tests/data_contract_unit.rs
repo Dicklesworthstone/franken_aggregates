@@ -952,6 +952,90 @@ fn competition_wall_deal_clean_room_and_twin_calibration_controls() {
     }
 }
 
+const PURPOSES: [ReleasePurpose; 7] = [
+    ReleasePurpose::PublicExport,
+    ReleasePurpose::PublicGenerator,
+    ReleasePurpose::TenantInternalAnalysis,
+    ReleasePurpose::TwinCalibrationRun,
+    ReleasePurpose::CleanRoomReviewerValuation,
+    ReleasePurpose::CommercialPricing,
+    ReleasePurpose::ModelTraining,
+];
+
+/// INV-DATA-2, every combination: a tenant's calibration reaches only that tenant's own compartment and never the
+/// public; deal-room material reaches only an admitted reviewer's valuation, while that very room is open.
+#[test]
+fn a_compartment_opens_only_for_its_own_reader() {
+    let known = BTreeMap::new();
+    let refusal = |req: &ConfCheckRequest<'_>| {
+        let refused = evaluate_g_data_conf(req).err()?;
+        Some((refused.code, refused.exit_code))
+    };
+    let twin = ConfidentialityPredicateSet::empty().with_artifact_predicate(tenant_pred(
+        "tenant-a",
+        "TwinCalibration",
+        "mvc-2",
+    ));
+    let room =
+        ConfidentialityPredicateSet::empty().with_artifact_predicate(dcr_pred("deal-1", "target"));
+    for purpose in PURPOSES {
+        let public = matches!(
+            purpose,
+            ReleasePurpose::PublicExport | ReleasePurpose::PublicGenerator
+        );
+        for tenant in [None, Some("tenant-a"), Some("tenant-b")] {
+            for compartment in [None, Some("TwinCalibration"), Some("TenantOperatorOnly")] {
+                let recipient = tenant.map(|id| TenantId::new(id).unwrap());
+                let mut req = base_conf_req(&twin, purpose, &known);
+                req.recipient_tenant = recipient.as_ref();
+                req.recipient_compartment = compartment;
+                let own = tenant == Some("tenant-a") && compartment == Some("TwinCalibration");
+                let expected = (!own || public).then(|| (FQUARRY_REF_460.to_owned(), 7));
+                assert_eq!(
+                    refusal(&req),
+                    expected,
+                    "{purpose:?} {tenant:?} {compartment:?}"
+                );
+            }
+        }
+        for held in 0u8..32 {
+            let [asked, counsel, active, admitted, same_room] =
+                std::array::from_fn(|bit| held & (1 << bit) != 0);
+            let admission = CleanRoomAdmission {
+                clean_room_id: if same_room { "deal-1" } else { "deal-2" }.to_owned(),
+                open_cap_4_enabled: counsel,
+                active_not_withdrawn: active,
+                admitted_reviewer_principals: admitted
+                    .then(|| "public-recipient".to_owned())
+                    .into_iter()
+                    .collect(),
+            };
+            let mut req = base_conf_req(&room, purpose, &known);
+            req.clean_room_admission = asked.then_some(&admission);
+            let open = held == 31 && purpose == ReleasePurpose::CleanRoomReviewerValuation;
+            let expected = (!open).then(|| (FQUARRY_REF_462.to_owned(), 7));
+            assert_eq!(refusal(&req), expected, "{purpose:?} {held:05b}");
+        }
+    }
+}
+
+/// Provenance without any rival's signal, as inputs derived from inputs.
+fn arb_clean_provenance() -> impl Strategy<Value = ProvenanceTag> {
+    let input = prop_oneof![
+        Just(ProvenanceTag::PublicAgencyRecord),
+        (any::<bool>(), "[a-z-]{1,12}").prop_map(|(counterparty_also_competes, instrument_id)| {
+            ProvenanceTag::OwnAuthorizedTransactionFact {
+                counterparty_also_competes,
+                instrument_id,
+            }
+        }),
+    ];
+    input.prop_recursive(3, 12, 3, |inputs| {
+        prop::collection::vec(inputs, 0..4)
+            .prop_map(|upstream_tags| ProvenanceTag::DerivedFrom { upstream_tags })
+    })
+}
+
 fn arb_pred() -> impl Strategy<Value = ConfidentialityPredicate> {
     prop_oneof![
         Just(ca_pred("ca")),
@@ -1154,6 +1238,33 @@ proptest! {
         req.candidate_cells = std::slice::from_ref(&candidate);
         let err = evaluate_g_data_conf(&req).unwrap_err();
         prop_assert_eq!(err.code, FQUARRY_REF_252);
+        prop_assert_eq!(err.exit_code, 7);
+    }
+
+    /// INV-P8: a rival's private signal is refused for every purpose, however deep it sits among derived inputs and
+    /// whatever its column is called. The same inputs without it pass.
+    #[test]
+    fn prop_a_rivals_signal_is_refused_at_every_depth_and_under_every_name(
+        inputs in prop::collection::vec(arb_clean_provenance(), 0..4),
+        beside in prop::collection::vec(arb_clean_provenance(), 0..4),
+        origin_ref in "[a-z_]{1,16}",
+        place in any::<prop::sample::Index>(),
+        purpose in prop::sample::select(PURPOSES.to_vec()),
+    ) {
+        let (preds, known) = (ConfidentialityPredicateSet::empty(), BTreeMap::new());
+        let signal = beside.into_iter().fold(
+            ProvenanceTag::NonPublicCompetitorSignal { origin_ref },
+            |inner, other| ProvenanceTag::DerivedFrom { upstream_tags: vec![other, inner] },
+        );
+        let mut tainted = inputs.clone();
+        tainted.insert(place.index(inputs.len() + 1), signal);
+
+        let mut req = base_conf_req(&preds, purpose, &known);
+        req.provenance_tags = &inputs;
+        prop_assert!(evaluate_g_data_conf(&req).is_ok());
+        req.provenance_tags = &tainted;
+        let err = evaluate_g_data_conf(&req).unwrap_err();
+        prop_assert_eq!(err.code, FQUARRY_REF_701);
         prop_assert_eq!(err.exit_code, 7);
     }
 
