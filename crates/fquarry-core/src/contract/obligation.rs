@@ -250,7 +250,7 @@ pub struct ObligationContext {
 }
 
 /// There is no deserialization or public constructor that skips digest resolution.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedObligations {
     evidence: ObligationEvidence,
     digest: WireDigest,
