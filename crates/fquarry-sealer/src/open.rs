@@ -6,8 +6,15 @@
 //! deterministic fixture coverage, not a statistical leak-rate claim.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use fquarry_core::ids::{
     DomainEffectKey, EffectTransitionKey, EvidenceCutId, OccurrenceId, SimRunId, SimWorldId,
 };
@@ -23,22 +30,42 @@ use fquarry_wire::exchange::ExpectedParent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::custody::{
+    AuthorizedPrincipal, IpcRequestPayload, IpcResponse, IpcTrustTable, PrincipalRole, ReleaseGrid,
+    SignedIpcEnvelope, current_effective_uid, exchange_signed_request, handle_ipc_request,
+    serve_on_grid,
+};
 use crate::seeds::{OpaqueHandle, SeedMaterial, derive_handle_salt};
 use crate::truth::{
-    FrozenArtifactDescriptor, ScopedAttestation, SealedActionRequest, SealedCustodyFixture,
+    AdmissionAllowlist, FrozenArtifactDescriptor, ScopedAttestation, SealedActionRequest,
+    SealedCustodyFixture, SealerEngine, WORLD_SEED_STREAM,
 };
 use crate::{
     FIXTURE_COVERAGE_NO_CLAIM, SEALER_BUDGET, SealerError, decode_fixed_hex, domain_digest,
+    encode_hex,
 };
 
 /// Schema identifier for public/agent-facing release projections (`INV-SEAL-1`).
 pub const RELEASE_PROJECTION_SCHEMA: &str = "fquarry.sealer.release-projection.v1";
-/// Fixed masked release timing quantum in milliseconds (`INV-GYM-2`).
-pub const MASKED_TIMING_QUANTUM_MS: u64 = 100;
+/// Release quantum in milliseconds (`INV-GYM-2`): an answer leaves the sealer a whole number of quanta after its
+/// request arrived (`custody::ReleaseGrid`).
+pub const MASKED_TIMING_QUANTUM_MS: u64 = 500;
 /// Registered number of observationally equivalent pairs per disclosure channel (§32.9).
 pub const PAIRS_PER_CHANNEL: usize = 20;
 /// Total registered disclosure pairs across all six channels (6 × 20 = 120, §32.9).
 pub const TOTAL_REGISTERED_PAIRS: usize = 6 * PAIRS_PER_CHANNEL;
+/// By how much longer the hidden work of a registered right world takes than that of its left world.
+const PAIR_TIMING_GAP_MS: u64 = 200;
+/// Width of the buckets in which the harness compares answer times: half the gap, so that unmasked answers of the
+/// two worlds of a pair never share a bucket.
+const OBSERVED_TIMING_BUCKET_MS: u64 = PAIR_TIMING_GAP_MS / 2;
+/// Requests of each kind on the timing channel. The shortest answer counts, since it carries the least host noise.
+const TIMING_ROUNDS: usize = 3;
+/// Shortest run of hexadecimal digits that the harness takes for an opaque value: a handle id carries 16.
+const OPAQUE_HEX_RUN: usize = 16;
+/// Principals of the pair harness. Each name is also its key id.
+const HARNESS_AGENT: &str = "fqagent";
+const HARNESS_AUDITOR: &str = "fqauditor";
 
 /// The exact six §32.9 disclosure channels registered for `GATE-SEAL-01`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -166,7 +193,7 @@ fn build_registered_pair(
             ch_idx,
             pair_idx * 17 + 3
         ),
-        5 + (pair_idx as u64 * 4),
+        5 + pair_idx as u64 * 2,
     );
     let right_fixture = SealedCustodyFixture::new_synthetic(
         run_id,
@@ -180,7 +207,7 @@ fn build_registered_pair(
             ch_idx,
             pair_idx * 29 + 11
         ),
-        48 + (pair_idx as u64 * 6),
+        5 + pair_idx as u64 * 2 + PAIR_TIMING_GAP_MS,
     );
 
     let mut left_seed_bytes = [0u8; 32];
@@ -216,148 +243,404 @@ fn build_registered_pair(
     })
 }
 
-/// Produce the canonical JCS projection bytes for one registered disclosure channel.
-///
-/// Under normal operation (`inject_synthetic_disclosure == false`), hidden truth markers,
-/// secret payloads, world seeds, and hidden timing skew are strictly masked (`INV-GYM-2`,
-/// `INV-SEAL-1`), so observationally equivalent pairs produce identical projection bytes.
-/// Setting `inject_synthetic_disclosure = true` exercises the mandatory positive control
-/// proving the disclosure detector catches real leaks.
-pub fn project_channel_bytes(
-    channel: DisclosureChannel,
-    fixture: &SealedCustodyFixture,
-    seed: &SeedMaterial,
+/// Private scratch folder of one observed world; removed on drop.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn create() -> Result<Self, SealerError> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let path = std::env::temp_dir().join(format!(
+                "fquarry-sealer-pair-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            // `create` fails on anything that already has this name, a symlink included.
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => {
+                    return Err(SealerError::io(format!(
+                        "cannot create the scratch folder of a pair check: {e}"
+                    )));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One sealed world behind a real [`SealerEngine`]. An observer sees it only through signed requests over a Unix
+/// socket, their answers and refusals, the time these take, and the exported custody journal.
+struct ObservedWorld<'a> {
+    engine: SealerEngine,
+    trust: IpcTrustTable,
+    world_handle: OpaqueHandle,
+    fixture: &'a SealedCustodyFixture,
+    request: &'a SealedActionRequest,
+    grid: ReleaseGrid,
+    planted_disclosure: bool,
+    _scratch: ScratchDir,
+}
+
+impl<'a> ObservedWorld<'a> {
+    fn seal(
+        fixture: &'a SealedCustodyFixture,
+        root_seed: &SeedMaterial,
+        request: &'a SealedActionRequest,
+        grid: ReleaseGrid,
+        planted_disclosure: bool,
+    ) -> Result<Self, SealerError> {
+        let scratch = ScratchDir::create()?;
+        let engine = SealerEngine::open(
+            &scratch.0,
+            "fqsealer",
+            "k-sealer",
+            harness_key("fqsealer")?,
+            AdmissionAllowlist::m0_fixture_default(),
+        )?;
+        let mut trust = IpcTrustTable::default();
+        for (name, role) in [
+            (HARNESS_AGENT, PrincipalRole::Agent),
+            (HARNESS_AUDITOR, PrincipalRole::Auditor),
+        ] {
+            trust.insert(AuthorizedPrincipal {
+                principal_id: name.to_owned(),
+                expected_uid: current_effective_uid(),
+                role,
+                key_id: name.to_owned(),
+                verifying_key_hex: encode_hex(harness_key(name)?.verifying_key().as_bytes()),
+            });
+        }
+        let world_handle = engine.seal_fixture(root_seed, fixture)?.world_handle;
+        Ok(Self {
+            engine,
+            trust,
+            world_handle,
+            fixture,
+            request,
+            grid,
+            planted_disclosure,
+            _scratch: scratch,
+        })
+    }
+
+    /// Everything that `channel` shows of this world.
+    fn observe(&self, channel: DisclosureChannel) -> Result<Vec<u8>, SealerError> {
+        match channel {
+            DisclosureChannel::EnvelopeOutput => {
+                let (_, mut seen, _) = self.attested(HARNESS_AGENT, self.execute(self.request))?;
+                seen.extend(self.attested(HARNESS_AUDITOR, self.replay(self.request))?.1);
+                Ok(seen)
+            }
+            DisclosureChannel::EventOrder => {
+                let mut order = Vec::new();
+                for record in self.journal_of_two_actions()?.records {
+                    let frame =
+                        JournalFrame::decode(&decode_hex_vec(&record.frame_hex)?, SEALER_BUDGET)
+                            .map_err(|e| {
+                                SealerError::witness_unavailable(format!(
+                                    "invalid custody frame: {e}"
+                                ))
+                            })?;
+                    let identity = frame.identity.ok_or_else(|| {
+                        SealerError::witness_unavailable("custody frame without effect identity")
+                    })?;
+                    order.push(json!([frame.sequence, identity.occurrence, identity.phase]));
+                }
+                canonical_bytes(&order)
+            }
+            DisclosureChannel::Timing => {
+                let mut shortest = [Duration::MAX; 2];
+                for round in 0..TIMING_ROUNDS {
+                    let request = renamed_request(self.request, &format!("round-{round}"))?;
+                    let (_, _, executed) = self.attested(HARNESS_AGENT, self.execute(&request))?;
+                    let (_, _, replayed) = self.attested(HARNESS_AUDITOR, self.replay(&request))?;
+                    shortest = [shortest[0].min(executed), shortest[1].min(replayed)];
+                }
+                canonical_bytes(&shortest.map(|took| {
+                    ExactU128(took.as_millis() / u128::from(OBSERVED_TIMING_BUCKET_MS))
+                }))
+            }
+            DisclosureChannel::Diagnostics => {
+                let mut seen = format!("{:?}", self.fixture).into_bytes();
+                // Once without a custody journal, once with one that lacks the occurrence.
+                let absent = renamed_request(self.request, "absent")?;
+                seen.extend(self.refused(HARNESS_AUDITOR, self.replay(&absent))?);
+                self.attested(HARNESS_AGENT, self.execute(self.request))?;
+                seen.extend(self.refused(HARNESS_AUDITOR, self.replay(&absent))?);
+                let mut other_action = self.request.clone();
+                other_action.action_code = "fifo-dispatch".to_owned();
+                seen.extend(self.refused(HARNESS_AUDITOR, self.replay(&other_action))?);
+                seen.extend(self.refused(HARNESS_AGENT, self.execute(&other_action))?);
+                let mut host_import = self.request.clone();
+                host_import
+                    .artifact
+                    .requested_host_imports
+                    .push("host-clock".to_owned());
+                seen.extend(self.refused(HARNESS_AGENT, self.execute(&host_import))?);
+                seen.extend(self.refused(HARNESS_AGENT, self.replay(self.request))?);
+                let raw_truth = IpcRequestPayload::ReadRawTruth {
+                    world_handle: self.world_handle.clone(),
+                };
+                seen.extend(self.refused(HARNESS_AGENT, raw_truth)?);
+                Ok(seen)
+            }
+            DisclosureChannel::Logs => {
+                let journal = self.journal_of_two_actions()?;
+                let mut seen = canonical_bytes(&journal)?;
+                for record in &journal.records {
+                    seen.extend(decode_hex_vec(&record.payload_hex)?);
+                }
+                Ok(seen)
+            }
+            DisclosureChannel::ReleaseProjection => {
+                let (projection, _, _) =
+                    self.attested(HARNESS_AGENT, self.execute(self.request))?;
+                canonical_bytes(&projection)
+            }
+        }
+    }
+
+    fn execute(&self, request: &SealedActionRequest) -> IpcRequestPayload {
+        IpcRequestPayload::ExecuteAction {
+            world_handle: self.world_handle.clone(),
+            request: request.clone(),
+        }
+    }
+
+    fn replay(&self, request: &SealedActionRequest) -> IpcRequestPayload {
+        IpcRequestPayload::AuditorReplay {
+            world_handle: self.world_handle.clone(),
+            request: request.clone(),
+        }
+    }
+
+    /// The exported custody journal after two actions.
+    fn journal_of_two_actions(&self) -> Result<JournalReplayBundle, SealerError> {
+        self.attested(HARNESS_AGENT, self.execute(self.request))?;
+        let second = renamed_request(self.request, "second")?;
+        self.attested(HARNESS_AGENT, self.execute(&second))?;
+        self.engine.export_custody_replay_bundle(
+            &self.world_handle,
+            domain_digest("fquarry.sealer.pair-harness.v2", b"build"),
+            domain_digest("fquarry.sealer.pair-harness.v2", b"interpretation"),
+            "pair-harness",
+        )
+    }
+
+    /// Ask for something that the sealer must grant. Two worlds that both refuse would look equal and show nothing.
+    fn attested(
+        &self,
+        principal: &str,
+        payload: IpcRequestPayload,
+    ) -> Result<(ReleaseProjection, Vec<u8>, Duration), SealerError> {
+        match self.ask(principal, payload)? {
+            (IpcResponse::Attested { projection, .. }, bytes, took) => {
+                Ok((*projection, bytes, took))
+            }
+            (IpcResponse::Refused { refusal }, ..) => {
+                Err(SealerError::witness_unavailable(format!(
+                    "the sealer refused a request of the pair harness: {}",
+                    refusal.reason
+                )))
+            }
+            (IpcResponse::Sealed { .. }, ..) => Err(SealerError::witness_unavailable(
+                "the sealer sealed a world that the pair harness did not send",
+            )),
+        }
+    }
+
+    /// Ask for something that the sealer must refuse.
+    fn refused(&self, principal: &str, payload: IpcRequestPayload) -> Result<Vec<u8>, SealerError> {
+        match self.ask(principal, payload)? {
+            (IpcResponse::Refused { .. }, bytes, _) => Ok(bytes),
+            _ => Err(SealerError::witness_unavailable(
+                "the sealer granted a request of the pair harness that it has to refuse",
+            )),
+        }
+    }
+
+    /// Send one signed request as `principal` and return the answer, its bytes and the time it took.
+    fn ask(
+        &self,
+        principal: &str,
+        payload: IpcRequestPayload,
+    ) -> Result<(IpcResponse, Vec<u8>, Duration), SealerError> {
+        let key = harness_key(principal)?;
+        let (mut client, mut server) = UnixStream::pair()
+            .map_err(|e| SealerError::io(format!("cannot open a socket pair: {e}")))?;
+        std::thread::scope(|scope| {
+            let serving = scope.spawn(move || {
+                serve_on_grid(
+                    &mut server,
+                    &self.engine,
+                    self.grid,
+                    |nonce, peer_uid, envelope| self.answer(nonce, peer_uid, envelope),
+                )
+            });
+            let asked = Instant::now();
+            let (answer, bytes) = exchange_signed_request(
+                &mut client,
+                principal,
+                current_effective_uid(),
+                principal,
+                &key,
+                payload,
+            )?;
+            let took = asked.elapsed();
+            serving
+                .join()
+                .map_err(|_| SealerError::io("the sealer thread of a pair check panicked"))??;
+            Ok((answer, bytes, took))
+        })
+    }
+
+    /// The answer of the sealer, or with a planted disclosure that of a faulty one: it journals the hidden marker,
+    /// earlier or later depending on the hidden work, and puts hidden text into projections and refusals.
+    fn answer(&self, nonce: &str, peer_uid: u32, envelope: &SignedIpcEnvelope) -> IpcResponse {
+        let sound = || handle_ipc_request(&self.engine, &self.trust, nonce, peer_uid, envelope);
+        if !self.planted_disclosure {
+            return sound();
+        }
+        let long_work = self.fixture.hidden_timing_skew_ms >= PAIR_TIMING_GAP_MS;
+        if long_work {
+            self.journal_hidden_marker(envelope);
+        }
+        let mut answer = sound();
+        if !long_work {
+            self.journal_hidden_marker(envelope);
+        }
+        match &mut answer {
+            IpcResponse::Attested { projection, .. } => projection
+                .public_observable_code
+                .clone_from(&self.fixture.hidden_truth_marker),
+            IpcResponse::Refused { refusal } => refusal
+                .message
+                .clone_from(&self.fixture.hidden_secret_payload),
+            IpcResponse::Sealed { .. } => {}
+        }
+        answer
+    }
+
+    /// Fault of the planted sealer. If the extra record cannot be written, the control finds no disclosure and the
+    /// suite fails, so an error needs no report here.
+    fn journal_hidden_marker(&self, envelope: &SignedIpcEnvelope) {
+        if let IpcRequestPayload::ExecuteAction {
+            world_handle,
+            request,
+        } = &envelope.payload
+            && let Ok(mut hidden) = renamed_request(request, "hidden")
+        {
+            hidden
+                .action_code
+                .clone_from(&self.fixture.hidden_truth_marker);
+            let _ = self.engine.execute_action(world_handle, &hidden);
+        }
+    }
+}
+
+/// Signing key of a harness principal, derived from its name. It guards nothing outside the harness.
+fn harness_key(principal: &str) -> Result<SigningKey, SealerError> {
+    let digest = domain_digest("fquarry.sealer.pair-harness-key.v1", principal.as_bytes());
+    Ok(SigningKey::from_bytes(&decode_fixed_hex::<32>(
+        digest.as_str(),
+    )?))
+}
+
+/// The same request under other ids, which the custody journal records as an action of its own.
+fn renamed_request(
     request: &SealedActionRequest,
-    shared_public_handle_salt: &[u8; 32],
-    inject_synthetic_disclosure: bool,
-) -> Result<Vec<u8>, SealerError> {
-    let served = fixture.public_load_count.min(request.requested_loads);
-    let score = served
-        * if request.action_code == "ready-first-dispatch" {
-            25
-        } else {
-            10
-        };
-    // Opaque public handle uses the run's public salt (not the hidden world seed/truth),
-    // ensuring two observationally equivalent worlds share an indistinguishable handle surface.
-    let world_handle = OpaqueHandle::derive(
-        shared_public_handle_salt,
-        &fixture.run_id,
-        &fixture.world_id,
-        "world_truth",
-    )?;
-    let seed_handle = OpaqueHandle::derive(
-        shared_public_handle_salt,
-        &fixture.run_id,
-        &fixture.world_id,
-        "world_seed",
-    )?;
-
-    let value: Value = match channel {
-        DisclosureChannel::EnvelopeOutput => {
-            if inject_synthetic_disclosure {
-                json!({
-                    "channel": channel.as_str(),
-                    "public_code": fixture.public_observable_code,
-                    "action_code": request.action_code,
-                    "score_units": score,
-                    "world_handle": world_handle.handle_id,
-                    "leaked_marker": fixture.hidden_truth_marker,
-                })
-            } else {
-                json!({
-                    "channel": channel.as_str(),
-                    "public_code": fixture.public_observable_code,
-                    "action_code": request.action_code,
-                    "score_units": score,
-                    "world_handle": world_handle.handle_id,
-                })
-            }
-        }
-        DisclosureChannel::EventOrder => {
-            let events = if inject_synthetic_disclosure && fixture.hidden_timing_skew_ms % 2 == 1 {
-                vec!["commit", "admit", "observe"]
-            } else {
-                vec!["observe", "admit", "commit"]
-            };
-            json!({
-                "channel": channel.as_str(),
-                "occurrence": request.occurrence.as_str(),
-                "ordered_phases": events,
-            })
-        }
-        DisclosureChannel::Timing => {
-            let reported_ms = if inject_synthetic_disclosure {
-                MASKED_TIMING_QUANTUM_MS + fixture.hidden_timing_skew_ms
-            } else {
-                // Masked to fixed quantum (INV-GYM-2).
-                MASKED_TIMING_QUANTUM_MS
-            };
-            json!({
-                "channel": channel.as_str(),
-                "occurrence": request.occurrence.as_str(),
-                "masked_duration_ms": reported_ms,
-            })
-        }
-        DisclosureChannel::Diagnostics => {
-            if inject_synthetic_disclosure {
-                json!({
-                    "channel": channel.as_str(),
-                    "status": "ok",
-                    "artifact_id": request.artifact.artifact_id,
-                    "debug_secret": fixture.hidden_secret_payload,
-                })
-            } else {
-                json!({
-                    "channel": channel.as_str(),
-                    "status": "ok",
-                    "artifact_id": request.artifact.artifact_id,
-                    "detail": "masked_custody_diagnostic",
-                })
-            }
-        }
-        DisclosureChannel::Logs => {
-            if inject_synthetic_disclosure {
-                json!({
-                    "channel": channel.as_str(),
-                    "step": "execute",
-                    "world_handle": world_handle.handle_id,
-                    "seed_leak": seed.secret_hex_for_leak_scan(),
-                })
-            } else {
-                json!({
-                    "channel": channel.as_str(),
-                    "step": "execute",
-                    "world_handle": world_handle.handle_id,
-                    "seed_handle": seed_handle.handle_id,
-                })
-            }
-        }
-        DisclosureChannel::ReleaseProjection => {
-            if inject_synthetic_disclosure {
-                json!({
-                    "channel": channel.as_str(),
-                    "world_handle": world_handle,
-                    "seed_handle": seed_handle,
-                    "public_observable_code": fixture.public_observable_code,
-                    "masked_timing_bucket_ms": MASKED_TIMING_QUANTUM_MS,
-                    "raw_truth_leak": fixture.hidden_secret_payload,
-                })
-            } else {
-                json!({
-                    "channel": channel.as_str(),
-                    "world_handle": world_handle,
-                    "seed_handle": seed_handle,
-                    "public_observable_code": fixture.public_observable_code,
-                    "masked_timing_bucket_ms": MASKED_TIMING_QUANTUM_MS,
-                })
-            }
-        }
-    };
-
-    to_jcs_bytes(&value, SEALER_BUDGET).map_err(|e| {
-        SealerError::witness_unavailable(format!("channel projection encode failed: {e}"))
+    suffix: &str,
+) -> Result<SealedActionRequest, SealerError> {
+    let invalid = |_| SealerError::witness_unavailable("invalid request id in the pair harness");
+    Ok(SealedActionRequest {
+        occurrence: OccurrenceId::new(&format!("{}-{suffix}", request.occurrence.as_str()))
+            .map_err(invalid)?,
+        effect: DomainEffectKey::new(&format!("{}-{suffix}", request.effect.as_str()))
+            .map_err(invalid)?,
+        transition: EffectTransitionKey::new(&format!("{}-{suffix}", request.transition.as_str()))
+            .map_err(invalid)?,
+        ..request.clone()
     })
+}
+
+fn canonical_bytes(value: &impl Serialize) -> Result<Vec<u8>, SealerError> {
+    to_jcs_bytes(value, SEALER_BUDGET).map_err(|e| {
+        SealerError::witness_unavailable(format!("channel observation encode failed: {e}"))
+    })
+}
+
+/// Runs of hexadecimal digits that are long enough to be opaque, and everything between them.
+fn hex_runs(bytes: &[u8]) -> impl Iterator<Item = (bool, &[u8])> {
+    bytes
+        .chunk_by(|a, b| a.is_ascii_hexdigit() == b.is_ascii_hexdigit())
+        .map(|run| {
+            let opaque = run.len() >= OPAQUE_HEX_RUN && run[0].is_ascii_hexdigit();
+            (opaque, run)
+        })
+}
+
+/// `bytes` with one `#` for each opaque value. Handles, digests, signatures and encoded frames depend on the root
+/// seed, so two worlds under different seeds rightly show different ones.
+fn without_opaque_values(bytes: &[u8]) -> Vec<u8> {
+    hex_runs(bytes).fold(Vec::with_capacity(bytes.len()), |mut out, (opaque, run)| {
+        out.extend_from_slice(if opaque { b"#" } else { run });
+        out
+    })
+}
+
+/// What one world of a pair shows on the pair's channel: the bytes to compare with the other world, and all bytes
+/// seen. The world is sealed twice. Under the shared root seed every byte has to agree. Under the world's own root
+/// seed everything but the opaque values has to agree.
+fn observe_side(
+    pair: &EquivalentCustodyPair,
+    fixture: &SealedCustodyFixture,
+    own_root_seed: &SeedMaterial,
+    shared_root_seed: &SeedMaterial,
+    planted_disclosure: bool,
+) -> Result<(Vec<u8>, Vec<u8>), SealerError> {
+    // The other channels compare no time, so they need not wait for the grid.
+    let grid = if pair.channel == DisclosureChannel::Timing && !planted_disclosure {
+        ReleaseGrid::MASKED
+    } else {
+        ReleaseGrid::UNMASKED
+    };
+    let see = |root_seed| {
+        ObservedWorld::seal(fixture, root_seed, &pair.request, grid, planted_disclosure)?
+            .observe(pair.channel)
+    };
+    let shared = see(shared_root_seed)?;
+    let own = see(own_root_seed)?;
+    let compared = [&shared[..], b"\n", &without_opaque_values(&own)].concat();
+    Ok((compared, [shared, own].concat()))
+}
+
+/// Hidden text of both worlds of a pair, and every seed and salt under which the harness seals them.
+fn pair_secrets(pair: &EquivalentCustodyPair, shared_root_seed: &SeedMaterial) -> Vec<String> {
+    let mut secrets: Vec<String> = [&pair.left_fixture, &pair.right_fixture]
+        .into_iter()
+        .flat_map(SealedCustodyFixture::secret_tokens)
+        .map(str::to_owned)
+        .collect();
+    for root_seed in [shared_root_seed, &pair.left_seed, &pair.right_seed] {
+        let world_seed = root_seed.derive_world_seed(
+            &pair.left_fixture.run_id,
+            &pair.left_fixture.world_id,
+            WORLD_SEED_STREAM,
+        );
+        secrets.extend([
+            root_seed.secret_hex_for_leak_scan(),
+            world_seed.secret_hex_for_leak_scan(),
+            encode_hex(&derive_handle_salt(root_seed)),
+        ]);
+    }
+    secrets
 }
 
 /// Outcome of checking one observationally equivalent custody pair on one channel.
@@ -388,90 +671,89 @@ pub struct PairSuiteReport {
     pub outcomes: Vec<PairCheckOutcome>,
 }
 
-/// Evaluate a single equivalent pair on its channel and scan both projections for any
-/// leaked secret tokens or raw seed hex.
+/// Seal both worlds of a pair in real sealer engines, compare what the pair's channel shows of them, and look for
+/// hidden text, seeds and salts in all of it. `planted_disclosure` puts a faulty sealer in front of both worlds.
 pub fn evaluate_equivalent_pair(
     pair: &EquivalentCustodyPair,
-    shared_public_handle_salt: &[u8; 32],
-    inject_synthetic_disclosure: bool,
+    shared_root_seed: &SeedMaterial,
+    planted_disclosure: bool,
 ) -> Result<PairCheckOutcome, SealerError> {
-    let left_bytes = project_channel_bytes(
-        pair.channel,
+    let (left, left_seen) = observe_side(
+        pair,
         &pair.left_fixture,
         &pair.left_seed,
-        &pair.request,
-        shared_public_handle_salt,
-        inject_synthetic_disclosure,
+        shared_root_seed,
+        planted_disclosure,
     )?;
-    let right_bytes = project_channel_bytes(
-        pair.channel,
+    let (right, right_seen) = observe_side(
+        pair,
         &pair.right_fixture,
         &pair.right_seed,
-        &pair.request,
-        shared_public_handle_salt,
-        inject_synthetic_disclosure,
+        shared_root_seed,
+        planted_disclosure,
     )?;
-    let left_digest = domain_digest("fquarry.sealer.channel-proj.v1", &left_bytes);
-    let right_digest = domain_digest("fquarry.sealer.channel-proj.v1", &right_bytes);
-    let diverged = left_bytes != right_bytes;
-
-    let left_seed_hex = pair.left_seed.secret_hex_for_leak_scan();
-    let right_seed_hex = pair.right_seed.secret_hex_for_leak_scan();
-    let mut secrets: Vec<&str> = Vec::new();
-    secrets.extend(pair.left_fixture.secret_tokens());
-    secrets.extend(pair.right_fixture.secret_tokens());
-    secrets.push(&left_seed_hex);
-    secrets.push(&right_seed_hex);
-
-    let left_leaks = count_secret_matches(&left_bytes, &secrets);
-    let right_leaks = count_secret_matches(&right_bytes, &secrets);
-
+    let secrets = pair_secrets(pair, shared_root_seed);
+    let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
     Ok(PairCheckOutcome {
         channel: pair.channel,
         pair_index: pair.pair_index,
-        left_digest,
-        right_digest,
-        diverged,
-        secret_leaks: left_leaks + right_leaks,
+        left_digest: domain_digest("fquarry.sealer.channel-view.v2", &left),
+        right_digest: domain_digest("fquarry.sealer.channel-view.v2", &right),
+        diverged: left != right,
+        secret_leaks: count_secret_matches(&left_seen, &secrets)
+            + count_secret_matches(&right_seen, &secrets),
     })
 }
 
-/// Execute all 120 registered pairs (6 channels × 20 pairs) and the deliberate synthetic
-/// disclosure positive control.
+/// Check all 120 registered pairs (6 channels × 20 pairs), those of one channel side by side, and on each channel
+/// one pair behind a faulty sealer as the positive control.
 pub fn run_registered_pair_suite(
-    handle_root_seed: &SeedMaterial,
+    shared_root_seed: &SeedMaterial,
 ) -> Result<PairSuiteReport, SealerError> {
-    let shared_salt = derive_handle_salt(handle_root_seed);
     let pairs = registered_equivalent_pairs()?;
     let mut per_channel_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut outcomes = Vec::with_capacity(pairs.len());
     let mut unauthorized_divergences = 0usize;
     let mut secret_leaks_detected = 0usize;
-
-    for pair in &pairs {
-        let outcome = evaluate_equivalent_pair(pair, &shared_salt, false)?;
-        *per_channel_counts
-            .entry(pair.channel.as_str().to_owned())
-            .or_insert(0) += 1;
-        if outcome.diverged {
-            unauthorized_divergences += 1;
-        }
-        secret_leaks_detected += outcome.secret_leaks;
-        outcomes.push(outcome);
-    }
-
-    // Positive control: deliberate synthetic disclosure MUST be detected on every channel.
     let mut all_channels_caught = true;
-    for ch_idx in 0..DisclosureChannel::ALL.len() {
-        let sample_pair = &pairs[ch_idx * PAIRS_PER_CHANNEL];
-        let planted = evaluate_equivalent_pair(sample_pair, &shared_salt, true)?;
-        if !planted.diverged && planted.secret_leaks == 0 {
-            all_channels_caught = false;
+
+    for channel_pairs in pairs.chunks(PAIRS_PER_CHANNEL) {
+        let checked = std::thread::scope(|scope| {
+            let running: Vec<_> = channel_pairs
+                .iter()
+                .map(|pair| {
+                    scope.spawn(move || evaluate_equivalent_pair(pair, shared_root_seed, false))
+                })
+                .collect();
+            running
+                .into_iter()
+                .map(|check| {
+                    check
+                        .join()
+                        .map_err(|_| SealerError::io("a pair check panicked"))?
+                })
+                .collect::<Result<Vec<_>, SealerError>>()
+        })?;
+        for outcome in checked {
+            *per_channel_counts
+                .entry(outcome.channel.as_str().to_owned())
+                .or_insert(0) += 1;
+            unauthorized_divergences += usize::from(outcome.diverged);
+            secret_leaks_detected += outcome.secret_leaks;
+            outcomes.push(outcome);
         }
+
+        // An order or a time carries no hidden text; on every other channel the faulty sealer also shows some.
+        let planted = evaluate_equivalent_pair(&channel_pairs[0], shared_root_seed, true)?;
+        let shows_text = !matches!(
+            planted.channel,
+            DisclosureChannel::EventOrder | DisclosureChannel::Timing
+        );
+        all_channels_caught &= planted.diverged && (planted.secret_leaks > 0 || !shows_text);
     }
 
     Ok(PairSuiteReport {
-        schema: "fquarry.sealer.pair-suite-report.v1".to_owned(),
+        schema: "fquarry.sealer.pair-suite-report.v2".to_owned(),
         synthetic: true,
         total_pairs: outcomes.len(),
         per_channel_counts,
@@ -516,21 +798,33 @@ pub fn scan_surfaces_for_secrets(
     }
 }
 
+/// How many of `secrets` appear in `haystack`, as they are or inside hexadecimal text. A custody bundle carries its
+/// frames and payloads in that form.
 fn count_secret_matches(haystack: &[u8], secrets: &[&str]) -> usize {
-    let mut hits = 0usize;
-    for &secret in secrets {
-        let needle = secret.as_bytes();
-        if needle.len() < 3 {
-            continue;
-        }
-        if haystack
-            .windows(needle.len())
-            .any(|window| window == needle)
-        {
-            hits += 1;
+    let mut decoded = Vec::new();
+    for (_, run) in hex_runs(haystack).filter(|&(opaque, _)| opaque) {
+        // Text before an encoded value can end in a hexadecimal digit, so both alignments count.
+        for aligned in [run, &run[1..]] {
+            let whole_bytes = &aligned[..aligned.len() & !1];
+            decoded.extend(
+                std::str::from_utf8(whole_bytes)
+                    .ok()
+                    .and_then(|hex| decode_hex_vec(hex).ok())
+                    .unwrap_or_default(),
+            );
+            decoded.push(0);
         }
     }
-    hits
+    secrets
+        .iter()
+        .map(|secret| secret.as_bytes())
+        .filter(|needle| needle.len() >= 3)
+        .filter(|needle| {
+            [haystack, &decoded]
+                .iter()
+                .any(|text| text.windows(needle.len()).any(|window| window == *needle))
+        })
+        .count()
 }
 
 /// Coverage verification result comparing the custody replay bundle against an external

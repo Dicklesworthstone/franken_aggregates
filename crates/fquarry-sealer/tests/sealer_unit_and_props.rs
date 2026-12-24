@@ -8,6 +8,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signer, SigningKey};
 use fquarry_core::ids::{
@@ -18,16 +19,18 @@ use fquarry_ledger::witness::{
 };
 use fquarry_sealer::custody::{
     AuthorizedPrincipal, IpcRequestPayload, IpcResponse, IpcTrustTable, OsLayoutKind, OsLayoutSpec,
-    OsPrincipalIdentity, PrincipalRole, SignedIpcEnvelope, audit_inherited_fds, bind_ipc_listener,
-    check_os_layout, handle_ipc_request, probe_denied_file_read, send_signed_ipc_request,
-    send_unauthenticated_ipc_probe, serve_one_connection, validate_launchd_plist,
+    OsPrincipalIdentity, PrincipalRole, ReleaseGrid, SignedIpcEnvelope, audit_inherited_fds,
+    bind_ipc_listener, check_os_layout, handle_ipc_request, probe_denied_file_read,
+    send_signed_ipc_request, send_unauthenticated_ipc_probe, serve_one_connection,
+    validate_launchd_plist,
 };
 #[cfg(unix)]
 use fquarry_sealer::custody::{current_effective_uid, peer_effective_uid};
 use fquarry_sealer::open::{
-    DisclosureChannel, PAIRS_PER_CHANNEL, ReleaseProjection, TOTAL_REGISTERED_PAIRS,
-    extract_bundle_occurrences, project_channel_bytes, registered_equivalent_pairs,
-    run_registered_pair_suite, scan_surfaces_for_secrets, verify_external_coverage,
+    DisclosureChannel, EquivalentCustodyPair, MASKED_TIMING_QUANTUM_MS, PAIRS_PER_CHANNEL,
+    ReleaseProjection, TOTAL_REGISTERED_PAIRS, evaluate_equivalent_pair,
+    extract_bundle_occurrences, registered_equivalent_pairs, run_registered_pair_suite,
+    scan_surfaces_for_secrets, verify_external_coverage,
 };
 use fquarry_sealer::seeds::{OpaqueHandle, SealedVault, SeedMaterial, derive_handle_salt};
 use fquarry_sealer::truth::{
@@ -434,6 +437,7 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
             }
         });
 
+        let first_asked = Instant::now();
         let r1 = send_signed_ipc_request(
             &sock_path,
             "fqagent",
@@ -609,6 +613,8 @@ fn ipc_authentication_enforces_principal_uid_signer_role_and_m0_remedies_over_li
             other => panic!("expected 604 wrong_peer_uid on spoofed asserted UID, got {other:?}"),
         }
 
+        // Each of the seven answers, the refusals included, waited for the release grid (INV-GYM-2).
+        assert!(first_asked.elapsed() >= 7 * Duration::from_millis(MASKED_TIMING_QUANTUM_MS));
         server_thread.join().unwrap();
     }
 }
@@ -625,6 +631,72 @@ fn six_channel_120_pairs_pass_with_zero_divergence_and_planted_disclosure_is_det
     assert_eq!(report.secret_leaks_detected, 0);
     assert!(report.planted_disclosure_control_detected);
     assert_eq!(report.no_claim_note, FIXTURE_COVERAGE_NO_CLAIM);
+}
+
+#[test]
+fn a_faulty_sealer_is_caught_on_each_channel() {
+    let shared_seed = SeedMaterial::from_bytes([0x34; 32]);
+    let pairs = registered_equivalent_pairs().unwrap();
+    for channel in DisclosureChannel::ALL {
+        let pair = pairs
+            .iter()
+            .rfind(|pair| pair.channel == channel)
+            .expect("registered pair");
+        let outcome = evaluate_equivalent_pair(pair, &shared_seed, true).unwrap();
+        assert!(outcome.diverged, "{channel:?}");
+        let shows_text = !matches!(
+            channel,
+            DisclosureChannel::EventOrder | DisclosureChannel::Timing
+        );
+        assert_eq!(outcome.secret_leaks > 0, shows_text, "{channel:?}");
+    }
+}
+
+#[test]
+fn hidden_work_beyond_half_a_quantum_is_not_sealed() {
+    let tmp = TempDir::new().unwrap();
+    let engine = SealerEngine::open(
+        tmp.path().join("sealed"),
+        "fqsealer",
+        "k-sealer",
+        key_from_byte(0x51),
+        AdmissionAllowlist::m0_fixture_default(),
+    )
+    .unwrap();
+    let seed = SeedMaterial::from_bytes([0x52; 32]);
+    let mut fixture = sample_fixture();
+    fixture.hidden_timing_skew_ms = MASKED_TIMING_QUANTUM_MS / 2;
+    engine.seal_fixture(&seed, &fixture).unwrap();
+    fixture.hidden_timing_skew_ms += 1;
+    let err = engine.seal_fixture(&seed, &fixture).unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), (FQUARRY_REF_601, 8));
+    assert_eq!(
+        err.to_refusal().reason,
+        "hidden_work_exceeds_release_quantum"
+    );
+}
+
+#[test]
+fn secret_scan_reads_hexadecimal_text() {
+    let secret = "HIDDEN_GRADE_SECRET";
+    let encoded = encode_hex(format!("{{\"grade\":\"{secret}\"}}").as_bytes());
+    // The second surface puts one more hexadecimal digit in front, which shifts every byte by half.
+    let surfaces = [
+        format!("{{\"payload_hex\":\"{encoded}\"}}"),
+        format!("blob:a{encoded}"),
+        "{\"payload_hex\":\"00112233445566778899\"}".to_owned(),
+    ];
+    let scan = scan_surfaces_for_secrets(
+        &[
+            ("bundle", surfaces[0].as_bytes()),
+            ("shifted", surfaces[1].as_bytes()),
+            ("clean", surfaces[2].as_bytes()),
+        ],
+        &[secret],
+    );
+    assert_eq!(scan.hits_by_surface["bundle"], 1);
+    assert_eq!(scan.hits_by_surface["shifted"], 1);
+    assert_eq!(scan.hits_by_surface["clean"], 0);
 }
 
 #[test]
@@ -884,16 +956,17 @@ fn inherited_handle_audit_detects_planted_open_file_descriptor() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(32))]
+    // Each case seals 20 worlds in real engines, whose journals sync to disk.
+    #![proptest_config(ProptestConfig::with_cases(12))]
 
-    /// Property test (INV-GYM-2): for any generated pair of custody fixtures differing only
-    /// in sealed hidden markers, payloads, timing skew, and world seeds, every registered
-    /// channel projection is byte-identical after masking.
+    /// Property test (INV-GYM-2): for any generated pair of custody fixtures differing only in sealed hidden
+    /// markers, payloads, work time and seeds, a real sealer shows an observer the same on every channel. The
+    /// timing channel has its own generated check on [`ReleaseGrid`] and the registered pairs.
     #[test]
-    fn prop_equivalent_custody_pairs_have_identical_channel_projections(
+    fn prop_real_sealer_shows_equivalent_worlds_alike_on_every_channel(
         public_loads in 1u64..100u64,
-        left_skew in 1u64..500u64,
-        right_skew in 501u64..1000u64,
+        left_skew in 0u64..10u64,
+        right_skew in 11u64..30u64,
         left_seed_byte in 1u8..127u8,
         right_seed_byte in 128u8..255u8,
         left_marker in "[A-Z0-9_]{8,24}",
@@ -923,23 +996,56 @@ proptest! {
             format!("RIGHT_SECRET_{right_marker}"),
             right_skew,
         );
-        let req = SealedActionRequest {
-            occurrence: OccurrenceId::new("occ-prop-01").unwrap(),
-            effect: DomainEffectKey::new("eff-prop-01").unwrap(),
-            transition: EffectTransitionKey::new("trn-prop-01").unwrap(),
-            artifact: FrozenArtifactDescriptor::m0_valid_fixture("art-prop", b"prop-policy"),
-            action_code: "ready-first-dispatch".to_owned(),
-            requested_loads: public_loads,
+        let mut pair = EquivalentCustodyPair {
+            channel: DisclosureChannel::EnvelopeOutput,
+            pair_index: 0,
+            left_fixture,
+            right_fixture,
+            left_seed: SeedMaterial::from_bytes([left_seed_byte; 32]),
+            right_seed: SeedMaterial::from_bytes([right_seed_byte; 32]),
+            request: SealedActionRequest {
+                occurrence: OccurrenceId::new("occ-prop-01").unwrap(),
+                effect: DomainEffectKey::new("eff-prop-01").unwrap(),
+                transition: EffectTransitionKey::new("trn-prop-01").unwrap(),
+                artifact: FrozenArtifactDescriptor::m0_valid_fixture("art-prop", b"prop-policy"),
+                action_code: "ready-first-dispatch".to_owned(),
+                requested_loads: public_loads,
+            },
         };
-        let salt = derive_handle_salt(&SeedMaterial::from_bytes([0x77; 32]));
-        let left_seed = SeedMaterial::from_bytes([left_seed_byte; 32]);
-        let right_seed = SeedMaterial::from_bytes([right_seed_byte; 32]);
-
+        let shared_seed = SeedMaterial::from_bytes([0x77; 32]);
         for channel in DisclosureChannel::ALL {
-            let l_bytes = project_channel_bytes(channel, &left_fixture, &left_seed, &req, &salt, false).unwrap();
-            let r_bytes = project_channel_bytes(channel, &right_fixture, &right_seed, &req, &salt, false).unwrap();
-            prop_assert_eq!(l_bytes, r_bytes);
+            if channel == DisclosureChannel::Timing {
+                continue;
+            }
+            pair.channel = channel;
+            let outcome = evaluate_equivalent_pair(&pair, &shared_seed, false).unwrap();
+            prop_assert!(!outcome.diverged, "{channel:?} tells the worlds apart");
+            prop_assert_eq!(outcome.secret_leaks, 0);
         }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    /// Property test (INV-GYM-2): an answer leaves on the first grid point at or after the end of its work, and never
+    /// before the first quantum is over. Work of any two lengths within one quantum leaves at the same time.
+    #[test]
+    fn prop_answers_leave_on_the_release_grid(
+        worked_us in 0u64..5_000_000u64,
+        quanta in 0u64..4u64,
+        within in prop::array::uniform2(1u64..=MASKED_TIMING_QUANTUM_MS * 1_000),
+    ) {
+        let quantum = Duration::from_millis(MASKED_TIMING_QUANTUM_MS);
+        let worked = Duration::from_micros(worked_us);
+        let release = ReleaseGrid::MASKED.release_after(worked);
+        prop_assert!(release >= quantum.max(worked));
+        prop_assert!(release < worked + quantum || release == quantum);
+        prop_assert_eq!(release.as_nanos() % quantum.as_nanos(), 0);
+
+        let start = quanta * MASKED_TIMING_QUANTUM_MS * 1_000;
+        let [one, other] = within.map(|us| ReleaseGrid::MASKED.release_after(Duration::from_micros(start + us)));
+        prop_assert_eq!(one, other);
     }
 
     /// Property test (INV-P5): replaying any sealed receipt within custody yields the exact

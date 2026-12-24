@@ -15,10 +15,13 @@ modules:
 - `open` — scoped release projections (opaque handles + masked timing/metadata under `INV-GYM-2`),
   independent authorized auditor replay reproducing the exact attestation digest (`INV-P5`),
   external roster and terminal-head coverage checks (`FQUARRY-REF-605`), and the registered
-  six-channel disclosure harness (6 × 20 = 120 pairs + deliberate synthetic disclosure control).
+  six-channel disclosure harness (6 × 20 = 120 pairs). It seals both worlds of a pair in real
+  `SealerEngine`s, asks each over a Unix socket and compares what the pair's channel shows. On each
+  channel one more pair runs behind a faulty sealer as the positive control.
 - `custody` — OS principal layout verification (Linux separate UID with no shared group and `0700`
   sealed directory; macOS `launchd` daemon under its own user), inherited file-descriptor audit,
-  denied-read witness, and bounded challenge-response authenticated local Unix domain socket IPC.
+  denied-read witness, and bounded challenge-response authenticated local Unix domain socket IPC,
+  whose answers leave on a fixed time grid (`ReleaseGrid`). The crate builds on Unix only.
 
 M1 production policy execution (`BD-041`), hiding commitments (`GATE-SEAL-02`, `BD-060`), and
 world generation inside the sealer (`BD-036`) are out of scope for this M0 crate slice.
@@ -27,9 +30,9 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
 
 - **Inputs:**
   - Owner-provisioned sealer layout configuration (`OsLayoutSpec`), principal trust table
-    (`PrincipalPolicy`, mapping each principal ID to its expected OS UID, Ed25519 verifying key,
-    and allowed role), and frozen artifact admission allowlist (`AdmissionAllowlist` of approved
-    interpreter and schema digests).
+    (`IpcTrustTable`, one `AuthorizedPrincipal` per principal ID with its expected OS UID, Ed25519
+    verifying key and allowed role), and frozen artifact admission allowlist (`AdmissionAllowlist`
+    of approved interpreter and schema digests).
   - Signed bounded IPC requests (`SignedIpcEnvelope`, capped at `MAX_IPC_FRAME_BYTES` before
     allocation) authenticated against a fresh server-issued per-connection challenge nonce.
   - External `WitnessRoster` and signed `WitnessCheckpoint` (`BD-009`) supplied outside the
@@ -50,10 +53,12 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
 - **INV-SEAL-1 (Opaque release projections):** Public and agent-facing projections expose only
   opaque handles for held material; internal truth digests, raw seeds, and hidden payloads never
   cross the release boundary.
-- **INV-GYM-2 (Masked metadata and timing at release):** Every registered channel projection
-  (`envelope_output`, `event_order`, `timing`, `diagnostics`, `logs`, `release_projection`) masks
-  hidden-dependent metadata and timing so observationally equivalent pairs produce identical
-  projections.
+- **INV-GYM-2 (Masked metadata and timing at release):** Two worlds that differ only in sealed
+  content look the same on every registered channel (`envelope_output`, `event_order`, `timing`,
+  `diagnostics`, `logs`, `release_projection`). Under one root seed every byte agrees; under
+  different root seeds everything but handles, digests, signatures and encoded frames agrees.
+  An answer, a refusal included, leaves the sealer a whole number of 500 ms quanta after its request
+  arrived. A fixture whose hidden work takes more than half a quantum is refused when it is sealed.
 - **INV-P5 (Deterministic custody replay):** Independent authorized auditor replay of any sealed
   receipt within custody reproduces the exact same `ScopedAttestation` digest.
 - **INV-RT-1 & G-SCOPE-1:** `#![forbid(unsafe_code)]`; zero `asupersync::Cx`, zero `fquarry-runtime`,
@@ -66,7 +71,7 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
 
 | Code | Exit | Trigger | M0 `next_actions` Remedy |
 |---|---:|---|---|
-| `FQUARRY-REF-601` | 8 | Artifact requests host imports or carries an unregistered interpreter or schema digest (rejected pre-execution). | `fquarry robot-docs refusal FQUARRY-REF-601` |
+| `FQUARRY-REF-601` | 8 | Artifact requests host imports or carries an unregistered interpreter or schema digest (rejected pre-execution), or a fixture's hidden work takes more than half a release quantum. | `fquarry robot-docs refusal FQUARRY-REF-601` |
 | `FQUARRY-REF-604` | 7 | Unauthenticated IPC peer, wrong UID, wrong signer, unauthorized role, or agent-user read through a verb outside observer scope. | `fquarry robot-docs refusal FQUARRY-REF-604` |
 | `FQUARRY-REF-605` | 8 | Missing seal, truncated external roster, missing or invalid terminal witness, or coverage mismatch. | `fquarry robot-docs refusal FQUARRY-REF-605` |
 
@@ -76,6 +81,10 @@ world generation inside the sealer (`BD-036`) are out of scope for this M0 crate
   across the six registered channels (`envelope_output`, `event_order`, `timing`, `diagnostics`,
   `logs`, `release_projection`) are deterministic regression coverage, **not** a statistical
   leak-rate proof or cryptographic zero-knowledge bound.
+- **What the timing channel does not show.** The M0 fixture has no interpreter, so a sleep of the hidden
+  length stands for work whose run time depends on sealed content. The harness compares answer times in
+  100 ms buckets and takes the shortest of three answers; it says nothing about finer differences, CPU
+  load, cache or disk traces, or work that runs past one quantum.
 - Producer-run self-checks are `PassSelfVerified` only and never close `BD-012` or `GATE-SEAL-01`.
   Stage `Pass` requires independent two-OS-user verification through `fquarry-verify` on both
   Linux x86-64 (separate UID, no shared group, `0700` sealed dir) and macOS arm64 (`launchd`

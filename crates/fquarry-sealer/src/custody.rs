@@ -17,7 +17,7 @@ use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -29,7 +29,7 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{SignedJsonPayload, from_strict_json, to_jcs_bytes};
 use serde::{Deserialize, Serialize};
 
-use crate::open::ReleaseProjection;
+use crate::open::{MASKED_TIMING_QUANTUM_MS, ReleaseProjection};
 use crate::seeds::{OpaqueHandle, SeedMaterial, verify_private_dir_mode};
 use crate::truth::{ScopedAttestation, SealedActionRequest, SealedCustodyFixture, SealerEngine};
 use crate::{
@@ -889,12 +889,54 @@ pub fn read_bounded_frame(stream: &mut impl Read) -> Result<Vec<u8>, SealerError
     Ok(buf)
 }
 
-/// Serve one single connection on an open Unix domain socket stream.
+/// Time grid on which answers leave the sealer (`INV-GYM-2`).
+///
+/// The time that sealed work takes depends on hidden content. An answer therefore leaves only a whole number of
+/// quanta after its request arrived. Work longer than one quantum moves the answer to a later grid point, which an
+/// observer can see: `truth::MAX_HIDDEN_TIMING_SKEW_MS` keeps the hidden part of the M0 work below one quantum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReleaseGrid(Duration);
+
+impl ReleaseGrid {
+    /// The grid of every answer that [`serve_one_connection`] sends.
+    pub const MASKED: Self = Self(Duration::from_millis(MASKED_TIMING_QUANTUM_MS));
+    /// No grid. Only the pair harness uses it: on channels that compare no time, and as its planted timing fault.
+    pub(crate) const UNMASKED: Self = Self(Duration::ZERO);
+
+    /// Time after the request at which an answer leaves whose work took `worked`.
+    pub fn release_after(self, worked: Duration) -> Duration {
+        if self.0.is_zero() {
+            return worked;
+        }
+        let quanta = worked.as_nanos().div_ceil(self.0.as_nanos()).max(1);
+        self.0
+            .saturating_mul(u32::try_from(quanta).unwrap_or(u32::MAX))
+    }
+}
+
+/// Serve one single connection on an open Unix domain socket stream. The answer, granted or refused, leaves on
+/// [`ReleaseGrid::MASKED`].
 #[cfg(unix)]
 pub fn serve_one_connection(
     stream: &mut UnixStream,
     engine: &SealerEngine,
     trust: &IpcTrustTable,
+) -> Result<IpcResponse, SealerError> {
+    serve_on_grid(
+        stream,
+        engine,
+        ReleaseGrid::MASKED,
+        |nonce, peer_uid, envelope| handle_ipc_request(engine, trust, nonce, peer_uid, envelope),
+    )
+}
+
+/// Serve one connection: challenge, one request, and the bytes of `answer` on `grid`.
+#[cfg(unix)]
+pub(crate) fn serve_on_grid(
+    stream: &mut UnixStream,
+    engine: &SealerEngine,
+    grid: ReleaseGrid,
+    answer: impl FnOnce(&str, u32, &SignedIpcEnvelope) -> IpcResponse,
 ) -> Result<IpcResponse, SealerError> {
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -909,17 +951,15 @@ pub fn serve_one_connection(
         .map_err(|e| SealerError::witness_unavailable(format!("challenge encode failed: {e}")))?;
     write_bounded_frame(stream, &challenge_bytes)?;
 
-    let response = match read_bounded_frame(stream) {
+    let request = read_bounded_frame(stream);
+    let received = Instant::now();
+    let response = match request {
         Ok(frame) => match peer_uid_res {
             Ok(kernel_peer_uid) => {
                 match from_strict_json::<SignedIpcEnvelope>(&frame, SEALER_BUDGET) {
-                    Ok((envelope, _)) => handle_ipc_request(
-                        engine,
-                        trust,
-                        &challenge.challenge_nonce,
-                        kernel_peer_uid,
-                        &envelope,
-                    ),
+                    Ok((envelope, _)) => {
+                        answer(&challenge.challenge_nonce, kernel_peer_uid, &envelope)
+                    }
                     Err(_) => IpcResponse::Refused {
                         refusal: SealerError::sealed_truth_denied(
                             "malformed_ipc_envelope",
@@ -940,6 +980,8 @@ pub fn serve_one_connection(
 
     let resp_bytes = to_jcs_bytes(&response, SEALER_BUDGET)
         .map_err(|e| SealerError::witness_unavailable(format!("response encode failed: {e}")))?;
+    let worked = received.elapsed();
+    std::thread::sleep(grid.release_after(worked).saturating_sub(worked));
     write_bounded_frame(stream, &resp_bytes)?;
     Ok(response)
 }
@@ -983,6 +1025,27 @@ pub fn send_signed_ipc_request(
 ) -> Result<IpcResponse, SealerError> {
     let mut stream = UnixStream::connect(socket_path)
         .map_err(|e| SealerError::io(format!("failed to connect to sealer socket: {e}")))?;
+    let (response, _) = exchange_signed_request(
+        &mut stream,
+        principal_id,
+        asserted_uid,
+        key_id,
+        signing_key,
+        payload,
+    )?;
+    Ok(response)
+}
+
+/// Exchange one signed request on a connected socket. Returns the answer and its bytes as they arrived.
+#[cfg(unix)]
+pub(crate) fn exchange_signed_request(
+    stream: &mut UnixStream,
+    principal_id: &str,
+    asserted_uid: u32,
+    key_id: &str,
+    signing_key: &SigningKey,
+    payload: IpcRequestPayload,
+) -> Result<(IpcResponse, Vec<u8>), SealerError> {
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(|e| SealerError::io(format!("set_read_timeout failed: {e}")))?;
@@ -990,7 +1053,7 @@ pub fn send_signed_ipc_request(
         .set_write_timeout(Some(Duration::from_secs(10)))
         .map_err(|e| SealerError::io(format!("set_write_timeout failed: {e}")))?;
 
-    let challenge_bytes = read_bounded_frame(&mut stream)?;
+    let challenge_bytes = read_bounded_frame(stream)?;
     let (challenge, _): (IpcChallenge, _) = from_strict_json(&challenge_bytes, SEALER_BUDGET)
         .map_err(|_| {
             SealerError::witness_unavailable("sealer server returned malformed challenge")
@@ -1011,14 +1074,14 @@ pub fn send_signed_ipc_request(
     )?;
     let req_bytes = to_jcs_bytes(&envelope, SEALER_BUDGET)
         .map_err(|e| SealerError::witness_unavailable(format!("request encode failed: {e}")))?;
-    write_bounded_frame(&mut stream, &req_bytes)?;
+    write_bounded_frame(stream, &req_bytes)?;
 
-    let resp_bytes = read_bounded_frame(&mut stream)?;
+    let resp_bytes = read_bounded_frame(stream)?;
     let (response, _): (IpcResponse, _) =
         from_strict_json(&resp_bytes, SEALER_BUDGET).map_err(|_| {
             SealerError::witness_unavailable("sealer server returned malformed response")
         })?;
-    Ok(response)
+    Ok((response, resp_bytes))
 }
 
 /// Send an unauthenticated raw payload over the Unix socket to verify the server refuses

@@ -24,6 +24,7 @@ use fquarry_wire::canonical::{SignedJsonPayload, from_strict_json, to_jcs_bytes}
 use fquarry_wire::exact::ExactU128;
 use serde::{Deserialize, Serialize};
 
+use crate::open::MASKED_TIMING_QUANTUM_MS;
 use crate::seeds::{
     OpaqueHandle, SealedVault, SeedMaterial, derive_handle_salt, ensure_private_dir,
     harden_tree_modes,
@@ -40,6 +41,11 @@ pub const ATTESTATION_SIGN_DOMAIN: &str = "fquarry.sealer.scoped-attestation.sig
 pub const ATTESTATION_SIGN_PURPOSE: &str = "sealer_scoped_attestation_v1";
 /// CAS purpose for persisted sealed truth records inside the sealer vault.
 pub const SEALED_TRUTH_CAS_PURPOSE: &str = "sealer.private.truth-fixture.v1";
+/// Longest hidden work time that a fixture may carry: half a release quantum. The other half is left for the
+/// sealer's own work, so that the answer still leaves on the first grid point (`INV-GYM-2`).
+pub const MAX_HIDDEN_TIMING_SKEW_MS: u64 = MASKED_TIMING_QUANTUM_MS / 2;
+/// Label under which a world seed is derived from the root seed.
+pub(crate) const WORLD_SEED_STREAM: &str = "custody-world";
 
 /// Pre-execution allowlist of approved interpreter and schema digests (`ADR-SEAL-01`).
 ///
@@ -200,7 +206,8 @@ pub struct SealedCustodyFixture {
     pub hidden_truth_marker: String,
     /// Sealed hidden payload (e.g. secret reserve grade / scorer secret) — MUST never leak.
     pub hidden_secret_payload: String,
-    /// Sealed hidden timing skew (ms) that MUST be masked at release (`INV-GYM-2`).
+    /// Time (ms) that sealed work on this world takes, at most [`MAX_HIDDEN_TIMING_SKEW_MS`]. The engine really
+    /// spends it on every action and replay; the release grid hides it from the caller (`INV-GYM-2`).
     pub hidden_timing_skew_ms: u64,
 }
 
@@ -488,9 +495,18 @@ impl SealerEngine {
                 "M0 custody fixture must declare synthetic = true",
             ));
         }
+        if fixture.hidden_timing_skew_ms > MAX_HIDDEN_TIMING_SKEW_MS {
+            return Err(SealerError::confirmation_ineligible(
+                "hidden_work_exceeds_release_quantum",
+                format!(
+                    "hidden work of a custody fixture may take at most {MAX_HIDDEN_TIMING_SKEW_MS} ms: longer \
+                     work would show in the time of the answer"
+                ),
+            ));
+        }
         let handle_salt = derive_handle_salt(root_seed);
         let world_seed =
-            root_seed.derive_world_seed(&fixture.run_id, &fixture.world_id, "custody-world");
+            root_seed.derive_world_seed(&fixture.run_id, &fixture.world_id, WORLD_SEED_STREAM);
         let (seed_ref, seed_handle) = self.vault.store_world_seed(
             &fixture.cut_id,
             &fixture.run_id,
@@ -585,6 +601,7 @@ impl SealerEngine {
         // 2. Load sealed truth & seed inside custody (FQUARRY-REF-605 if missing).
         let record = self.load_fixture_record(world_handle)?;
         let (fixture, seed) = self.load_sealed_material(&record)?;
+        spend_hidden_work(&fixture);
 
         // 3. Deterministic pure evaluation (zero host clock, zero random IO).
         let (public_score, custody_state_digest) =
@@ -663,6 +680,7 @@ impl SealerEngine {
         self.allowlist.admit(&request.artifact)?;
         let record = self.load_fixture_record(world_handle)?;
         let (fixture, seed) = self.load_sealed_material(&record)?;
+        spend_hidden_work(&fixture);
         let (public_score, custody_state_digest) =
             evaluate_sealed_fixture(&fixture, &seed, request)?;
 
@@ -845,11 +863,20 @@ impl SealerEngine {
     }
 }
 
+/// Take the time that work on this sealed world takes. The M0 fixture has no interpreter whose run time depends on
+/// hidden content, so a sleep of the hidden length stands for that work.
+fn spend_hidden_work(fixture: &SealedCustodyFixture) {
+    std::thread::sleep(std::time::Duration::from_millis(
+        fixture.hidden_timing_skew_ms,
+    ));
+}
+
 /// Pure deterministic custody fixture evaluation.
 ///
-/// Public score depends strictly on public fixture inputs + request (`INV-GYM-2`), while
-/// `custody_state_digest` binds the sealed world seed and truth via keyed BLAKE3 without
-/// disclosing any secret bytes.
+/// Public score depends strictly on public fixture inputs + request (`INV-GYM-2`).
+/// `custody_state_digest` is a BLAKE3 digest keyed by the sealed world seed over the ids, the public code, the
+/// artifact, the action and the score. It does not cover the hidden marker or payload: an observer can therefore
+/// compare two worlds under one seed without learning that their hidden content differs.
 fn evaluate_sealed_fixture(
     fixture: &SealedCustodyFixture,
     seed: &SeedMaterial,
