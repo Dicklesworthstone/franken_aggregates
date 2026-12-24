@@ -77,6 +77,14 @@ fi
 
 if [[ "$MODE" == here ]]; then
   OUT="$(mktemp -d /var/tmp/bd066.XXXXXX)" || exit 5
+  # `native` runs a battery, whose derivation the Python 3.9 of macOS cannot read. A build worker's PATH may lack
+  # Homebrew's, which then comes in alone, so that no other program changes.
+  STAGES=crates/fquarry-verify/fixtures/known_answers/derive_stages.py
+  reads_stages() { python3 -I -c 'import ast, sys, tomllib; ast.parse(open(sys.argv[1]).read())' "$STAGES"; }
+  if ! reads_stages 2>/dev/null; then
+    mkdir "$OUT/bin" && ln -s /opt/homebrew/bin/python3 "$OUT/bin" && PATH="$OUT/bin:$PATH"
+    reads_stages || { echo "bd-066 here: this python3 cannot read $STAGES" >&2; exit 5; }
+  fi
   build() { cargo build --quiet --locked -j "${BD066_JOBS:-1}" "$@" || exit 8; }
   build -p xtask -p fquarry-cli -p fquarry-verify -p fquarry-sealer
   build -p fquarry-runtime --bin fquarry-test-worker
