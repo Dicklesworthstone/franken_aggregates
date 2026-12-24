@@ -1,0 +1,795 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "dialects": "protocol_control",
+    "file-builder": "protocol_control",
+    "mirror-roster": "protocol_control",
+    "source-registry": "protocol_control",
+    "evidence": "protocol_control",
+    "fquarry-build": "pinned_empirical",
+    "fquarry-ingest-build": "pinned_empirical",
+    "fquarry-mirror-build": "pinned_empirical",
+    "range-audit-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-DATA-03",
+    "scope": "bd-019-readers-gate-data-03-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "6067e4e3bf9456c5f766ace4a76536c63208f491006fce1ba941b8b3cc92e725",
+        "mutated_controls": "3466541c11eec016e8b82ba87c571ae0b7ddffccbb047f7dbd4f3bd38ce463d0"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-019.readers.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "accept-bare-quote",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "keep-doubled",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "extra-delimiter",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "missing-delimiter",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unclosed",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rfc4180-unchanged",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "two-tables",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "subtotal-mismatch",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "header-drift",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "orphan-row",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "operator-named-total",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "extract",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "margins-ok",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "one-cell-error",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "no-margins",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "withheld",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "no-heading",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "wrong-digest",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "capture",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "capture-pa",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "capture-va",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "adopt",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "adopt-again",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "adopt-pa",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "adopt-va",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "stage",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "corpus-build",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "real-only",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "claim-show",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "claim-pa",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "mixed-kinds",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tamper",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tampered-terms",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tampered-rows",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unavailable",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "adopt-unavailable",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "planted-leak",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "one-line-rule-misses-it",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "flow-sheet",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "meters",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "three-way-refused",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rounded-refused",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "too-large",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "accept-bare-quote",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "keep-doubled",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "extra-delimiter",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "missing-delimiter",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "unclosed",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "rfc4180-unchanged",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "two-tables",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "subtotal-mismatch",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "header-drift",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "orphan-row",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "operator-named-total",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "extract",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "margins-ok",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "one-cell-error",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "no-margins",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "withheld",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "no-heading",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "wrong-digest",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "capture",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "capture-pa",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "capture-va",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "adopt",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "adopt-again",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "adopt-pa",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "adopt-va",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "stage",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "corpus-build",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "real-only",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "claim-show",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "claim-pa",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "mixed-kinds",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 3
+      },
+      {
+        "step": "tamper",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "tampered-terms",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "tampered-rows",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "unavailable",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "adopt-unavailable",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "planted-leak",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "one-line-rule-misses-it",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "flow-sheet",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "meters",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "three-way-refused",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "rounded-refused",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "too-large",
+        "expected_cut": "cut.m0.gate_data_03_readers.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      }
+    ],
+    "terminal_position": "43",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-data-03-readers-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_data_03_readers.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "accept-bare-quote",
+        "digest": "4850d881cc7b27c228f1b07881f4136383aef98626074b4a3f345defdab3ba21"
+      },
+      {
+        "name": "keep-doubled",
+        "digest": "61a5c84dbe2320984f22c9f750e9578f38bd4611faff5b4713859f417ab9e046"
+      },
+      {
+        "name": "extra-delimiter",
+        "digest": "0ac6314134a30938cff7c2c6b10c3e722c33f7bdfabc96a43618e890c3836f3c"
+      },
+      {
+        "name": "missing-delimiter",
+        "digest": "668dd1e2504a892f3e4db30a807eea6d532887604782e216f116ce9e3cfb7e7e"
+      },
+      {
+        "name": "unclosed",
+        "digest": "1b9e883c8f3c39295148ac13c4877e9989db0f876f93e39460971a47296a5eaa"
+      },
+      {
+        "name": "rfc4180-unchanged",
+        "digest": "6e85c934370dcca8286f8eaf1e57b644bc1562b41a24b4a30d335fef448e1969"
+      },
+      {
+        "name": "two-tables",
+        "digest": "082f6a54f3d3b2c4be62e9d5af50f3cae3d4cfc945c5c7c671058af5d28d7fb7"
+      },
+      {
+        "name": "subtotal-mismatch",
+        "digest": "6f32456a6c8a317840043b637a7c7dbe33006ffb2741d59868352bb394fef1f9"
+      },
+      {
+        "name": "header-drift",
+        "digest": "e8ab46fbedd20df5f59aac603b7d221c31c2406c11a5af81f01f695c6e52ae91"
+      },
+      {
+        "name": "orphan-row",
+        "digest": "3665406fd9a2eaa75fc02fccf16c500a98e2d4c7dc2b3d51bb5f84bec9ebdbcc"
+      },
+      {
+        "name": "operator-named-total",
+        "digest": "a8001d9a09fcf781a50fd25520b1be5ae78722400b5a3a1c507a44528eaed11c"
+      },
+      {
+        "name": "extract",
+        "digest": "762bf07e1b87dcf6110f9c82f7a3470dbe61e7869206adda1416145cca801499"
+      },
+      {
+        "name": "margins-ok",
+        "digest": "5f3d82500517ede0529244805d2a9ea010d598c7004956f6a643e49362d05c28"
+      },
+      {
+        "name": "one-cell-error",
+        "digest": "b675ce2f47fe974e854850ed5171eb540a40598760edb7aa475817c5329109b7"
+      },
+      {
+        "name": "no-margins",
+        "digest": "78820686427e055d835ea6b8eafbe79e14f85470675143057dd074dc6079f75c"
+      },
+      {
+        "name": "withheld",
+        "digest": "97f64b9896b7880c19da0510c9d2a41595f41d882e4749b55540f24d3816c1ee"
+      },
+      {
+        "name": "no-heading",
+        "digest": "1c91b29b4d38a724b11e802229517a4e301363f87c78584dca6990dd7fa7c191"
+      },
+      {
+        "name": "wrong-digest",
+        "digest": "229013b314f078b3e563cd9720f3545a5d7bf24a204e3a5416f7d4f3af32eaaf"
+      },
+      {
+        "name": "capture",
+        "digest": "f5f66e19c47f348f956a67610ee363a75453ea500eff5afee7d3ca7a6fa81620"
+      },
+      {
+        "name": "capture-pa",
+        "digest": "ecce67761a2d270841e5db86083c1ff941e8eff1f958a714c8d0a11c8ce61cf3"
+      },
+      {
+        "name": "capture-va",
+        "digest": "ec5addf80cc0563df3d972dc3a508f043ea0df1988ec9de50f745afa0c5e6b44"
+      },
+      {
+        "name": "adopt",
+        "digest": "c72daf7ff1bb2a5d0b71c0a3c0bcccb898d8389fd128621a3ffca91a3a745089"
+      },
+      {
+        "name": "adopt-again",
+        "digest": "713a49dfd03efa13ca830a9219deb5eb53f9e233578fee724d51fc4e40f384bc"
+      },
+      {
+        "name": "adopt-pa",
+        "digest": "bc3c1cbd88969ce86299f567a4866cdbef7c30b15acc812071a513d048f64670"
+      },
+      {
+        "name": "adopt-va",
+        "digest": "b893b7aedfb9993b0e2554bc843ba74770554b2a31af1a731e90f217744aa219"
+      },
+      {
+        "name": "stage",
+        "digest": "35f1a7a8d8ad969a8cd6403c58a18f835d6cbf0d7876356fa067daaf74c8cabc"
+      },
+      {
+        "name": "corpus-build",
+        "digest": "034de1cf88873387651d15b260206e002127053d20af48d1ed78a5887ad1a1cd"
+      },
+      {
+        "name": "real-only",
+        "digest": "ead6c285625d541f56a947c651f2ecc58a177c2dd7616331da62c0d8de938cea"
+      },
+      {
+        "name": "claim-show",
+        "digest": "b75acf879ff558de88c0a15fba7535bd33202d311b2b9638fc42479f2fcf5038"
+      },
+      {
+        "name": "claim-pa",
+        "digest": "90cdf53de949b2b5c68fead0158c8666c3ff4995d46667548c178cd12a6a2304"
+      },
+      {
+        "name": "mixed-kinds",
+        "digest": "72205c9a4ffda38072b47381404d6c156941177565420f8cbc6d64676c47b953"
+      },
+      {
+        "name": "tamper",
+        "digest": "51ae46cd3d7d2c3e74b51593b6a2aa2adfb510288d8eb16c169eb6e784b2a651"
+      },
+      {
+        "name": "tampered-terms",
+        "digest": "866a6fd6129919b9c95ec667b8886493721740771f7db1af71fa9bc39dc32045"
+      },
+      {
+        "name": "tampered-rows",
+        "digest": "4157f8a7e81b693f7c1b159a900bad237074164acc783e84a2088f22ba1ae820"
+      },
+      {
+        "name": "unavailable",
+        "digest": "05f3f00d182d5c5587f5aa3035d2f102efec4500eb523b63d605431e0da5d5a3"
+      },
+      {
+        "name": "adopt-unavailable",
+        "digest": "50fc55a9444c97a0946ca26bbb1b49ae9524f2a9bec015297b104361e28d7f8f"
+      },
+      {
+        "name": "planted-leak",
+        "digest": "0d8baf53e9c80f3782d5ed884706524e52f235423774b0e5fa0926ad82a390d3"
+      },
+      {
+        "name": "one-line-rule-misses-it",
+        "digest": "0d267fae28688d4ecd0a14a5f362997bd8d7d3c3b435b608e0868e61cded0eef"
+      },
+      {
+        "name": "flow-sheet",
+        "digest": "80c40dd08bb1e21b326be768c058f1d0b3aa710e8e4991141590beed746d7224"
+      },
+      {
+        "name": "meters",
+        "digest": "2209d3948ae627583c88aae486de11ba1df577b4b5e27fa289576210564450ef"
+      },
+      {
+        "name": "three-way-refused",
+        "digest": "86818f18ec2281d165194ffdee92f4e2c9ba9a43364dff345ea0e99187183c06"
+      },
+      {
+        "name": "rounded-refused",
+        "digest": "4cb7f96487a1bb6f575e9bc04bf821469a779a32eb8185406a76519378d9fe12"
+      },
+      {
+        "name": "too-large",
+        "digest": "cdfa0eed1889b2a34fc1f4f818e642d8b0c4a965061cdc09c058fd740f3ff03e"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}
