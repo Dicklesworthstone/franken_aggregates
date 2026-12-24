@@ -8,14 +8,16 @@
 # inputs.json: what this preparer says of them, of the build and of the mirror's receipts), vendor/ and cargo.toml (the
 # crates of the three lock files), pins/, rows/ and files.sha256. It leaves its Git repositories in DIR.work. It needs:
 #   XTASK_BIN       xtask, built from COMMIT
-#   BATTERY_PINS    the folder that lib/build_pin.sh filled with `fa` and `frankensim` (GATE-FA-01, GATE-MATDB-01)
+#   BATTERY_PINS    the folder that lib/build_pin.sh filled with `fa` and `frankensim` (GATE-FA-01, GATE-MATDB-01), and
+#                   in it `fquarry-oracles` of COMMIT with its record, as lib/ship.sh writes them (INT-NUM-001)
 #   BATTERY_ROWS    the adopted TxDOT tables (GATE-QUAL-01). They may not leave the mirror host, so neither may DIR.
 #   MIRROR_DIR      the mirror, for its receipts (default /var/lib/fquarry-mirror/mirror)
 #
-# `run` starts a systemd unit that has the system's programs, the pinned Rust toolchain, DIR (read-only) and a new
-# folder DIR.run-…, and nothing else: no other folder of the host and no network but loopback. There it builds the
-# programs from tree/ and vendor/, and lib/battery.sh runs the cases of crates/xtask/examples/plan_evidence_case.rs,
-# each of which refuses a host with a network, a repository or a credential. Two steps are this script's own:
+# `run` starts a systemd unit that has the system's programs (among them a `python3` with SciPy, for INT-NUM-001), the
+# pinned Rust toolchain, DIR (read-only) and a new folder DIR.run-…, and nothing else: no other folder of the host and
+# no network but loopback. There it builds the programs from tree/ and vendor/, and lib/battery.sh runs the cases of
+# crates/xtask/examples/plan_evidence_case.rs, each of which refuses a host with a network, a repository or a
+# credential. Two steps are this script's own:
 #   copy-to-clean-host   each file of DIR is the one that the preparer listed
 #   rebuild              a second build gives the same programs, and the build manifest measured here is the preparer's
 # lib/battery.sh describes BATTERY_PRODUCER, BATTERY_WITNESS and BATTERY_VERIFIER.
@@ -24,7 +26,7 @@
 set -euo pipefail
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 umask 022 # the verifier refuses a program that a group may write
-CASES=(plan_evidence_case fa_pin_case qual_case matdb_case)
+CASES=(plan_evidence_case fa_pin_case qual_case matdb_case int_num_case)
 PROGRAMS=(xtask fquarry-verify "${CASES[@]/#/examples/}")
 stop() { echo "bd-057: $1" >&2; exit "$2"; }
 
