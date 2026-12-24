@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { clamp, mix, reduced, smooth } from "./lib";
 import { Bakery, clad } from "./_matter";
+import { block, ringsOf } from "./_outline";
 import { studio, tag } from "./_studio";
 
 export interface State {
@@ -20,8 +21,15 @@ export interface Relief {
   pick(code: string, label: string, reach: number): void;
 }
 const [LOW, HIGH] = [3, 86];
-/** How far a block reaches below the table, so that it can be lifted; and its chamfer. */
-const [ROOT, CHAMFER] = [12, 0.9];
+/** Where a block waits before it rises, and where one without a price stays: clear of the table, never level with it. */
+const FLAT = LOW * 0.5;
+/** How far a block reaches below the table, so that it can be lifted; its chamfer; and half the cut between two blocks. */
+const [ROOT, CHAMFER, CUT] = [12, 0.9, 0.12];
+/** The rim from the top of the wall to the lid, in two steps: how far in, and how far below the lid. */
+export const RIM = [0, 0.5, 1].map((t) => {
+  const turn = (t * Math.PI) / 2;
+  return [CUT + CHAMFER * (1 - Math.cos(turn)), CHAMFER * (1 - Math.sin(turn))] as const;
+});
 
 export function relief(root: HTMLElement, canvas: HTMLCanvasElement, states: State[], onPick: (code: string) => void): Relief {
   let wide = 1.6;
@@ -86,19 +94,12 @@ export function relief(root: HTMLElement, canvas: HTMLCanvasElement, states: Sta
   };
   const lime = new THREE.Color("#c4f000");
   const blocks = states.map((state, i) => {
-    const shapes = state.d
-      .split("Z")
-      .filter(Boolean)
-      .map((ring) => new THREE.Shape(ring.slice(1).split("L").map((p) => new THREE.Vector2(...(p.split(" ").map(Number) as [number, number])))));
-    const h = state.tall === null ? LOW * 0.5 : mix(LOW, HIGH, state.tall);
-    // Drawn in x and y, then laid down so that depth is height, with a chamfer round the top. Blocks
-    // are cut a hair apart, as set stone is.
-    const g = new THREE.ExtrudeGeometry(shapes, { depth: h + ROOT - CHAMFER, bevelEnabled: true, bevelSize: CHAMFER, bevelThickness: CHAMFER, bevelOffset: -CHAMFER - 0.12, bevelSegments: 2, curveSegments: 1 }).rotateX(Math.PI / 2).translate(0, h - CHAMFER, 0);
+    const h = state.tall === null ? FLAT : mix(LOW, HIGH, state.tall);
     const colour = state.tall === null ? new THREE.Color("#23282d") : ramp(state.tall);
     // Honed on top, as it was split at the sides.
-    const top = clad(bake.get("sand"), { color: colour.clone().lerp(new THREE.Color("#ffffff"), 0.16), tiles: 0.016, normalScale: new THREE.Vector2(0.45, 0.45), roughness: 0.6, emissive: colour, emissiveIntensity: 0.06, clearcoat: 0.25, clearcoatRoughness: 0.5, side: THREE.DoubleSide });
-    const side = clad(bake.get("stone"), { color: colour.clone().multiplyScalar(0.7), tiles: 0.02, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh(g, [top, side]);
+    const top = clad(bake.get("sand"), { color: colour.clone().lerp(new THREE.Color("#ffffff"), 0.16), tiles: 0.016, normalScale: new THREE.Vector2(0.45, 0.45), roughness: 0.6, emissive: colour, emissiveIntensity: 0.06, clearcoat: 0.25, clearcoatRoughness: 0.5 });
+    const side = clad(bake.get("stone"), { color: colour.clone().multiplyScalar(0.7), tiles: 0.02 });
+    const mesh = new THREE.Mesh(block(ringsOf(state.d), h, -ROOT, RIM), [top, side]);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.code = state.code;
     const own = colour.clone();
@@ -130,7 +131,7 @@ export function relief(root: HTMLElement, canvas: HTMLCanvasElement, states: Sta
       const up = smooth((grown * 2.1 - b.late) / 0.8);
       const hot = b.state.code === picked;
       b.lift = mix(b.lift, hot ? 9 : b.state.code === over ? 5 : 0, k);
-      b.up = b.h * up + b.lift;
+      b.up = mix(FLAT, b.h, up) + b.lift;
       b.mesh.position.y = b.up - b.h;
       b.top.color.lerp(hot ? lime : b.own, k);
       b.top.emissive.copy(b.top.color);

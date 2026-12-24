@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
+import { uncross } from "./figures/_outline";
 import { STATES } from "./states";
 
 const topology = JSON.parse(readFileSync(join(import.meta.dir, "../node_modules/us-atlas/states-albers-10m.json"), "utf8")) as Topology<{
@@ -60,10 +61,10 @@ export const SHAPES: Shape[] = STATES.map(([code, name]) => {
   const polygons = (geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates) as P[][][] | P[][];
   const rings = (polygons as unknown as P[][][]).map((p) => p[0]!).sort((a, b) => area(b) - area(a));
   const kept = rings.filter((r, i) => i === 0 || area(r) > 8);
-  const n = (v: number) => (Math.round(v * 10) / 10).toString();
+  const n = (v: number) => Math.round(v * 10) / 10;
   return {
     code,
-    d: kept.map((r) => `M${r.slice(0, -1).map(([x, y]) => `${n(x)} ${n(y)}`).join("L")}Z`).join(""),
+    d: kept.map((r) => `M${uncross(r.slice(0, -1).map(([x, y]): P => [n(x), n(y)])).map((p) => p.join(" ")).join("L")}Z`).join(""),
     at: centre(rings[0]!).map((v) => Math.round(v)) as P,
   };
 });

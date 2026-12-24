@@ -7,9 +7,11 @@ import { repoDir } from "./facts";
 
 const dir = join(repoDir, "registries/day1_tape/commitments");
 const read = (id: string, name: string) => readFileSync(join(dir, id, name), "utf8");
+/** The forecasts that the figure shows; the tape has gained others since, about other publishers' numbers. */
+const drawn = Object.values(SUBJECTS).flatMap((s) => s.times.map(([t]) => s.id(t)));
 export const tape: Tape = Object.fromEntries(
   readdirSync(dir)
-    .filter((id) => id.startsWith("rl-agg-"))
+    .filter((id) => drawn.includes(id))
     .sort()
     .map((id): [string, Sealed] => [
       id,

@@ -8,6 +8,10 @@ import { chapters } from "./chapters";
 import { again, download, helper } from "./client/again";
 import { checks, demos } from "./demos";
 import { KIND, refusals, RETRY, sources, TOPICS } from "./facts";
+import { COAST } from "./figures/_country3d";
+import { RIM } from "./figures/_map3d";
+import { area, block, crossings, type Point, ringsOf } from "./figures/_outline";
+import { SHAPES } from "./geography";
 import { index } from "./home";
 import { short, tidy, usd } from "./money";
 import { perTonne, STATES } from "./states";
@@ -22,6 +26,30 @@ test("the state table is fifty states on fifty squares, with three withheld", ()
     return perTonne(kt, kusd)!.toFixed(2);
   };
   expect([price("NC"), price("MO")]).toEqual(["28.87", "9.23"]);
+});
+
+test("no state on either 3D map folds over itself: each lid covers its ground once and faces up", () => {
+  for (const [{ code, d }, edge] of SHAPES.flatMap((s) => [RIM, COAST].map((edge) => [s, edge] as const))) {
+    for (const ring of ringsOf(d)) {
+      expect([code, crossings(ring)]).toEqual([code, []]);
+      const g = block([ring], 40, 0, edge);
+      const at = g.getAttribute("position");
+      const lid = g.groups[0]!.count;
+      let [covered, down] = [0, 0];
+      for (let i = 0; i < lid; i += 3) {
+        const [[ax, az], [bx, bz], [cx, cz]] = [0, 1, 2].map((k) => [at.getX(i + k), at.getZ(i + k)]) as [Point, Point, Point];
+        const up = ((bz - az) * (cx - ax) - (bx - ax) * (cz - az)) / 2;
+        covered += Math.abs(up);
+        if (up < -1e-4) down++;
+      }
+      // The top step of the rim, whose upper corners go round the lid in order.
+      const n = ring.length;
+      const rim = Array.from({ length: n }, (_, k): Point => [at.getX(at.count - 6 * (n - k) + 1), at.getZ(at.count - 6 * (n - k) + 1)]);
+      expect([code, down, crossings(rim)]).toEqual([code, 0, []]);
+      expect(Math.abs(covered - area(rim))).toBeLessThan(0.01);
+      expect(area(rim)).toBeLessThan(Math.abs(area(ring)));
+    }
+  }
 });
 
 test("every registered refusal and source has a place on the page", () => {

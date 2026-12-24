@@ -4,6 +4,7 @@
  */
 import * as THREE from "three";
 import { clamp, mix, reduced, smooth } from "./lib";
+import { block, ringsOf } from "./_outline";
 import { glowTexture, studio, tag } from "./_studio";
 
 export interface Site {
@@ -34,6 +35,8 @@ const [LAND, GO] = ["#16222c", "#d7ff3e"];
 const [TALL, WIDE] = [118, 1.15];
 /** The size of every label on a phone, next to a desktop. */
 const PHONE = 2.2;
+/** The land's edge: straight up to 0.3 below its lid, then in by as much. */
+export const COAST = [[0, 0.3], [0.3, 0]] as const;
 
 export function country(
   root: HTMLElement,
@@ -78,10 +81,8 @@ export function country(
   const land = new THREE.Group();
   land.position.set(-487, 0, -305);
   scene.add(land);
-  const rings = outlines.flatMap((d) => d.split("Z").filter(Boolean).map((r) => r.slice(1).split("L").map((p) => p.split(" ").map(Number) as [number, number])));
-  const slab = new THREE.ExtrudeGeometry(rings.map((r) => new THREE.Shape(r.map(([x, y]) => new THREE.Vector2(x, y)))), { depth: 9, bevelEnabled: true, bevelSize: 0.3, bevelThickness: 0.3, bevelOffset: -0.3, bevelSegments: 1, curveSegments: 1 });
-  slab.rotateX(Math.PI / 2).translate(0, -0.35, 0);
-  land.add(new THREE.Mesh(slab, new THREE.MeshStandardMaterial({ color: LAND, roughness: 0.82, metalness: 0.15, side: THREE.DoubleSide })));
+  const rings = outlines.flatMap(ringsOf);
+  land.add(new THREE.Mesh(block(rings, -0.05, -9.35, COAST), new THREE.MeshStandardMaterial({ color: LAND, roughness: 0.82, metalness: 0.15 })));
   const wires = (lines: Iterable<number[][]>, y: number, colour: string, opacity: number, closed: boolean) => {
     const at: number[] = [];
     for (const line of lines) {
