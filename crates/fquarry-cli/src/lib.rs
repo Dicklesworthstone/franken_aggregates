@@ -173,17 +173,68 @@ fn unavailable() -> QueryError {
     }
 }
 
-pub(crate) fn orientation_data(registry: &Registry) -> Value {
-    json!({
+/// What the entry points say of the build. The first read stays short (ADR-SURF-12): `capabilities` alone lists the
+/// verbs, and the others name it.
+pub(crate) fn orientation_data(registry: &Registry, route: &str) -> Value {
+    let mut data = json!({
         "schema":"fquarry.orientation.v1", "milestone":registry.milestone(),
-        "registry":registry.digest(), "verbs":registry.verbs(),
+        "registry":registry.digest(),
         "build_binding":"SourceAndCompilerFingerprint", "target":env!("FQUARRY_BUILD_TARGET"),
         "gate_status":"Pending", "source_authentication":"Unavailable",
         "committed_head":null, "observation_freshness":"Unknown",
         "pending_effects":null, "active_mandate":null,
         "missing_registry_rows":registry.missing_bindings(),
         "read_contracts":"fquarry robot-docs schemas",
-    })
+    });
+    if route == "capabilities" {
+        data["verbs"] = json!(registry.verbs());
+    } else {
+        data["read_verbs"] = json!("fquarry capabilities --json");
+    }
+    if route == "triage" {
+        // The tape is an input of its own, so triage knows no count.
+        data["read_due_forecasts"] = json!("fquarry forecast due --tape-dir DIR --json");
+    }
+    if route == "doctor" {
+        let absent = |because: &str| json!({"status":"Unavailable", "because":because});
+        // The rest of doctor's row in §34.7. What tells this program nothing is said to be absent, never left out.
+        data["parity"] = absent("the verification runner measures it, and no receipt is loaded");
+        data["objectives"] = absent("no service objective is registered at M0");
+        data["custody"] =
+            absent("the sealer runs under its own OS user, and doctor does not ask it");
+        data["witness"] = absent("witnesses belong to a forecast tape, and none is loaded");
+        data["witness"]["read"] = json!("fquarry robot-docs verb forecast audit");
+        (data["pins"], data["rider"]) = match rider_status::rider_status(None, None) {
+            Ok(answer) => declared_pins_and_rider(&answer.data),
+            Err(error) => (absent(&error.message), absent(&error.message)),
+        };
+    }
+    data
+}
+
+/// How many pins the compiled-in rider registry declares, and how many of its workflows are admitted.
+fn declared_pins_and_rider(status: &Value) -> (Value, Value) {
+    let read = "fquarry policy rider-status --json";
+    let rows = |name: &str| status[name].as_array().map_or(&[][..], Vec::as_slice);
+    let workflows = rows("workflows").len();
+    let admitted = rows("workflows")
+        .iter()
+        .filter(|row| row["admitted"] == true)
+        .count();
+    let state = if workflows > 0 && admitted == workflows {
+        "Admitted"
+    } else {
+        "Refused"
+    };
+    (
+        json!({
+            "status":"Declared", "count":rows("pinned_targets").len().to_string(),
+            "because":"the registry of this build names them; doctor does not check them", "read":read,
+        }),
+        json!({
+            "status":state, "workflows":workflows.to_string(), "admitted":admitted.to_string(), "read":read,
+        }),
+    )
 }
 
 fn execute(
@@ -200,7 +251,7 @@ fn execute(
     }
     match command.path.as_str() {
         "triage" | "doctor" | "capabilities" => {
-            let mut result = metadata(orientation_data(registry));
+            let mut result = metadata(orientation_data(registry, &command.path));
             if command.path == "doctor" {
                 result.warnings.push(DegradeReason {
                     code:"FQUARRY-REF-309".into(),
@@ -584,6 +635,7 @@ pub fn run_with_anchor_policy(args: &[String], policy: &AnchorPolicy) -> Envelop
     };
     if envelope.next_actions.is_empty()
         && (command.path == "next"
+            || (command.path == "triage" && envelope.refusal.is_none())
             || (command.path == "robot-docs verb"
                 && envelope
                     .data

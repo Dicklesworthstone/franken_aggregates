@@ -24,9 +24,12 @@ domain laws against its explicitly supplied opening configuration.
 
 **DESIGN — plan §34.7:** `triage`, `next`, `capabilities` and `doctor` accept optional
 `--cell /absolute/root`. Bare `fquarry --cell /absolute/root --json` uses the same triage path.
-Without that option, the existing build/registry orientation remains unchanged. With it, the
-routes inspect an existing owner-provisioned synthetic Sim cell under current receipt authority;
-they never initialize, admit an effect or repair storage.
+Without that option, they describe the build and its registry, and `triage` gives the same next action
+as `next`. `capabilities` alone lists the verbs, so that the first read stays short (ADR-SURF-12);
+`read_verbs` and, in `triage`, `read_due_forecasts` name the commands that show the rest. `doctor` adds
+`pins` and `rider` from the compiled-in rider registry, and `parity`, `objectives`, `custody` and `witness` as
+typed absences with a reason. With a cell, the routes inspect an existing owner-provisioned synthetic
+Sim cell under current receipt authority; they never initialize, admit an effect or repair storage.
 
 The reply includes the actual scoped head and cut, resource units and quanta, exact physical/free/
 reserved quantities, authority ceilings and remaining exposure, modeled obligation holds/issues,

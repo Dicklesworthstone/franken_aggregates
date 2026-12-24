@@ -178,7 +178,7 @@ pub(crate) fn orientation(
         action = None;
         reason = "the original receipt identity or cell path cannot be represented by the admitted action policy; no substitute action is suggested";
     }
-    let mut data = crate::orientation_data(registry);
+    let mut data = crate::orientation_data(registry, &command.path);
     let fields = data
         .as_object_mut()
         .expect("orientation metadata is an object");

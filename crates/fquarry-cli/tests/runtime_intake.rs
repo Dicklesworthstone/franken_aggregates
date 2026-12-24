@@ -181,6 +181,7 @@ fn cell_orientation_discovers_resources_and_follows_original_receipts_without_wr
         assert_eq!(data["balances"]["stock"]["authority_remaining"], "40");
         assert_eq!(data["gate_status"], "Pending");
         assert_eq!(data["independent_verification"], false);
+        assert_eq!(data["verbs"].is_array(), route == "capabilities");
         balance(&result, "100", "60", "40");
         assert_eq!(result.next_actions.len(), 1);
         assert_eq!(

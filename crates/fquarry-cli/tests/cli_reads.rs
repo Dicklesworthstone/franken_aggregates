@@ -75,6 +75,29 @@ fn bare_command_and_global_json_use_the_same_truthful_triage() {
     assert!(bare.mandate.is_none());
 }
 
+/// ADR-SURF-12: the first read is short, gives the next action and names the commands that show the rest.
+#[test]
+fn the_first_read_is_short_and_leads_on() {
+    let triage = invoke(&["triage", "--json"]);
+    let size = serde_json::to_vec(&triage).unwrap().len();
+    assert!(size < 4096, "{size} bytes");
+    assert_eq!(triage.next_actions, invoke(&["next"]).next_actions);
+    assert_eq!(triage.next_actions.len(), 1);
+    let follow = |command: &Value| {
+        let words: Vec<_> = command.as_str().unwrap().split(' ').collect();
+        invoke(&words[1..])
+    };
+    let data = triage.data.unwrap();
+    assert!(follow(&data["read_verbs"]).data.unwrap()["verbs"].is_array());
+    // DIR stands for the folder of a tape. There is none of that name, and the command is not a usage error.
+    let due = follow(&data["read_due_forecasts"]);
+    assert_eq!(due.verb, "forecast due");
+    assert_eq!(due.exit.as_u8(), 5, "{due:?}");
+    let doctor = invoke(&["doctor"]).data.unwrap();
+    assert!(doctor["verbs"].is_null());
+    assert_eq!(doctor["read_verbs"], data["read_verbs"]);
+}
+
 #[test]
 fn unknown_future_and_duplicate_arguments_are_complete_usage_envelopes() {
     for args in [
@@ -119,6 +142,42 @@ fn absent_integrations_and_unverified_freshness_are_not_successes() {
     assert_eq!(doctor.exit.as_u8(), 4);
     assert_eq!(doctor.warnings[0].code, "FQUARRY-REF-309");
     assert!(doctor.as_of.known_at.is_none());
+}
+
+/// Doctor's row in §34.7 has eight fields. The head and the freshness are those of every entry point; the other six
+/// say what is known, or that nothing is.
+#[test]
+fn doctor_leaves_no_field_of_its_row_out() {
+    let doctor = invoke(&["doctor", "--json"]).data.unwrap();
+    assert!(doctor["committed_head"].is_null());
+    assert_eq!(doctor["observation_freshness"], "Unknown");
+    for absent in ["parity", "objectives", "custody", "witness"] {
+        assert_eq!(doctor[absent]["status"], "Unavailable", "{absent}");
+        assert!(!doctor[absent]["because"].as_str().unwrap().is_empty());
+    }
+    let rider = invoke(&["policy", "rider-status", "--json"]).data.unwrap();
+    let workflows = rider["workflows"].as_array().unwrap();
+    let admitted = workflows.iter().filter(|row| row["admitted"] == true);
+    let admitted = admitted.count();
+    let rows = include_str!("../../../registries/rider_dispositions.toml")
+        .matches("\n[[dispositions]]\n")
+        .count();
+    let state = if admitted == rows {
+        "Admitted"
+    } else {
+        "Refused"
+    };
+    assert_eq!(doctor["rider"]["status"], state);
+    assert_eq!(doctor["rider"]["workflows"], rows.to_string());
+    assert_eq!(doctor["rider"]["admitted"], admitted.to_string());
+    let pins = rider["pinned_targets"].as_array().unwrap().len();
+    assert_eq!(doctor["pins"]["status"], "Declared");
+    assert_eq!(doctor["pins"]["count"], pins.to_string());
+    for field in ["pins", "rider", "witness"] {
+        let words = doctor[field]["read"].as_str().unwrap();
+        let words: Vec<_> = words.split(' ').skip(1).collect();
+        assert_eq!(invoke(&words).exit.as_u8(), 0, "{words:?}");
+    }
 }
 
 #[test]
