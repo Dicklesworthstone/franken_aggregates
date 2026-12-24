@@ -64,6 +64,8 @@ case "${1:-}" in
     export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-019.01-$(date -u +%Y%m%dT%H%M%SZ)}"
     export BATTERY_CASE_DETAILS="workflow=/report/workflow license_sha256=/report/license_sha256
       receipt_digest=/report/receipt_digest"
+    # One more altered bundle: what a disposition answers that was widened after its signature, for the signed one.
+    export BATTERY_ALTERED="neg-row-widened-after-signing=admit-m0.main_build"
     exec bash tests/e2e/lib/battery.sh run gate-lic-01 lic_case resolve,rider-status,remedies bash tests/e2e/bd-019.01.sh
     ;;
 esac

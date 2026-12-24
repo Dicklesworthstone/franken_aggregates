@@ -34,9 +34,11 @@
 #   BATTERY_CASE_DETAILS   KEY=/json/pointer words: what each case's record copies out of what the case printed
 #   BATTERY_STEP_DETAILS   the same for the gate's own STEPS
 #   BATTERY_DETAILS        "KEY":VALUE members of JSON that the caller knows, for the records of all other steps
+#   BATTERY_CASE_KNOWN     the same for the records of the cases
 #   BATTERY_ALTERED        CONTROL=STEP words: for each, one more altered bundle and a step verify-mutated-CONTROL. In
 #                          that bundle the answer of the registered control stands for STEP: in the place of STEP's own
 #                          answer, or as one step more than the stage has
+#   BATTERY_OMIT           the registered case or control that the bundle `omit` lacks (default: the last case)
 #   BATTERY_PRODUCER, BATTERY_WITNESS, BATTERY_VERIFIER   OS users, for a caller that may `sudo -u` to them
 # Without those users the caller plays all three parts. That shows that the mechanism works; it is no custody, and the
 # verdict stays a self-check (ADR-VERIFY-06, ADJ-R1-3).
@@ -93,6 +95,7 @@ log_cases() {
     for detail in ${BATTERY_CASE_DETAILS:-}; do options+=(--detail-from-stdout "$detail"); done
     if [[ "$refusal" == - ]]; then kind=case; else kind=control; fi
     detail="\"case_id\":\"$step\",\"cut\":\"$CUT\",\"expected_digest\":\"$answer\",\"inputs_digest\":\"$inputs\""
+    detail+="${BATTERY_CASE_KNOWN:+,$BATTERY_CASE_KNOWN}"
     # Made-up data are marked as such in the record, by the case itself where it reports that.
     [[ "$world" != Sim || "${BATTERY_CASE_DETAILS:-}" == *synthetic=* ]] || detail+=",\"synthetic\":true"
     log_step "$user" "$log" "$roster" "$run" "$step" "$expected" "$refusal" "$world" "{$detail}" \
@@ -144,17 +147,17 @@ bundle() {
   by "$PRODUCER" "$XTASK" verify-bundle seal --draft "$p/draft.json" --witness "$w/witness.json" \
     --key-id "$producer_id" --key "$p/key" --out "$p/bundle.json"
 
-  # What a producer would send that changes the run and signs the result: without the last case, with the first two
-  # steps swapped, with the first step twice, and with another answer to the last case; and what BATTERY_ALTERED names.
+  # What a producer would send that changes the run and signs the result: without one step, with the first two steps
+  # swapped, with the first step twice, and with another answer to the last case; and what BATTERY_ALTERED names.
   while IFS= read -r change; do altered+=("$change"); done <"$OUT/altered"
   by "$PRODUCER" python3 -I -c 'import json,sys
-folder, last, *more = sys.argv[1:]
+folder, last, omitted, *more = sys.argv[1:]
 draft = json.load(open(f"{folder}/draft.json"))
 steps, outputs = draft["steps"], draft["outputs"]
 def answer(name, digest):
     return {"outputs": [{**each, "digest": digest} if each["name"] == name else each for each in outputs]}
 changes = {
-    "omit": {"steps": [step for step in steps if step["step"] != last]},
+    "omit": {"steps": [step for step in steps if step["step"] != omitted]},
     "reorder": {"steps": [steps[1], steps[0], *steps[2:]]},
     "duplicate": {"steps": [steps[0], *steps]},
     "alter": answer(last, "0" * 64),
@@ -167,7 +170,7 @@ for change, step, digest, _ in (line.split("\t") for line in more):
                            "outputs": [*outputs, {"name": step, "digest": digest}]}
 for change, altered in changes.items():
     json.dump({**draft, **altered}, open(f"{folder}/{change}-draft.json", "x"))' "$p" "$LAST_CASE" \
-    ${altered[@]+"${altered[@]}"}
+    "${BATTERY_OMIT:-$LAST_CASE}" ${altered[@]+"${altered[@]}"}
   for change in omit reorder duplicate alter $(cut -f1 "$OUT/altered"); do
     by "$PRODUCER" "$XTASK" verify-bundle seal --draft "$p/$change-draft.json" --witness "$w/witness.json" \
       --key-id "$producer_id" --key "$p/key" --out "$p/$change-bundle.json"
