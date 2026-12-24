@@ -47,6 +47,7 @@ struct Given {
     inputs: BTreeMap<String, String>,
     before: BTreeMap<String, Command>,
     classes: Vec<Class>,
+    intake: Vec<Class>,
     envelopes: Envelopes,
     numbers: Numbers,
     json: Defects,
@@ -259,10 +260,11 @@ impl Surf {
         self.run(&class.run, class.change.as_ref(), folder)
     }
 
-    fn classes(&self) -> Result<Finding, String> {
+    /// The exit code and the words of each example, which have different exit codes.
+    fn examples(&self, classes: &[Class]) -> Result<Finding, String> {
         let root = TempDir::new().map_err(text)?;
         let (mut found, mut holds, mut report) = (Vec::new(), true, Vec::new());
-        for class in &self.given.classes {
+        for class in classes {
             let folder = root.path().join(class.exit.to_string());
             fs::create_dir(&folder).map_err(text)?;
             let answer = self.example(class, &folder)?;
@@ -455,6 +457,7 @@ impl Cases for Gate {
     fn names(&self) -> Vec<String> {
         [
             "exit-classes",
+            "intake-exits",
             "flag-mutations",
             "malformed",
             "round-trips",
@@ -473,7 +476,8 @@ impl Cases for Gate {
         let surf = self.0.as_ref().map_err(String::clone)?;
         let given = &surf.given;
         match case {
-            "exit-classes" => surf.classes(),
+            "exit-classes" => surf.examples(&given.classes),
+            "intake-exits" => surf.examples(&given.intake),
             "flag-mutations" => surf.flags(),
             "malformed" => surf.envelopes(&given.envelopes.malformed),
             "round-trips" => surf.round_trips(),
