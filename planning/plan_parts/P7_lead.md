@@ -278,6 +278,7 @@ the planning scripts behind them are in `planning/brenner/deliverables/scripts/`
 | Verb | What the agent gets | Exit |
 |---|---|---|
 | `fquarry-verify bundle --trust <root-ref> <bundle>` | coverage, discrepancies against the registered roster, scoped attestation, first failure | 0 pass · 4 pending · 5 I/O · 7 denied · 8 failed proof |
+| `fquarry-verify journal --trust <root-ref> --expect <file> --expect-digest <hex> <bundle>` | the journal's history replayed against a pinned expectation; with pinned inputs also its forecast scores or its resource arithmetic (BD-009); never a gate `Pass` | 0 replayed · 2 usage · 4 first vintage not archived · 5 I/O · 7 denied · 8 failed replay |
 | `fquarry gym verify --receipt <ref>` | an authorized gym receipt and its commitments (§32) | §12 envelope and refusal map |
 
 **DESIGN (`Ineligible` exit).** `fquarry-verify bundle` exits 8 on `Ineligible` as on a failed proof, and the
