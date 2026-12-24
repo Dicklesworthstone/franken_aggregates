@@ -393,12 +393,12 @@ untrusted_text_columns = ["PRODUCER", "SOURCE_NAME", "MATERIAL_CLASS"]
 notes = "MVC-0 non-Week-1 T3 facts-only source: SCDOT QPL-2 aggregate producers."
 
 [[dialects]]
-dialect_id = "iowa_dot_t203_html_v1"
+dialect_id = "iowa_dot_t203_pdf_v1"
 source_ids = ["ia.dot_t203"]
 encoding = "utf-8"
 delimiter = ","
 line_ending = "lf"
-container = "html_extracted_table"
+container = "pdf_extracted_table"
 header_divergence_allowed = false
 unit_native = "count"
 mass_price_basis = "agency_approved_sources_table"
@@ -417,14 +417,14 @@ delimiter = ","
 line_ending = "lf"
 container = "pdf_extracted_table"
 header_divergence_allowed = false
-unit_native = "usd_per_st"
+unit_native = "column_defined"
 mass_price_basis = "trucking_marginal_operating_cost_facts"
 crs = "none"
 subtotal_rule = "none"
 pii_drop_columns = []
 suppression_tokens = ["NA"]
 untrusted_text_columns = ["COST_CATEGORY", "EDITION"]
-notes = "MVC-0 non-Week-1 T3 facts-only source: ATRI Operational Costs of Trucking factual summary metrics only."
+notes = "MVC-0 non-Week-1 T3 facts-only source: ATRI Operational Costs of Trucking factual summary metrics only. One table is in dollars per vehicle mile and the next in dollars per hour."
 
 [[dialects]]
 dialect_id = "ntad_arcgis_json_v1"

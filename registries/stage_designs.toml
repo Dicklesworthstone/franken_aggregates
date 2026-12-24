@@ -17,7 +17,7 @@ bead = "BD-067"
 fallback = "date moves (KILL-SCOPE-1)"
 kind = "deterministic"
 expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-scope-01/stage.json, crates/xtask/tests/fixtures/bd067_roster.json"
-mutated_controls = "8cbe6490c565095244e743a097bf6d98f7ea32692033f593e6e43fb79e3654df"
+mutated_controls = "d0653403990bd991aee481de398de25af16c75b705f74216b3ab39ab495e645a"
 
 [[stages]]
 stage_key = "1e595cdd8174c51d3255a3de5238ab6944f109b3476fd6817787b8173719a20f"
@@ -232,8 +232,8 @@ wp = "WP-08"
 bead = "BD-019"
 fallback = "date moves (KILL-DATA-EROSION)"
 kind = "deterministic"
-expected_roster = "ingest/crates/fquarry-ingest/tests/fixtures/bd019_03_roster.json"
-mutated_controls = "quarantine-pii-refusal, quarantine-zero-suppression-refusal, quarantine-unregistered-dialect-refusal, perturb, unknown-quarterly-ancestry"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-data-03/stage.json"
+mutated_controls = "f116b7ebca1a92f88d366ef075025da1e76e4d51b7c38ba1ba36a601727ca419"
 
 [[stages]]
 stage_key = "c20dd29911c45c1fb2d17e63bc664452b0e2e06bff096109663b22f73c90b696"

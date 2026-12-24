@@ -556,42 +556,42 @@ mor_case_refs = ["E934"]
 [[sources]]
 source_id = "sc.scdot_qpl2"
 display_group = "mvc0.non_week1"
-canonical_url = "https://www.scdot.org/business/materials-research-qualified-products.aspx"
+canonical_url = "https://info2.scdot.org/Materials/QualProd/2%20QPL.pdf"
 publisher = "SCDOT"
-terms_url = "https://www.scdot.org/business/materials-research-qualified-products.aspx"
+terms_url = "https://www.scdot.org/disclaimer.html"
 dialect_id = "scdot_qpl2_pdf_v1"
 cadence = "Periodic"
 licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
 expected_status = "Live"
 health_body_canary = "pdf_magic_nonempty"
-mor_case_refs = ["E919"]
+mor_case_refs = ["E866", "E919"]
 
 [[sources]]
 source_id = "ia.dot_t203"
 display_group = "mvc0.non_week1"
-canonical_url = "https://iowadot.gov/erl/current/IM/content/t203.htm"
+canonical_url = "https://maple.iowadot.gov/files/t203.pdf"
 publisher = "Iowa DOT"
-terms_url = "https://iowadot.gov/erl/current/IM/content/t203.htm"
-dialect_id = "iowa_dot_t203_html_v1"
+terms_url = "https://iowadot.gov/policies-statements/terms-use"
+dialect_id = "iowa_dot_t203_pdf_v1"
 cadence = "Periodic"
 licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
 expected_status = "Live"
-health_body_canary = "html_nonempty_no_soft_error"
-mor_case_refs = ["E930"]
+health_body_canary = "pdf_magic_nonempty"
+mor_case_refs = ["E924"]
 
 [[sources]]
 source_id = "atri.costs"
 display_group = "mvc0.non_week1"
-canonical_url = "https://truckingresearch.org/atri-research/operational-costs-of-trucking/"
+canonical_url = "https://truckingresearch.org/wp-content/uploads/2025/07/ATRI-Operational-Costs-of-Trucking-07-2025.pdf"
 publisher = "ATRI"
-terms_url = "https://truckingresearch.org/atri-research/operational-costs-of-trucking/"
+terms_url = "https://truckingresearch.org/about-atri/atri-research/operational-costs-of-trucking/"
 dialect_id = "atri_costs_pdf_v1"
 cadence = "Annual"
 licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 128 }
 expected_status = "Live"
 health_body_canary = "pdf_magic_nonempty"
 private_or_nonfederal_work = true
-mor_case_refs = ["E812"]
+mor_case_refs = ["E675", "E676", "E678", "E679"]
 
 # ==============================================================================
 # T4Banned — Absorbing Refusal Catalog Entries (FQUARRY-REF-251, exit 7)

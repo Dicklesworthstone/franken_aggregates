@@ -1,0 +1,57 @@
+# The three sources of MVC-0 that are no Week-1 captures (FMT-DATASRC-1; §38.8, BD-019.03).
+#
+# `fquarry-mirror fetch --manifest registries/mvc0_non_week1_mirror.toml --source <id>` captures one of them. The Week-1
+# rosters leave them out on purpose, and GATE-DATA-02 does not count them. The addresses are those of App. E. SCDOT and
+# Iowa DOT have a page of terms. We found none of ATRI, so its entry names the page that offers the report. All three
+# are T3: facts and a citation, never their text or their tables.
+
+schema_version = "FMT-DATASRC-1"
+roster_id = "mvc0-non-week1-mirror"
+milestone = "M0"
+frozen_at_utc = "2026-12-24T05:54:00Z"
+catalog_verified_date = "2026-11-28"
+
+[[sources]]
+source_id = "sc.scdot_qpl2"
+priority_group = "mvc0.non_week1"
+canonical_url = "https://info2.scdot.org/Materials/QualProd/2%20QPL.pdf"
+resolution_mode = "DirectAppE"
+publisher = "SCDOT"
+terms_url = "https://www.scdot.org/disclaimer.html"
+dialect_id = "scdot_qpl2_pdf_v1"
+cadence = "Periodic"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Results that SCDOT took over from another state's DOT stay flagged as such (E919)"
+mor_case_refs = ["E866", "E919"]
+
+[[sources]]
+source_id = "ia.dot_t203"
+priority_group = "mvc0.non_week1"
+canonical_url = "https://maple.iowadot.gov/files/t203.pdf"
+resolution_mode = "DirectAppE"
+publisher = "Iowa DOT"
+terms_url = "https://iowadot.gov/policies-statements/terms-use"
+dialect_id = "iowa_dot_t203_pdf_v1"
+cadence = "Periodic"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "Lists only sources tested within ten years: a missing source is no closed quarry (E924)"
+mor_case_refs = ["E924"]
+
+[[sources]]
+source_id = "atri.costs"
+priority_group = "mvc0.non_week1"
+canonical_url = "https://truckingresearch.org/wp-content/uploads/2025/07/ATRI-Operational-Costs-of-Trucking-07-2025.pdf"
+resolution_mode = "DirectAppE"
+publisher = "ATRI"
+terms_url = "https://truckingresearch.org/about-atri/atri-research/operational-costs-of-trucking/"
+dialect_id = "atri_costs_pdf_v1"
+cadence = "Annual"
+licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 128 }
+expected_status = "Live"
+health_body_canary = "pdf_magic_nonempty"
+guard_rule = "National averages per mile and per hour, no haul rate of any market (E675-E679)"
+mor_case_refs = ["E675", "E676", "E678", "E679"]
