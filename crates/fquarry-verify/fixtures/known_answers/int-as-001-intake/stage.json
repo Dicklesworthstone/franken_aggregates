@@ -304,23 +304,23 @@
       },
       {
         "name": "changed-payload",
-        "digest": "5d179602b3950b4c9c81cf75e2d770294e1ecd4f5e65311ba128ff3a36a7a257"
+        "digest": "089e1615050adc40f13a7c0f9be01f69a788cc7918938cf341328e3b3a8c21fe"
       },
       {
         "name": "missing-cell",
-        "digest": "f271ffefec48faed9a0078207d92e4526ef6d0811ab7bdb35a540821cb40f5c9"
+        "digest": "358fd9a8fe3f736ea352c954b098ad8e9e5f2fb5cf5329b839815a06c10163db"
       },
       {
         "name": "scenario-not-synthetic",
-        "digest": "7d13ec7427d8fbd7bf76c7d2d9ff5a91b73e788e7193061cbcc828d0ba19e7ff"
+        "digest": "6e7ba5a2e710dd6047e48f24ac56bf3dea4d8210bbf3056e035bf96bc3004dbf"
       },
       {
         "name": "damaged-frame",
-        "digest": "859fed69d7b76821656eaa7249caf9526a67345d1e2ca83403dc83f0a7609f89"
+        "digest": "8e1e8deeab833efed6c891b9e1af8fb879656b1b6c4c2c01e9a310f8e2f89e84"
       },
       {
         "name": "unregistered-verb",
-        "digest": "fe4768ffe7f71d7816ff6565fc9cde2ed7827772868dab7a2c723b77bf941c5b"
+        "digest": "3dc848f1fab51206825af0a4ebafc053d200f54bdf002634163488536fb8f818"
       }
     ],
     "require_custody": true,

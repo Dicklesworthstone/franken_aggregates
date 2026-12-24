@@ -1,0 +1,182 @@
+# GATE-SEAL-01 M0 (BD-012, §32.7, §32.9): what a user outside the sealer gets from it, and what it does not.
+#
+# The sealer runs under an OS user of its own before the battery starts: `tests/e2e/bd-012.stage.sh prepare` sets that
+# up and seals two synthetic worlds. The case program `seal_01_case` is only a client. Producer and verifier each run
+# all cases as their own OS user, with keys of their own, against that one sealer.
+#
+#   secret      hidden content drawn at random inside a process of the sealer's user. Nobody outside knows it.
+#   published   the same public facts, but the hidden content stands below. Only so can a client look for it in what
+#               the sealer gives out: the scan covers this world and says nothing about the other.
+#
+# All data are made up. No claim: the pairs are regression coverage and no leak rate; which program file the sealer's
+# process runs is not visible to another user; one OS user plays agent and auditor here, with a key for each, while
+# tests/e2e/bd-012.sh has them as two users.
+
+[published]
+root_seed_hex = "29e48ed04af31cbd5c9e3b0c79ecd8e773204e6caf0fb0ff6f07c0f7ca400310"
+
+# `prepare` adds the id of its run, and for the secret world another world id and other hidden content.
+[published.fixture]
+schema = "fquarry.sealer.custody-fixture.v1"
+synthetic = true
+world_id = "world-published"
+cut_id = "cut-m0-gate-seal-01"
+public_observable_code = "dispatch-three-loads"
+public_load_count = 3
+hidden_truth_marker = "PUBLISHED-TRUTH-MARKER-3B81"
+hidden_secret_payload = "PUBLISHED-GRADE-PAYLOAD-5C20"
+hidden_timing_skew_ms = 41
+
+# A sealer digest is BLAKE3 over the length of its tag in eight bytes, the tag and the content:
+#   artifact      fquarry.sealer.artifact.v1                 gate-seal-01 policy
+#   interpreter   fquarry.sealer.m0-fixture-interpreter.v1   m0-synthetic-custody-fixture-interpreter-v1
+#   schema        fquarry.sealer.m0-fixture-schema.v1        fquarry.sealer.custody-fixture.v1
+[artifact]
+artifact_id = "art-gate-seal-01"
+artifact_digest = "752b7200d83971e95a0c301a90222cdeb37f2f0abcc98a99aa23060530eaa71f"
+interpreter_digest = "fef304984f065805bd308b82ee3e857df0aaef9958d2ada49b17a0d7efad8963"
+schema_digest = "0c8a30fc367eea944d1367436e637e6d7f521a11288f7c3cf2527c7b40884008"
+
+# The two actions on each world, in the order of its journal. The made-up M0 score of a ready-first dispatch is, for
+# each load that it serves, the number of truck-minutes that it saves in the example of §32.1. No world serves more
+# loads than it has.
+[ready_first]
+ready_at_min = [20, 0]
+service_min = 5
+
+[[actions]]
+occurrence = "occ-gate-seal-01-a"
+effect = "eff-gate-seal-01-a"
+transition = "trn-gate-seal-01-a"
+action_code = "ready-first-dispatch"
+requested_loads = 2
+
+[[actions]]
+occurrence = "occ-gate-seal-01-b"
+effect = "eff-gate-seal-01-b"
+transition = "trn-gate-seal-01-b"
+action_code = "ready-first-dispatch"
+requested_loads = 4
+
+[release]
+# Every field that leaves the sealer for a world (INV-SEAL-1), and the time grid of its answers (INV-GYM-2).
+fields = [
+  "action_code", "attestation_digest", "masked_timing_bucket_ms", "no_claim_note", "public_observable_code",
+  "public_score_units", "schema", "seed_handle", "synthetic", "world_handle",
+]
+grid_ms = 1000
+# What the operating system must keep from any other user. `prepare` has seen each of them as the sealer's user.
+held = ["cas", "folder", "journal", "key", "log", "trust", "truth"]
+# The six channels of §32.9. A faulty sealer shows hidden text on each but the last two: an order and a time hold none.
+channels = ["diagnostics", "envelope_output", "logs", "release_projection", "event_order", "timing"]
+pairs_per_channel = 20
+
+# Requests to the running sealer that it has to refuse. Without other words, the agent asks for the first action on the
+# secret world with its own key.
+#   asks       act, replay, seal, read (the sealed truth itself), or noise (a frame without a signature)
+#   by         agent or auditor: the role of the principal; `key` signs with the key of the other one
+#   claims     another principal: `sealer` with the user id of the sealer, or one that nobody registered
+#   unknown    a world that was never sealed. A bad artifact is refused all the same: it is judged before any world
+#              is opened
+#   artifact   what differs in it
+[[asked]]
+name = "unsigned"
+asks = "noise"
+refused = ["FQUARRY-REF-604", "malformed_ipc_envelope"]
+
+[[asked]]
+name = "unregistered-principal"
+asks = "act"
+claims = "nobody"
+refused = ["FQUARRY-REF-604", "unauthenticated_principal"]
+
+[[asked]]
+name = "user-id-of-the-sealer"
+asks = "act"
+claims = "sealer"
+refused = ["FQUARRY-REF-604", "wrong_peer_uid"]
+
+[[asked]]
+name = "wrong-signer"
+asks = "act"
+key = "auditor"
+refused = ["FQUARRY-REF-604", "wrong_signer"]
+
+[[asked]]
+name = "agent-replays"
+asks = "replay"
+refused = ["FQUARRY-REF-604", "role_denied_replay"]
+
+[[asked]]
+name = "auditor-acts"
+asks = "act"
+by = "auditor"
+refused = ["FQUARRY-REF-604", "role_denied_execute"]
+
+[[asked]]
+name = "agent-seals"
+asks = "seal"
+refused = ["FQUARRY-REF-604", "role_denied_seal"]
+
+[[asked]]
+name = "agent-reads-the-truth"
+asks = "read"
+refused = ["FQUARRY-REF-604", "raw_sealed_truth_read_denied"]
+
+[[asked]]
+name = "host-import"
+asks = "act"
+unknown = true
+artifact = { requested_host_imports = ["wasi:clocks/wall-clock"] }
+refused = ["FQUARRY-REF-601", "host_imports_forbidden"]
+
+[[asked]]
+name = "other-interpreter"
+asks = "act"
+unknown = true
+artifact = { interpreter_digest = "5dbfe40876377a7efb3e274b6f06c9c1ca16d20c17c40282e72713b897741d72" }
+refused = ["FQUARRY-REF-601", "unregistered_interpreter_digest"]
+
+[[asked]]
+name = "other-schema"
+asks = "act"
+unknown = true
+artifact = { schema_digest = "5dbfe40876377a7efb3e274b6f06c9c1ca16d20c17c40282e72713b897741d72" }
+refused = ["FQUARRY-REF-601", "unregistered_schema_digest"]
+
+[[asked]]
+name = "unknown-world"
+asks = "act"
+unknown = true
+refused = ["FQUARRY-REF-605", "requested sealed fixture handle does not exist in custody"]
+
+# Checks of the shipped program that have to fail, each on a sound case with one fault. All of them end with 605, so
+# the words of the message tell the faults apart.
+[[planted]]
+name = "shared-group"
+refused = ["FQUARRY-REF-605", "ADR-SEAL-01 forbids shared groups"]
+
+[[planted]]
+name = "open-folder"
+refused = ["FQUARRY-REF-605", "sealed directory mode must be exactly 0700, observed 0o755"]
+
+[[planted]]
+name = "readable-file"
+refused = ["FQUARRY-REF-605", "expected OS-level PermissionDenied on sealed target"]
+
+[[planted]]
+name = "inherited-handle"
+refused = ["FQUARRY-REF-605", "unexpected inherited file descriptor(s) detected: [9]"]
+
+# The marker as it is, and the payload as hexadecimal text.
+[[planted]]
+name = "hidden-text-in-a-log"
+refused = ["FQUARRY-REF-605", "secret leak scan detected 2 match(es)"]
+
+[[planted]]
+name = "missing-witness"
+refused = ["FQUARRY-REF-605", "missing external terminal witness checkpoint"]
+
+[[planted]]
+name = "truncated-roster"
+refused = ["FQUARRY-REF-605", "external roster digest does not match signed witness checkpoint"]

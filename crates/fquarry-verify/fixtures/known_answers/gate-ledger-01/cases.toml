@@ -1,0 +1,159 @@
+# GATE-LEDGER-01 M0 (BD-008): the synthetic shipment that is reserved and fulfilled once, through interruption and
+# retry (§13.7).
+#
+# Derivation. §13.7 opens nothing by itself, so the cell opens here with 100 dry short tons. One shipment takes 60 of
+# them: 100 - 60 = 40 are left, and the reservation of 60 is discharged by the same 60. In the last but one case it takes
+# 20, and 80 are left. The rest is §13.4: an exact retry gets the stored answer and adds no frame; a new occurrence of a
+# transition that is through is an alias, whose frame moves the head and no stock; another payload under a known
+# occurrence or transition is refused. derive_stages.py works out from these lines every frame, head and answer; none
+# was read from a run of the ledger.
+#
+# Every request of a case claims a writer of its own, as a separate command would, so its frame has the next epoch.
+# `stop` interrupts the last request at that boundary of its publication. The cell is then recovered, and the same
+# request is sent again. `HeadTempWrite` comes before the head is replaced and `FinalDirSync` after it.
+
+[scope]
+cell = "synthetic-company"
+run = "bd008-run"
+world = "bd008-world"
+cut = "cut.bd008.m0"
+
+[resource]
+asset = "synthetic-pile"
+support = "synthetic-shift"
+interval = { start = "0", end = "1000" }
+
+[stock]
+id = "stock"
+unit = "dry-short-ton"
+quantum = "synthetic-one-dry-short-ton"
+opening = "100"
+
+# What `02-cas-put-and-verify` stores and reads back.
+[exchange]
+purpose = "synthetic_ticket_v1"
+producer = "fixture-producer-v1"
+source_access = "project-authored-access-v1"
+body = '{"mass_short_tons":"20","ticket":"fixture-001"}'
+
+[requests.reserve-60]
+occurrence = "dispatch:reserve"
+effect = "shipment:1"
+transition = "lease:1"
+phase = "Reserved"
+at = "100"
+tons = "60"
+
+[requests.fulfil-60]
+occurrence = "dispatch:fulfil"
+effect = "shipment:1"
+transition = "ticket:1"
+phase = "Fulfilled"
+predecessor = "lease:1"
+at = "200"
+tons = "60"
+
+# The same ticket under a new name.
+[requests.fulfil-60-again]
+occurrence = "dispatch:fulfil-again"
+effect = "shipment:1"
+transition = "ticket:1"
+phase = "Fulfilled"
+predecessor = "lease:1"
+at = "200"
+tons = "60"
+
+# The first name, but one ton less.
+[requests.fulfil-59]
+occurrence = "dispatch:fulfil"
+effect = "shipment:1"
+transition = "ticket:1"
+phase = "Fulfilled"
+predecessor = "lease:1"
+at = "200"
+tons = "59"
+
+# One ton less under a new name.
+[requests.fulfil-59-again]
+occurrence = "dispatch:fulfil-again"
+effect = "shipment:1"
+transition = "ticket:1"
+phase = "Fulfilled"
+predecessor = "lease:1"
+at = "200"
+tons = "59"
+
+[requests.reserve-20]
+occurrence = "dispatch:reserve"
+effect = "shipment:1"
+transition = "lease:1"
+phase = "Reserved"
+at = "100"
+tons = "20"
+
+[requests.fulfil-20]
+occurrence = "dispatch:fulfil"
+effect = "shipment:1"
+transition = "ticket:1"
+phase = "Fulfilled"
+predecessor = "lease:1"
+at = "200"
+tons = "20"
+
+[requests.fulfil-20-again]
+occurrence = "dispatch:fulfil-again"
+effect = "shipment:1"
+transition = "ticket:1"
+phase = "Fulfilled"
+predecessor = "lease:1"
+at = "200"
+tons = "20"
+
+[[cases]]
+name = "01-open-empty-cell"
+sends = []
+
+[[cases]]
+name = "02-cas-put-and-verify"
+sends = []
+exchange = true
+
+[[cases]]
+name = "03-reserve-60"
+sends = ["reserve-60"]
+
+[[cases]]
+name = "04-fulfil-60"
+sends = ["reserve-60", "fulfil-60"]
+
+[[cases]]
+name = "05-interruption"
+sends = ["reserve-60", "fulfil-60"]
+stop = "HeadTempWrite"
+
+[[cases]]
+name = "06-lost-acknowledgement"
+sends = ["reserve-60", "fulfil-60"]
+stop = "FinalDirSync"
+
+[[cases]]
+name = "07-exact-retry"
+sends = ["reserve-60", "fulfil-60", "reserve-60", "fulfil-60"]
+
+[[cases]]
+name = "08-changed-payload"
+sends = ["reserve-60", "fulfil-60", "fulfil-59-again", "fulfil-59"]
+
+[[cases]]
+name = "09-new-occurrence"
+sends = ["reserve-60", "fulfil-60", "fulfil-60-again"]
+
+[[cases]]
+name = "10-ticket-accepted-twice"
+sends = ["reserve-20", "fulfil-20", "fulfil-20-again"]
+
+# Opened again from the disk, and read once more with one changed bit in the head's frame.
+[[cases]]
+name = "11-verify-final-head"
+sends = ["reserve-60", "fulfil-60"]
+reopen = true

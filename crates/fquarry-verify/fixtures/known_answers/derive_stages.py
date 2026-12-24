@@ -3227,8 +3227,9 @@ def num_001(load, digest):
             "synthetic": True, "comparison_class": fixture["comparison_class"], "fixture_digest": digest(name),
             "exit_code": 0, "refusal_code": None, "computed_values": says}).decode())
 
-    # Part L: what HiGHS has to meet is the exact best campaign.
-    programs = []
+    # Part L: what HiGHS has to meet is the exact best campaign, as closely as the roster registers.
+    roster, programs, threads = load("h-rayon-roster"), [], []
+    within = {case["step_id"]: case["tolerance"] for case in roster["cases"]}
     for name, best in num_campaigns().items():
         money, hours_1, hours_2, more, less, bound = (pair(best[key]) for key in (
             "objective_usd", "t1_hours", "t2_hours", "pi_h_plus_usd_per_h", "pi_h_minus_usd_per_h",
@@ -3236,10 +3237,9 @@ def num_001(load, digest):
         figures[name] = fixed(best["objective_usd"], 2)
         rows.append((f"{name}, proven best dollars", bound, money))
         programs.append(step(f"{name}-highs", f"{money} USD in {hours_1} h and {hours_2} h; one more hour is worth "
-                                              f"{more} USD, one less {less} USD"))
+                                              f"{more} USD, one less {less} USD; HiGHS within {within[name]}"))
 
     # Part H: the roster holds what each case gave with one thread. Four and sixteen have to give the same.
-    roster, threads = load("h-rayon-roster"), []
     for case in roster["cases"]:
         name, value = case["step_id"], case["value_decimal"]
         places = len(figures[name].partition(".")[2])
@@ -4309,6 +4309,190 @@ def claim_01(load, _digest):
     }
 
 
+def ledger_01(load, _digest):
+    """The shipment of GATE-LEDGER-01 at M0 (§13.7): each case from the rules of §13.4 and the codes of §13.6. Every
+    request claims a new writer, so its frame has the next epoch. A stop before the head is replaced leaves the old
+    head and no effect (235); a stop after it leaves the effect and an unknown outcome (310). No second program
+    implements the ledger, so there is no oracle."""
+    given = load("cases")
+    cut, exits = "cut.m0.gate_ledger_01.v1", refusal_exits()
+    scope, stock, thing = given["scope"], given["stock"], given["exchange"]
+    damaged = f"{exits['FQUARRY-REF-232']} FQUARRY-REF-232"
+    configuration = blake3(b"fquarry.reservation-config.v1\0" + jcs({
+        "schema": "fquarry.reservation-config.v1", "cell": scope["cell"], "cut": scope["cut"],
+        "world": {"Sim": [scope["run"], scope["world"]]}, "scope": given["resource"], "resources": {stock["id"]: stock},
+    }))
+
+    def record(name, epoch):
+        asked = given["requests"][name]
+        verb = {"Reserved": "Reserve", "Fulfilled": "Fulfil"}[asked["phase"]]
+        return {**asked, "epoch": str(epoch), "body": jcs({
+            "schema": "fquarry.reservation-request.v1", "configuration": configuration, "event": asked["transition"],
+            "at": asked["at"], "operation": {verb: {"amounts": {stock["id"]: asked["tons"]}}}}).decode()}
+
+    def played(case):
+        journal, answers, refused, admissions, claimed = [], [], None, 0, count(1)
+
+        def send(name, stop=None):
+            nonlocal refused, admissions
+            asked, code = record(name, next(claimed)), None
+            known = [each for each in journal if each["occurrence"] == asked["occurrence"]]
+            through = [each for each in journal if each["transition"] == asked["transition"]]
+            if any(effect_fingerprint(each) != effect_fingerprint(asked) for each in known + through):
+                code = "FQUARRY-REF-306"
+            elif not known:
+                admissions += not through
+                code = {None: None, "HeadTempWrite": "FQUARRY-REF-235", "FinalDirSync": "FQUARRY-REF-310"}[stop]
+                if stop != "HeadTempWrite":
+                    journal.append(asked)
+            kind = "ExactRetry" if known else "Alias" if through else "Original"
+            answers.append(f"{name}: " + (f"{exits[code]} {code}" if code else f"{kind} Committed"))
+            refused = code or refused
+
+        before = 0
+        for place, name in enumerate(case["sends"], 1):
+            before = len(journal)
+            stop = case.get("stop") if place == len(case["sends"]) else None
+            send(name, stop)
+            if stop:
+                left = "CandidateHead, Committed" if len(journal) > before else "OldHead, nothing stored"
+                answers.append(f"recovered: {left}")
+                send(name)
+        if case.get("reopen"):
+            before = len(journal)
+
+        frames = journal_frames(scope, journal)
+        physical, reserved, tickets = int(stock["opening"]), 0, 0
+        for frame in frames:
+            (verb, amounts), = frame["says"]["operation"].items()
+            tons = 0 if frame["alias"] else int(amounts["amounts"][stock["id"]])
+            if verb == "Reserve":
+                reserved += tons
+            else:
+                physical, reserved, tickets = physical - tons, reserved - tons, tickets + (not frame["alias"])
+            assert 0 <= reserved <= physical, case["name"]
+        found = {"admissions": admissions, "answers": answers, "cell": {
+            "opening": stock["opening"], "physical": str(physical), "reserved": str(reserved),
+            "free": str(physical - reserved), "tickets": tickets, "frames": len(frames),
+            "effects": sum(not frame["alias"] for frame in frames), "head": frames[-1]["head"] if frames else None,
+            "head_moved": len(frames) != before}}
+        if case.get("exchange"):
+            body = thing["body"].encode()
+            assert jcs(json.loads(body)) == body
+            manifest = {
+                "schema": "fquarry.exchange.v1", "bytes": str(len(body)), "body": blake3(body), "cut": scope["cut"],
+                "parent": {"kind": "genesis"}, "body_encoding": "canonical_json",
+                **{key: thing[key] for key in ("purpose", "producer", "source_access")}}
+            found["exchange"] = {"manifest": blake3(jcs(manifest)), "body": manifest["body"],
+                                 "bytes": manifest["bytes"], "altered": damaged}
+        if case.get("reopen"):
+            found["altered"] = damaged
+        return external_step(cut, case["name"], jcs(found).decode(), refused, world="Sim")
+
+    return {
+        "gate": "GATE-LEDGER-01",
+        "scope": "bd-008-gate-ledger-01-m0",
+        "roster_id": "bd-008.gate-ledger-01.m0.v1",
+        "cut": cut,
+        "mode": "gate-ledger-01-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        "steps": [played(case) for case in given["cases"]],
+    }
+
+
+def seal_01(load, _digest):
+    """What the sealer gives to another OS user and what it keeps (§32.7, §32.9, INV-P1). The numbers come from the
+    public facts of the worlds, and the reason of each refusal from the order in which a request is judged: who sent
+    it, what its role may ask, its artifact, its world. `cases.toml` has to name the same reason. No second program
+    keeps a seal, so the stage has no oracle."""
+    given = load("cases")
+    cut, frozen, actions = "cut.m0.gate_seal_01.v1", given["artifact"], given["actions"]
+    step = partial(external_step, cut, world="Sim")
+    facts, names = given["published"]["fixture"], [action["occurrence"] for action in actions]
+
+    def tagged(tag, content):
+        return blake3(len(tag).to_bytes(8, "big") + tag.encode() + content.encode())
+
+    assert frozen == {
+        "artifact_id": frozen["artifact_id"],
+        "artifact_digest": tagged("fquarry.sealer.artifact.v1", "gate-seal-01 policy"),
+        "interpreter_digest": tagged("fquarry.sealer.m0-fixture-interpreter.v1",
+                                     "m0-synthetic-custody-fixture-interpreter-v1"),
+        "schema_digest": tagged("fquarry.sealer.m0-fixture-schema.v1", facts["schema"])}
+    # INV-GYM-2: work on hidden content is shorter than the grid of the answers, or it would show in them.
+    assert facts["hidden_timing_skew_ms"] < given["release"]["grid_ms"]
+
+    def waiting(order):  # truck-minutes until each load starts; both trucks come at minute 0
+        free, waited = 0, 0
+        for ready in order:
+            waited += max(free, ready)
+            free = max(free, ready) + given["ready_first"]["service_min"]
+        return waited
+
+    ready = given["ready_first"]["ready_at_min"]
+    saved = waiting(ready) - waiting(sorted(ready))
+    scores = [saved * min(facts["public_load_count"], action["requested_loads"]) for action in actions]
+    assert {action["action_code"] for action in actions} == {"ready-first-dispatch"} and len(set(scores)) == len(scores)
+
+    may = {"act": "agent", "replay": "auditor", "seal": "sealer"}
+    denied = {"act": "role_denied_execute", "replay": "role_denied_replay", "seal": "role_denied_seal",
+              "read": "raw_sealed_truth_read_denied"}
+
+    def judged(case):
+        role, changed = case.get("by", "agent"), case.get("artifact", {})
+        who = {"nobody": "unauthenticated_principal", "sealer": "wrong_peer_uid"}.get(case.get("claims"))
+        if case["asks"] == "noise":
+            return "FQUARRY-REF-604", "malformed_ipc_envelope"
+        if who or case.get("key", role) != role:
+            return "FQUARRY-REF-604", who or "wrong_signer"
+        if may.get(case["asks"]) != role:
+            return "FQUARRY-REF-604", denied[case["asks"]]
+        if changed.get("requested_host_imports"):
+            return "FQUARRY-REF-601", "host_imports_forbidden"
+        for part in ("interpreter", "schema"):
+            if changed.get(f"{part}_digest", frozen[f"{part}_digest"]) != frozen[f"{part}_digest"]:
+                return "FQUARRY-REF-601", f"unregistered_{part}_digest"
+        assert case["unknown"], case["name"]
+        return "FQUARRY-REF-605", "requested sealed fixture handle does not exist in custody"
+
+    assert all(judged(case) == tuple(case["refused"]) for case in given["asked"])
+    assert {case["refused"][0] for case in given["planted"]} == {"FQUARRY-REF-605"}
+    release = given["release"]
+    channels, held, each = sorted(release["channels"]), release["held"], release["pairs_per_channel"]
+    shown = [channel for channel in channels if channel not in ("event_order", "timing")]
+    assert (len(channels), each, held) == (6, 20, sorted(held))  # §32.9
+    return {
+        "gate": "GATE-SEAL-01",
+        "scope": "bd-012-gate-seal-01-m0",
+        "roster_id": "bd-012.gate-seal-01.m0.v1",
+        "cut": cut,
+        "mode": "gate-seal-01-m0-v1",
+        "entrypoint": "external_binary",
+        "oracles": [],
+        "fixtures": ["cases"],
+        # `evidence` is the running sealer as `bd-012.stage.sh prepare` set it up: its public keys, the handles of the
+        # sealed worlds and what the witness signed.
+        "runner_inputs": ["evidence", "fquarry-build", "fquarry-sealer-build"],
+        "steps": [
+            step("layout", "two_os_user_separated_custody, folder 0700 of the sealer, socket of the sealer"),
+            step("positive", "; ".join(f"{name}: {score} units, record {place}"
+                                       for place, (name, score) in enumerate(zip(names, scores)))),
+            step("release", f"{', '.join(release['fields'])}; grid {release['grid_ms']} ms"),
+            step("replay", "; ".join(f"{name}: the same answer" for name in names)),
+            step("deny-file", f"denied: {', '.join(held)}"),
+            step("handles", "open: [0,1,2]"),
+            step("scan", "0 hits on 5 surfaces"),
+            step("pairs", ", ".join(f"{channel} {each}" for channel in channels) + "; 0 divergences, 0 disclosures"),
+            step("planted-disclosure", f"differs: {', '.join(channels)}; shows hidden text: {', '.join(shown)}"),
+            step("coverage", f"complete: {', '.join(names)}"),
+            *(step(case["name"], case["refused"][1], case["refused"][0])
+              for case in [*given["asked"], *given["planted"]]),
+        ],
+    }
+
+
 TOY_ANSWERS = "crates/fquarry-verify/tests/fixtures/toy_gate_known_answers.json"
 
 
@@ -4609,12 +4793,17 @@ def ledger_03(load, _digest):
 
 
 def auth_journal(given, name):
+    return journal_frames(given["scope"], [given["records"][record] for record in given["journals"][name]])
+
+
+def journal_frames(scope, records):
     """The frames that §13.4 publishes for a list of records, in order. The same occurrence again adds nothing, and a
-    known transition under another name is an alias that repeats the first disposition."""
-    scope, frames, named, first = given["scope"], [], set(), {}
+    known transition under another name is an alias that repeats the first disposition. A record names the epoch of its
+    writer, if that was not the cell's first."""
+    frames, named, first = [], set(), {}
     names = ("occurrence", "effect", "transition", "phase", "predecessor")
     world, previous = {"Sim": [scope["run"], scope["world"]]}, {"kind": "genesis"}
-    for record in (given["records"][record] for record in given["journals"][name]):
+    for record in records:
         if record["occurrence"] in named:
             continue
         named.add(record["occurrence"])
@@ -4623,7 +4812,7 @@ def auth_journal(given, name):
         payload = jcs({"schema": "fquarry.journal-effect.v1", "semantics": record["body"], "original": original})
         body = jcs({
             "schema": "fquarry.journal-frame.v1", "cell": scope["cell"], "world": world, "cut": scope["cut"],
-            "epoch": "1", "sequence": sequence, "previous": previous, "body": blake3(payload),
+            "epoch": record.get("epoch", "1"), "sequence": sequence, "previous": previous, "body": blake3(payload),
             "body_bytes": str(len(payload)), "disposition": disposition,
             "identity": {key: record.get(key) for key in names},
         })
@@ -6797,7 +6986,7 @@ def intake_01(load, _digest):
         return f"{physical} in stock, {held} reserved, {physical - held} free"
 
     once, retries = tons(opening - delivered, 0), int(given["retries"])
-    same = "nothing changed"
+    same = "the journal is the same"
     return {
         "gate": "INT-AS-001",
         "scope": "bd-010-int-as-001-intake-m0",
@@ -7322,9 +7511,10 @@ GATES = {"gate-acct-01": acct_01, "gate-auth-04": auth_04, "gate-blast-01": blas
          "gate-data-03": data_03, "gate-data-03-readers": data_03_readers, "gate-dep-01": dep_01,
          "gate-disp-01": disp_01, "gate-fa-01": fa_01, "gate-fcst-01": fcst_01, "gate-geo-04": geo_04,
          "gate-gym-03": gym_03, "gate-haul-01": haul_01,
-         "gate-ledger-03": ledger_03, "gate-lic-01": lic_01,
+         "gate-ledger-01": ledger_01, "gate-ledger-03": ledger_03, "gate-lic-01": lic_01,
          "gate-logi-01": logi_01, "gate-logi-02": logi_02, "gate-matdb-01": matdb_01,
          "gate-mkt-02": mkt_02, "gate-plant-01": plant_01, "gate-qual-01": qual_01, "gate-scope-01": scope_01,
+         "gate-seal-01": seal_01,
          "gate-stack-use-01": partial(stack_admission, "GATE-STACK-USE-01"),
          "gate-sub-stable-01": partial(stack_admission, "GATE-SUB-STABLE-01"),
          "gate-surf-01": surf_01, "gate-surf-02": surf_02,

@@ -1,0 +1,551 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "evidence": "pinned_empirical",
+    "fquarry-build": "pinned_empirical",
+    "fquarry-sealer-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-SEAL-01",
+    "scope": "bd-012-gate-seal-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "fcce6856959bb1f511ce60ece2c76aca134444201909515ed7eab16a4b42c58e",
+        "mutated_controls": "b02c3c6e47bd2554a654637d35dfa60ae44816ca6b1c82467511b183eff3773a"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-012.gate-seal-01.m0.v1",
+      "steps": [
+        {
+          "step": "layout",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "positive",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "release",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "replay",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "deny-file",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "handles",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "scan",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "pairs",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "planted-disclosure",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "coverage",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unsigned",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unregistered-principal",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "user-id-of-the-sealer",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "wrong-signer",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "agent-replays",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "auditor-acts",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "agent-seals",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "agent-reads-the-truth",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "host-import",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "other-interpreter",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "other-schema",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "unknown-world",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "shared-group",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "open-folder",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "readable-file",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "inherited-handle",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "hidden-text-in-a-log",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "missing-witness",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "truncated-roster",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "layout",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "positive",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "release",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "replay",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "deny-file",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "handles",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "scan",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "pairs",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "planted-disclosure",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "coverage",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "unsigned",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "unregistered-principal",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "user-id-of-the-sealer",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "wrong-signer",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "agent-replays",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "auditor-acts",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "agent-seals",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "agent-reads-the-truth",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 7
+      },
+      {
+        "step": "host-import",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "other-interpreter",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "other-schema",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "unknown-world",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "shared-group",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "open-folder",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "readable-file",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "inherited-handle",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "hidden-text-in-a-log",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "missing-witness",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "truncated-roster",
+        "expected_cut": "cut.m0.gate_seal_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "29",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-seal-01-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_seal_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "layout",
+        "digest": "70487b44c8ec4cbe365b35640df3c2b9e0c62284b352727aa0a7bd9e0338b284"
+      },
+      {
+        "name": "positive",
+        "digest": "3e6e54b0985fa534f162fc99cd64b802928533cfd5425c7cbb33123f493e4314"
+      },
+      {
+        "name": "release",
+        "digest": "db5d7d7db562b31e974ce208a4f3c7726252db313e7bd631d7ba7a13c5041dac"
+      },
+      {
+        "name": "replay",
+        "digest": "4719d687ee9534b374d64db4199ec49c79044e9a9aacdefb37dc56080d8a234a"
+      },
+      {
+        "name": "deny-file",
+        "digest": "35a4deca25c8e8ad5f01b91db3547686466b5ef0e5f9e2e37d275ea50f168801"
+      },
+      {
+        "name": "handles",
+        "digest": "8193b0da1bb6d7aaea823706fb0541e9cde15f85dfefd431ba3c6fd911c9462e"
+      },
+      {
+        "name": "scan",
+        "digest": "4b3827006895ac482e90cd3bec81ac276bbc9ef5deb48e713924de9ff5a0ba33"
+      },
+      {
+        "name": "pairs",
+        "digest": "90850668fae80f5d5eded8b26af12f1ef2d6a0b4d547f6ab3489c3864f0ca305"
+      },
+      {
+        "name": "planted-disclosure",
+        "digest": "d2083c59fdaefc005f7fefc74f50264045d4848aaca1fdb3827a8801ca42ddf8"
+      },
+      {
+        "name": "coverage",
+        "digest": "28c69e790940aa30aa21cefb609886b29d46eda7984011d5741c62fa54634e58"
+      },
+      {
+        "name": "unsigned",
+        "digest": "a6c51716010b39f790df94963757fdf9dc70535e944156d0f381457abed584ab"
+      },
+      {
+        "name": "unregistered-principal",
+        "digest": "a1aefe828d6942405b6710ff7c5a078458f324448ab620e3420e29b311324bd0"
+      },
+      {
+        "name": "user-id-of-the-sealer",
+        "digest": "f64368e87df0ef9a045b4a17420a9ad6156d1dba34ec3093dd451ba31641f26e"
+      },
+      {
+        "name": "wrong-signer",
+        "digest": "ac59257c474f87837e1b6366bbf795b6b7ef46b5eda7be393cc18a9a63ddb40e"
+      },
+      {
+        "name": "agent-replays",
+        "digest": "34d0c2412b43b25929198b812781be75be7946a80b9398073b6fd52d04e6711c"
+      },
+      {
+        "name": "auditor-acts",
+        "digest": "c509ba22acf7e4bc6a40ee69450f2ecc35d5efd7dc9a4c0ac4d00bd74b7d5a6b"
+      },
+      {
+        "name": "agent-seals",
+        "digest": "c466565af2c66827880f8886da506b71ba41d604a1b37706de1483b679b06cf3"
+      },
+      {
+        "name": "agent-reads-the-truth",
+        "digest": "76f5f41a67463c5d473d7829dd3278b01df6c32b514e12c81f4545288f3dd5b4"
+      },
+      {
+        "name": "host-import",
+        "digest": "d30446876eb5154c4b66a9789cb77dfcd45b210bcfc0cf3861d09d3e07e09284"
+      },
+      {
+        "name": "other-interpreter",
+        "digest": "da462d30007cf5530c2aad0a7fcfd3c242dd4d5553b3250bddd807842f521801"
+      },
+      {
+        "name": "other-schema",
+        "digest": "4607dc1323c5177bf5cbd1bab3fe9a0acb870911ca9f7ff32bafa7eb73506386"
+      },
+      {
+        "name": "unknown-world",
+        "digest": "0a7d738ae32e05810fcb94c09c31f69c3818bf0ad8c71de0205730befca646ac"
+      },
+      {
+        "name": "shared-group",
+        "digest": "8865701da4784cd523f2a28e2f9f64d3ea745b653409a4854ac1d9a1e8710c17"
+      },
+      {
+        "name": "open-folder",
+        "digest": "1576a0861a8e45fab4526e679c012fd2f9eba8681bbdaaaf4958ae424056a2f1"
+      },
+      {
+        "name": "readable-file",
+        "digest": "b006e75fb69cedfb72139c249014526097adb6ca66b506f05cb990b80064b7d7"
+      },
+      {
+        "name": "inherited-handle",
+        "digest": "b7585304d44c4865cbc16d0ba0b7f883f5727f8d303f507284f3b45be66cef9d"
+      },
+      {
+        "name": "hidden-text-in-a-log",
+        "digest": "56da2cb8aee7e798e9161919fe5f1067500f1c83e5eec4755869fe13e595fd58"
+      },
+      {
+        "name": "missing-witness",
+        "digest": "d77dbe60940bc1ca708fca2d7817b24f419810eeb095968f43aa30f86dfe28ed"
+      },
+      {
+        "name": "truncated-roster",
+        "digest": "b72b59fe729f8088b37ff25bb8458835251daf0c2456bdc358bc45cad9d7dcf8"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

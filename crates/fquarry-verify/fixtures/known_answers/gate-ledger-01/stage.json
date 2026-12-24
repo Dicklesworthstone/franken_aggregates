@@ -1,0 +1,242 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control"
+  },
+  "registration": {
+    "gate": "GATE-LEDGER-01",
+    "scope": "bd-008-gate-ledger-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "cbf0b2c659338ac27d818ac8f94c6af62937b01905f7ab923e0c0851be1ae0ac",
+        "mutated_controls": "966cc0fe51ecb6efe0d0efb737fa7fdf5f5687b23e77abdc8efb493dedd300ff"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-008.gate-ledger-01.m0.v1",
+      "steps": [
+        {
+          "step": "01-open-empty-cell",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "02-cas-put-and-verify",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "03-reserve-60",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "04-fulfil-60",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "05-interruption",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "06-lost-acknowledgement",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "07-exact-retry",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "08-changed-payload",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "09-new-occurrence",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "10-ticket-accepted-twice",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "11-verify-final-head",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "01-open-empty-cell",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "02-cas-put-and-verify",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "03-reserve-60",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "04-fulfil-60",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "05-interruption",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 5
+      },
+      {
+        "step": "06-lost-acknowledgement",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 9
+      },
+      {
+        "step": "07-exact-retry",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "08-changed-payload",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 6
+      },
+      {
+        "step": "09-new-occurrence",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "10-ticket-accepted-twice",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "11-verify-final-head",
+        "expected_cut": "cut.m0.gate_ledger_01.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 0
+      }
+    ],
+    "terminal_position": "11",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "gate-ledger-01-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_ledger_01.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "01-open-empty-cell",
+        "digest": "95acee669b0e1529c213f19f877fac81be0448fcf80206a3beb4f0b00c0132d3"
+      },
+      {
+        "name": "02-cas-put-and-verify",
+        "digest": "5665b689134889f6d69b10dc7292d3edab5c3516e9bfc7260675381d76d00be3"
+      },
+      {
+        "name": "03-reserve-60",
+        "digest": "3de06b1d1701472136bd63c8c865aa5ae955df9ac0c967d2121ff762c4fd6807"
+      },
+      {
+        "name": "04-fulfil-60",
+        "digest": "0e171b631563ebdee6eb9e5728ba9f30c8db4441ea2a452bd215acdbc89f4ff4"
+      },
+      {
+        "name": "05-interruption",
+        "digest": "c9362837f8e4c56a840d2f036fa52eb5c27ae8489b25601f2eb294370f323dbf"
+      },
+      {
+        "name": "06-lost-acknowledgement",
+        "digest": "cda138dcadbd1283d254209e5a529425e7deb7a3e74a1b0eec7a199cff8804c7"
+      },
+      {
+        "name": "07-exact-retry",
+        "digest": "d4d2c80a2e6a502fae434792f90693164dba5909a130f2cd5596a3c033d136c5"
+      },
+      {
+        "name": "08-changed-payload",
+        "digest": "cff527646ec06854d1509d5e28c1d5c0a7436c85352ca2c777addf2050812396"
+      },
+      {
+        "name": "09-new-occurrence",
+        "digest": "51679e5b2247c3f2d91e504d830c39c92e36ee17fd4243bb75350d13888e58a3"
+      },
+      {
+        "name": "10-ticket-accepted-twice",
+        "digest": "1183cd888ca4c883022b3fc2f0bc119b0bc30889ac4bf70df282784274c31a3f"
+      },
+      {
+        "name": "11-verify-final-head",
+        "digest": "d142e00c99fad510b35b5781cbc45e90419c1a268a490659ae3a315bb09d1fc9"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

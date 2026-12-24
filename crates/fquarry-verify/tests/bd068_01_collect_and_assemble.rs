@@ -211,14 +211,15 @@ impl Bench {
     }
 }
 
-/// Three exit rows with a receipt each, in roster order, and the collector's own row.
+/// Three exit rows with a receipt each, in roster order, and the collector's own row. None of the three is on the
+/// list of §45.1, so that which of them comes second changes no reason.
 fn three() -> (Bench, Vec<StageReceiptInput>) {
     let bench = Bench::new(
         MilestoneId::M0,
         &[
             exit("GATE-CORE-01"),
             exit("GATE-CLAIM-01"),
-            exit("GATE-LEDGER-01"),
+            exit("GATE-SURF-01"),
             collector_row(),
         ],
     );
@@ -574,13 +575,7 @@ fn rows_without_a_narrowed_stage_and_safety_gates_never_narrow() {
             independent_narrow_receipt_id: good[0].receipt_id.clone(),
         });
     });
-    // GATE-LEDGER-01 is on the list of §45.1, the other two only register no narrowed stage.
-    let why = if good[1].gate == "GATE-LEDGER-01" {
-        "never-on-a-fallback"
-    } else {
-        "date moves"
-    };
-    bench.refused(&[good[0].clone(), failed, good[2].clone()], why);
+    bench.refused(&[good[0].clone(), failed, good[2].clone()], "date moves");
 
     // Even a registered narrowed stage does not help a gate that never closes on a fallback.
     for gate in [
@@ -588,6 +583,7 @@ fn rows_without_a_narrowed_stage_and_safety_gates_never_narrow() {
         "GATE-SEAL-01",
         "GATE-WALL-01",
         "GATE-DATA-01",
+        "GATE-LEDGER-01",
         "GATE-LEDGER-03",
         "GATE-GYM-03",
         "GATE-SURF-02",
