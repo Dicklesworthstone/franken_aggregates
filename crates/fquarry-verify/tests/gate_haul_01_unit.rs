@@ -362,6 +362,42 @@ fn consecutive_tandem_exception_boundaries_and_axle_group_caps() {
     .expect("eval tandem breach");
     assert!(!tandem_breach.legal);
     assert_eq!(FEDERAL_TANDEM_CAP_LB, 34_000);
+
+    // FHWA Bridge Formula Weights (FHWA-HOP-06-105, August 2006), table and figure 2B: three axles may carry
+    // 34,000 lb within 96 in, and 42,000 lb at 97 in.
+    let three_axles = |last_gap: ExactRatio, loads: [u64; 4]| {
+        let truck = TruckConfig {
+            axle_spacings_ft: vec![ExactRatio::from_int(14), ExactRatio::from_int(4), last_gap],
+            axle_kinds: vec![
+                AxleKind::Steer,
+                AxleKind::Fixed,
+                AxleKind::Fixed,
+                AxleKind::Fixed,
+            ],
+            gawr_lb: vec![22_000; 4],
+            tire_ratings_lb: vec![22_000; 4],
+            tire_widths_in: vec![ExactRatio::from_int(44); 4],
+            tare_axle_loads_lb: vec![4_500; 4],
+            ..truck.clone()
+        };
+        evaluate_axle_and_bridge_limits(
+            &truck,
+            &loads,
+            &rule,
+            CommodityClass::DivisibleBulkStone,
+            "2026-06-15",
+        )
+        .expect("eval three axles")
+        .legal
+    };
+    let (at_96, at_97) = (
+        ExactRatio::from_int(4),
+        ExactRatio::new(49, 12).expect("49 in"),
+    );
+    assert!(three_axles(at_96, [10_000, 11_334, 11_333, 11_333]));
+    assert!(!three_axles(at_96, [10_000, 11_334, 11_333, 11_334]));
+    assert!(three_axles(at_97, [10_000, 14_000, 14_000, 14_000]));
+    assert!(!three_axles(at_97, [10_000, 14_000, 14_000, 14_001]));
 }
 
 #[test]

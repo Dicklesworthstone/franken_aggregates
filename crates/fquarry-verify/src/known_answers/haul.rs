@@ -731,12 +731,13 @@ pub const fn tandem_max_span_ft() -> ExactRatio {
     ExactRatio::from_int(8)
 }
 
-/// Two axles spaced `<= 40 in` (`<= 10/3 ft`) count as a single axle (`<= 20,000 lb`; 23 CFR 658.17(c)).
+/// Axles within `40 in` (`10/3 ft`) count as a single axle (`<= 20,000 lb`; 23 CFR 658.5, 658.17(c)).
 pub fn is_close_single_pair(spacing_ft: ExactRatio) -> bool {
     spacing_ft <= tandem_min_span_ft()
 }
 
-/// Two consecutive axles spaced `> 40 in` and `<= 96 in` form a tandem (`<= 34,000 lb`; 23 CFR 658.17(c)).
+/// Two or more consecutive axles that span `> 40 in` and `<= 96 in` are a tandem (`<= 34,000 lb`; 23 CFR 658.5,
+/// 658.17(d)). Three axles within 96 in are one too, whatever the bridge formula gives for them.
 pub fn is_tandem_spacing(spacing_ft: ExactRatio) -> bool {
     spacing_ft > tandem_min_span_ft() && spacing_ft <= tandem_max_span_ft()
 }
@@ -1321,20 +1322,18 @@ pub fn evaluate_axle_and_bridge_limits(
         }
     }
 
-    // 2. All consecutive axle groups i..=j (bridge formula B, close pairs, tandems, 23 CFR 658.17(e)).
+    // 2. All consecutive axle groups i..=j (bridge formula B, close axles, tandems, 23 CFR 658.17(e)).
     for g in &groups {
         let tbl = bridge_table(g.axle_count, g.span_ft)?.as_u64();
         let mut group_limit = tbl;
-        if g.axle_count == 2 {
-            if is_close_single_pair(g.span_ft) {
-                group_limit = group_limit.min(FEDERAL_SINGLE_AXLE_CAP_LB);
-            } else if is_tandem_spacing(g.span_ft) {
-                group_limit = if active_gf.is_some() {
-                    tandem_cap
-                } else {
-                    group_limit.min(FEDERAL_TANDEM_CAP_LB)
-                };
-            }
+        if is_close_single_pair(g.span_ft) {
+            group_limit = group_limit.min(FEDERAL_SINGLE_AXLE_CAP_LB);
+        } else if is_tandem_spacing(g.span_ft) {
+            group_limit = if active_gf.is_some() {
+                tandem_cap
+            } else {
+                group_limit.min(FEDERAL_TANDEM_CAP_LB)
+            };
         }
         if g.axle_count == 4
             && qualifies_consecutive_tandem_exception(

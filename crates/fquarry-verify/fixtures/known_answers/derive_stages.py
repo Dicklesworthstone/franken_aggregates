@@ -660,8 +660,9 @@ def haul_weights(given, loads):
     gross_cap, tandem_cap = (
         (given["grandfather_max_gross_lb"], given["grandfather_max_tandem_lb"]) if state else (80_000, 34_000)
     )
-    # Two axles more than 40 and at most 96 inches apart are a tandem. Two tandems in a row that span at least 36 ft
-    # may carry 34,000 lb each, whatever the table says.
+    # Two or more axles in a row that span more than 40 and at most 96 inches are a tandem, and closer ones a single
+    # axle (23 CFR 658.5). Two tandems in a row that span at least 36 ft may carry 34,000 lb each, whatever the table
+    # says.
     tandem = [Fraction(40, 12) < gap <= 8 for gap in gaps]
     excepted = {
         (first, first + 3) for first in range(axles - 3)
@@ -672,8 +673,8 @@ def haul_weights(given, loads):
 
     def most(group):
         first, last = group
-        if last == first + 1 and tandem[first]:
-            return tandem_cap
+        if sum(gaps[first:last]) <= 8:
+            return tandem_cap if sum(gaps[first:last]) > Fraction(40, 12) else 20_000
         if state and group == whole:
             return max(table(*group), given["grandfather_max_group_override_lb"])
         return max(table(*group), 68_000) if group in excepted else table(*group)
