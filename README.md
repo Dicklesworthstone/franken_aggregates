@@ -291,7 +291,7 @@ No outcome is published yet, so every forecast is still open and nothing here sa
 is out, `fquarry forecast resolve` scores the forecast and its simple rule against the first published value, and
 `fquarry forecast score` adds the results up. `resolve` asks for our witness's signed proof that the value is the
 first one published. The tool that makes this proof handles the four price-index forecasts, the first of them due in
-January 2027; it does not yet handle the other ten.
+January 2027, and the eight about USGS tons. It does not yet handle Vulcan's shipments and the MSHA hours.
 
 ## Why aggregates
 

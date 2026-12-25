@@ -16,6 +16,10 @@ use fquarry_ledger::forecast_registry as registry;
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::to_jcs_bytes;
 use fquarry_wire::commitment_log::{CommitmentKind, CommitmentLog, TimeEvidence};
+use fquarry_wire::corpus::pdf_table::{
+    PdfColumn, PdfColumnCount, PdfContent, PdfExtractorIdentity, PdfMarginEvidence,
+    PdfMarginReport, PdfTableProvenance, PdfTableSelection,
+};
 use fquarry_wire::corpus::quarantine_worker::{
     QUARANTINE_WORKER_SCHEMA, QuarantineWorkerRequest, QuarantineWorkerSummary,
 };
@@ -31,7 +35,7 @@ use mined_chain::{TEST_ANCHOR_POLICY, mine_on, sha256};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use xtask::first_print::{FirstPrint, Proven, SignedFirstPrint, witness_first_print};
+use xtask::first_print::{FirstPrint, Proven, ReportList, SignedFirstPrint, witness_first_print};
 use xtask::forecast_day1::{
     ChronologyVerdict, ForecastError, IntakeWitnessRecord, WitnessTrustConfig,
     decode_commitment_strict, decode_roster_strict, verify_intake_witness,
@@ -843,8 +847,38 @@ const TO_DECEMBER: &[&str] = &[
     "WPU1321|2026|M11||563.250|P",
 ];
 
-/// A forecast, and two runs of the mirror that captured the price index. Every capture is invented. Each test
-/// changes one thing in it.
+const TEXAS: &str = "rl-agg-02.stone.tx.2026q4";
+const HUB: &str = "usgs.mis_conagg_hub";
+const TO_THIRD_QUARTER: &str = r#"<a href="https://example.org/files/mis-2026q2-conagg.pdf">Second Quarter</a>
+    <a href="https://example.org/files/MIS-2026Q3-conag.pdf"><strong>Third Quarter</strong></a>"#;
+
+/// What the runs of the mirror hold for a row about a quarter: first the page that lists the reports, then the
+/// report. Every figure and address is invented.
+#[derive(Clone)]
+struct Report {
+    list: &'static str,
+    /// The earlier run got the list from its publisher.
+    list_came: bool,
+    /// The page and the receipt that the witness gets are the captured ones.
+    same: [bool; 2],
+    heading: &'static str,
+    column: &'static str,
+}
+
+impl Default for Report {
+    fn default() -> Self {
+        Self {
+            list: TO_THIRD_QUARTER,
+            list_came: true,
+            same: [true; 2],
+            heading: "Crushed stone sold or used by producers",
+            column: "QTY_2026_Q4",
+        }
+    }
+}
+
+/// A forecast, and two runs of the mirror that captured the price index or, with `report`, the tons of a quarter.
+/// Every capture is invented. Each test changes one thing in it.
 struct Story {
     opportunity: &'static str,
     committed: &'static str,
@@ -853,6 +887,7 @@ struct Story {
     /// The days on which the forecast, the earlier and the later run entered the public log.
     logged: [u32; 3],
     runs: [u64; 2],
+    spans: [&'static str; 2],
     /// The later manifest names the earlier one as the run before it.
     linked: bool,
     /// `None`: the earlier capture was not adopted, as after a failed fetch.
@@ -860,6 +895,7 @@ struct Story {
     later_address: &'static str,
     earlier: &'static [&'static str],
     later: &'static [&'static str],
+    report: Option<Report>,
 }
 
 impl Default for Story {
@@ -870,11 +906,13 @@ impl Default for Story {
             synthetic_roster: true,
             logged: [1, 2, 3],
             runs: [7, 8],
+            spans: ["Run"; 2],
             linked: true,
             earlier_status: Some("Live"),
             later_address: SERIES,
             earlier: TO_NOVEMBER,
             later: TO_DECEMBER,
+            report: None,
         }
     }
 }
@@ -883,11 +921,142 @@ impl Default for Story {
 fn adopt_prices(
     store: &Path,
     name: &str,
-    (status, address): (&str, &str),
+    from: (&str, &str),
     captured: i128,
     rows: &[&str],
 ) -> WireDigest {
-    let (source_id, dialect_id) = ("bls.ppi", "bls_api_json_v1");
+    let cell = |text: &str| match text {
+        "" => CellValue::Empty,
+        "W" => CellValue::Absent {
+            raw_token: "W".into(),
+            reason: AbsenceReason::AgencySuppressed,
+        },
+        text => CellValue::Text {
+            value: Untrusted::new(text.into()),
+        },
+    };
+    let columns = "SERIES_ID|YEAR|PERIOD|LATEST|VALUE|FOOTNOTE_CODE"
+        .split('|')
+        .map(|name| (name, None))
+        .collect();
+    let rows = rows.iter().map(|row| row.split('|').map(cell).collect());
+    let table = Table {
+        source: ("bls.ppi", "bls_api_json_v1"),
+        columns,
+        rows: rows.collect(),
+        page: None,
+    };
+    adopt(store, name, from, captured, table)
+}
+
+/// Stores a table of tons by state, in thousands of metric tons.
+fn adopt_tons(store: &Path, address: &str, captured: i128, report: &Report) -> WireDigest {
+    const UNIT: &str = "thousand_mt";
+    let states = [("Ohio", 11_100), ("Texas", 47_300)];
+    let names = ["STATE", report.column];
+    let units = [None, Some(UNIT)];
+    let columns: Vec<_> = names.into_iter().zip(units).collect();
+    let selection = PdfTableSelection {
+        first_page: 1,
+        last_page: 1,
+        heading: report.heading.into(),
+        first_number: None,
+        header_end: "State".into(),
+        ends: vec![],
+        columns: (0..)
+            .zip(&columns)
+            .map(|(left, (name, unit))| PdfColumn {
+                left,
+                right: left + 1,
+                content: if unit.is_some() {
+                    PdfContent::Integer
+                } else {
+                    PdfContent::Label
+                },
+                output_header: Some((*name).into()),
+                unit: unit.map(str::to_owned),
+            })
+            .collect(),
+        row_column: report.column.into(),
+        row_tolerance: 1,
+        no_figure: vec![],
+        flag: None,
+        totals: None,
+    };
+    let invented = sha256_wire_digest(b"invented");
+    let provenance = PdfTableProvenance {
+        document_sha256: invented.clone(),
+        extractor: PdfExtractorIdentity {
+            version: "invented".into(),
+            program_sha256: invented.clone(),
+            library_sha256: invented.clone(),
+        },
+        text_sha256: invented,
+        rows_per_page: vec![2],
+        words_not_extracted: 0,
+        columns: names
+            .map(|name| PdfColumnCount {
+                column: name.into(),
+                printed: 2,
+                withheld: 0,
+                no_figure: 0,
+            })
+            .into(),
+        margins: PdfMarginReport {
+            evidence: PdfMarginEvidence::NoMarginEvidence,
+            lines: vec![],
+            suspect: None,
+        },
+    };
+    let rows = states.map(|(state, value)| {
+        vec![
+            CellValue::Text {
+                value: Untrusted::new(state.into()),
+            },
+            CellValue::Integer {
+                value,
+                unit_native: UNIT.into(),
+            },
+        ]
+    });
+    let table = Table {
+        source: ("usgs.mis_conagg", "usgs_mis_pdf_v1"),
+        columns,
+        rows: rows.into(),
+        page: Some((selection, provenance)),
+    };
+    adopt(store, "the report", ("Live", address), captured, table)
+}
+
+struct Table<'a> {
+    /// The source and its dialect.
+    source: (&'a str, &'a str),
+    /// Names and units.
+    columns: Vec<(&'a str, Option<&'a str>)>,
+    rows: Vec<Vec<CellValue>>,
+    /// Where a table from a PDF file stood.
+    page: Option<(PdfTableSelection, PdfTableProvenance)>,
+}
+
+/// Stores one table as `fquarry-ingest adopt` does, and gives the receipt.
+fn adopt(
+    store: &Path,
+    name: &str,
+    (status, address): (&str, &str),
+    captured: i128,
+    table: Table<'_>,
+) -> WireDigest {
+    let Table {
+        source: (source_id, dialect_id),
+        columns,
+        rows,
+        page,
+    } = table;
+    let content_sha256 = sha256_wire_digest(format!("{rows:?}").as_bytes());
+    let (pdf_selection, mut pdf_provenance) = page.unzip();
+    if let Some(provenance) = &mut pdf_provenance {
+        provenance.document_sha256 = content_sha256.clone();
+    }
     let count = rows.len() as u64;
     let mut report = QuarantineReportWire {
         source_id: source_id.into(),
@@ -903,39 +1072,28 @@ fn adopt_prices(
         quarantine_sha256: sha256_wire_digest(b"set below"),
     };
     report.quarantine_sha256 = report.compute_report_sha256().unwrap();
-    let content_sha256 = sha256_wire_digest(rows.concat().as_bytes());
     let header = AcceptedRowsHeader {
         schema: ACCEPTED_ROWS_SCHEMA.into(),
         source_id: source_id.into(),
         dialect_id: dialect_id.into(),
         content_sha256: content_sha256.clone(),
         report_sha256: report.quarantine_sha256.clone(),
-        columns: "SERIES_ID|YEAR|PERIOD|LATEST|VALUE|FOOTNOTE_CODE"
-            .split('|')
-            .map(|name| AcceptedColumn {
+        columns: columns
+            .into_iter()
+            .map(|(name, unit)| AcceptedColumn {
                 name: name.into(),
-                unit_native: None,
+                unit_native: unit.map(str::to_owned),
             })
             .collect(),
         rows: count,
     };
     let mut writer = AcceptedRowsWriter::new(Vec::new(), header).unwrap();
-    for (row_number, row) in (1..).zip(rows) {
-        let cell = |text: &str| match text {
-            "" => CellValue::Empty,
-            "W" => CellValue::Absent {
-                raw_token: "W".into(),
-                reason: AbsenceReason::AgencySuppressed,
-            },
-            text => CellValue::Text {
-                value: Untrusted::new(text.into()),
-            },
-        };
+    for (row_number, cells) in (1..).zip(rows) {
         writer
             .push(&AcceptedRow {
                 row_number,
                 is_duplicate_candidate: false,
-                cells: row.split('|').map(cell).collect(),
+                cells,
             })
             .unwrap();
     }
@@ -960,7 +1118,7 @@ fn adopt_prices(
             check_pii: true,
             workbook: None,
             json_table: None,
-            pdf_table: None,
+            pdf_table: pdf_selection,
         },
         summary: QuarantineWorkerSummary {
             report,
@@ -971,7 +1129,7 @@ fn adopt_prices(
             workbook: None,
             biff8_workbook: None,
             json_table: None,
-            pdf_table: None,
+            pdf_table: pdf_provenance,
             unescaped_quoting: None,
         },
     };
@@ -985,14 +1143,18 @@ fn adopt_prices(
 }
 
 /// A run manifest with the fields that the witness reads, as `fquarry-mirror` names them.
-fn linked_run(sequence: u64, previous: [u8; 32], receipt: &WireDigest) -> Vec<u8> {
+fn linked_run(
+    (sequence, kind): (u64, &str),
+    previous: [u8; 32],
+    (source_id, receipt): (&str, &WireDigest),
+) -> Vec<u8> {
     let run = json!({
         "schema": "fquarry.mirror_run.v1",
         "sequence": sequence,
         "previous": encode_hex(&previous),
-        "span": { "kind": "Run" },
+        "span": { "kind": kind },
         "receipts": [
-            { "source_id": "bls.ppi", "receipt": receipt },
+            { "source_id": source_id, "receipt": receipt },
             { "source_id": "bls.qcew", "receipt": sha256_wire_digest(b"another file") },
         ],
     });
@@ -1007,9 +1169,22 @@ struct Told {
     commitment: Proven,
     earlier: Proven,
     later: Proven,
+    earlier_list: Option<ReportList>,
 }
 
 impl Story {
+    fn about_a_quarter() -> Self {
+        Self {
+            opportunity: TEXAS,
+            committed: TEXAS,
+            runs: [7, 9],
+            linked: false,
+            later_address: "https://example.org/files/mis-2026q4-conagg.pdf",
+            report: Some(Report::default()),
+            ..Self::default()
+        }
+    }
+
     fn sign(&self) -> Result<SignedFirstPrint, ForecastError> {
         let told = self.tell();
         let input = FirstPrint {
@@ -1019,6 +1194,7 @@ impl Story {
             earlier: told.earlier,
             later: told.later,
             store: &told.store,
+            earlier_list: told.earlier_list,
             log: &told.service.log(),
         };
         witness_first_print(&input, &told.service.key, &ledger_trust(&told.service))
@@ -1028,30 +1204,34 @@ impl Story {
         let service = Service::new();
         let store = service.dir.path().join("store");
         // Two mornings in January 2027.
-        let later = adopt_prices(
-            &store,
-            "the later receipt",
-            ("Live", self.later_address),
-            1_799_971_200,
-            self.later,
-        );
-        let earlier = match self.earlier_status {
-            Some(status) => adopt_prices(
-                &store,
-                "the earlier receipt",
-                (status, SERIES),
-                1_799_884_800,
-                self.earlier,
-            ),
-            None => sha256_wire_digest(b"a receipt without a file"),
+        let (morning, next_morning) = (1_799_884_800, 1_799_971_200);
+        let (earlier, later, earlier_list) = match &self.report {
+            Some(report) => {
+                let later = adopt_tons(&store, self.later_address, next_morning, report);
+                let (list, digest) = report.captured_list();
+                ((HUB, digest), ("usgs.mis_conagg", later), Some(list))
+            }
+            None => {
+                let from = ("Live", self.later_address);
+                let name = "the later receipt";
+                let later = adopt_prices(&store, name, from, next_morning, self.later);
+                let earlier = self.earlier_status.map(|status| {
+                    let name = "the earlier receipt";
+                    adopt_prices(&store, name, (status, SERIES), morning, self.earlier)
+                });
+                let none = || sha256_wire_digest(b"a receipt without a file");
+                let earlier = earlier.unwrap_or_else(none);
+                (("bls.ppi", earlier), ("bls.ppi", later), None)
+            }
         };
-        let earlier = linked_run(self.runs[0], [7; 32], &earlier);
+        let numbered = |at: usize| (self.runs[at], self.spans[at]);
+        let earlier = linked_run(numbered(0), [7; 32], (earlier.0, &earlier.1));
         let before = if self.linked {
             sha256(&earlier)
         } else {
             [8; 32]
         };
-        let later = linked_run(self.runs[1], before, &later);
+        let later = linked_run(numbered(1), before, (later.0, &later.1));
 
         let mut roster: registry::OpportunityRoster =
             serde_json::from_str(include_str!("../../../registries/day1_tape/roster.json"))
@@ -1119,7 +1299,33 @@ impl Story {
             commitment,
             earlier,
             later,
+            earlier_list,
         }
+    }
+}
+
+impl Report {
+    /// The list as the witness gets it, and the digest of the receipt that the earlier run names.
+    fn captured_list(&self) -> (ReportList, WireDigest) {
+        let outcome = if self.list_came {
+            json!({ "Live": { "content_sha256": sha256_wire_digest(self.list.as_bytes()) } })
+        } else {
+            json!({ "Unavailable": { "reason": "Timeout" } })
+        };
+        let receipt = json!({ "source_id": HUB, "outcome": outcome }).to_string();
+        let digest = sha256_wire_digest(receipt.as_bytes());
+        let given = |text: &str, same: bool| {
+            if same {
+                text.into()
+            } else {
+                format!("{text} ")
+            }
+        };
+        let list = ReportList {
+            page: given(self.list, self.same[0]).into_bytes(),
+            receipt: given(&receipt, self.same[1]).into_bytes(),
+        };
+        (list, digest)
     }
 }
 
@@ -1207,7 +1413,15 @@ fn every_other_story_about_the_first_print_is_refused() {
     other_order(|story| story.runs = [6, 8], "do not follow each other");
     other_order(|story| story.linked = false, "do not follow each other");
     // The forecast is not older than the run that did not see the month.
-    let late = "before the run without the month";
+    for spans in [["Backfill", "Run"], ["Run", "Backfill"]] {
+        let story = Story {
+            spans,
+            ..Story::default()
+        };
+        let error = story.sign().unwrap_err();
+        assert!(error.message.contains("backfill"), "{spans:?}: {error}");
+    }
+    let late = "before the run without the figure";
     other_order(|story| story.logged = [1, 1, 2], late);
     other_order(|story| story.logged = [2, 1, 3], late);
     other_order(|story| story.logged = [3, 1, 2], late);
@@ -1247,16 +1461,107 @@ fn every_other_story_about_the_first_print_is_refused() {
         "nonempty population",
     );
     other_order(|story| story.later = TO_JANUARY, "first print");
-    // Invented captures never close a real row, and a quarterly report needs other evidence.
+    // Invented captures never close a real row.
     other_order(|story| story.synthetic_roster = false, "invented capture");
-    other_order(
-        |story| {
-            story.opportunity = "rl-agg-02.stone.tx.2026q4";
-            story.committed = story.opportunity;
-        },
-        "one month",
-    );
     other_order(|story| story.opportunity = "no.such.row", "no such row");
+}
+
+#[test]
+fn a_report_that_the_earlier_list_does_not_name_is_signed_as_the_first_print_of_its_quarter() {
+    // The report comes one or two runs after the list, or seven, which is the most.
+    for later in [8, 9, 14] {
+        let mut story = Story::about_a_quarter();
+        story.runs = [7, later];
+        let snapshot = story.sign().unwrap().snapshot;
+        // The row counts thousands of metric tons, as the report does.
+        assert_eq!(snapshot.actual_value_scaled, Some(47_300));
+        assert_eq!(snapshot.edition, "usgs.mis_conagg.2026q4.first_print");
+        assert_eq!(
+            snapshot.cell,
+            "usgs.mis_conagg.crushed_stone.sold_or_used:TX:2026-Q4"
+        );
+        let witness = snapshot.publication_witness.as_ref().unwrap();
+        let trust = ledger_trust(&Service::new());
+        witness
+            .verify_against_trust_root(&trust, &snapshot, false, "RL-AGG-02")
+            .unwrap();
+    }
+}
+
+#[test]
+fn every_other_story_about_a_quarterly_report_is_refused() {
+    const LISTED: &str = "mis-2026q3-conag.pdf, https://example.org/files/MIS-2026Q4-conagg.xlsx";
+    let refused = |change: fn(&mut Story, &mut Report), code: &str, exit: i32, words: &str| {
+        let mut story = Story::about_a_quarter();
+        let mut report = story.report.take().unwrap();
+        change(&mut story, &mut report);
+        story.report = Some(report);
+        let error = story.sign().unwrap_err();
+        let found = (error.code.as_deref(), error.exit_code);
+        assert_eq!(found, (Some(code), exit), "{words}: {error}");
+        assert!(error.message.contains(words), "{words}: {error}");
+    };
+    let other_order = |change: fn(&mut Story, &mut Report), words: &str| {
+        refused(change, "FQUARRY-REF-222", 8, words);
+    };
+
+    // The report was out before, or the list says nothing about it.
+    other_order(|_, report| report.list = LISTED, "already names the report");
+    other_order(
+        |_, report| report.list = "mis-2026q2-conagg.pdf",
+        "says nothing",
+    );
+    other_order(|_, report| report.list_came = false, "from its publisher");
+    // The witness got other files than the mirror.
+    other_order(|_, report| report.same[0] = false, "the receipt names");
+    other_order(|_, report| report.same[1] = false, "another receipt");
+    // The report came too late, or in a run before the list.
+    let days = "within 7 runs";
+    other_order(|story, _| story.runs = [7, 15], days);
+    other_order(|story, _| story.runs = [9, 7], days);
+    other_order(|story, _| story.spans[0] = "Backfill", "backfill");
+    other_order(
+        |story, _| story.logged = [2, 1, 3],
+        "before the run without the figure",
+    );
+    // The next report also prints this quarter, as a revised figure.
+    other_order(
+        |story, _| story.later_address = "https://example.org/files/mis-2027q1-conag.pdf",
+        "another quarter",
+    );
+    // The same report has a table of sand and gravel, and columns for other quarters.
+    let other_table = |change: fn(&mut Story, &mut Report)| {
+        refused(change, "FQUARRY-REF-101", 3, "same world, measurand");
+    };
+    other_table(|_, report| {
+        report.heading = "Construction sand and gravel sold or used by producers";
+    });
+    other_table(|_, report| report.column = "QTY_2026_Q3");
+}
+
+#[test]
+fn a_list_of_reports_goes_with_a_quarter_and_with_nothing_else() {
+    let told = Story::about_a_quarter().tell();
+    let month = Story::default().tell();
+    for (told, opportunity, earlier_list) in [
+        (&told, TEXAS, None),
+        (&month, DECEMBER, told.earlier_list.clone()),
+    ] {
+        let input = FirstPrint {
+            roster: &told.roster,
+            opportunity,
+            commitment: told.commitment.clone(),
+            earlier: told.earlier.clone(),
+            later: told.later.clone(),
+            store: &told.store,
+            earlier_list,
+            log: &told.service.log(),
+        };
+        let trust = ledger_trust(&told.service);
+        let error = witness_first_print(&input, &told.service.key, &trust).unwrap_err();
+        assert_eq!(error.exit_code, 2, "{opportunity}: {error}");
+        assert!(error.message.contains("--earlier-list"), "{error}");
+    }
 }
 
 #[test]
@@ -1310,4 +1615,21 @@ fn the_first_print_command_needs_every_file_and_a_real_time_proof() {
     // The library signs this story under the policy for test chains. The command knows only the live policy.
     assert_eq!(run(None), 8);
     assert!(names(&out).is_empty());
+
+    // The list of reports and its receipt come together.
+    let lists = ["--earlier-list", "--earlier-list-receipt"];
+    let given = |lists: &[&str]| {
+        let mut args = vec!["first-print".to_string()];
+        for (name, value) in &flags {
+            args.extend([name.to_string(), value.clone()]);
+        }
+        for name in lists {
+            args.extend([name.to_string(), file("list", b"{}")]);
+        }
+        run_cli(&args)
+    };
+    for alone in lists {
+        assert_eq!(given(&[alone]), 2, "only {alone}");
+    }
+    assert_eq!(given(&lists), 8);
 }

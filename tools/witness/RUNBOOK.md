@@ -125,9 +125,11 @@ inside a run manifest come from the host's clock.
 printed. `first-print` makes that statement from two captures and refuses when they do not show it. Nobody types a
 number in.
 
-It works for a file that keeps its address and grows by one month, now the BLS index WPU1321. Two mirror runs in a
-row are needed: the last one whose file lacks the month, and the next one, whose file has it. Both, and the forecast
-before them, must stand in the public log with their time proofs.
+### A month of the BLS index WPU1321
+
+The file keeps its address and grows by one month. Two mirror runs in a row are needed: the last one whose file lacks
+the month, and the next one, whose file has it. Both, and the forecast before them, must stand in the public log with
+their time proofs.
 
 1. As `fqmirror`, adopt the source's receipt of each of the two runs into one store that `fqauditor` can read:
 
@@ -148,8 +150,22 @@ before them, must stand in the public log with their time proofs.
 It cannot see a number that the publisher replaced between the two captures. If the last run without the month is not
 the neighbour of the first run with it, the command refuses.
 
-The tons of the USGS surveys have a new address each quarter, so an older file cannot show when the new one appeared.
-Those rows need other evidence, which does not exist yet.
+### A quarter of the USGS tons
+
+Each quarterly report has a new address, so an older report cannot show when the new one appeared. The page that links
+to all of them can (source `usgs.mis_conagg_hub`). The earlier run is the last one that got this page live and without
+the new report. The later run is the first one that got the report, at most 7 runs after it. The mirror takes an
+address only from its frozen list, so the list must change within that week:
+
+1. Once a run captures a page that links to the new report, freeze a revision of the capture list that points
+   `usgs.mis_conagg` at it (next section), and let the daily unit capture it.
+2. As `fqmirror`, adopt the later run's receipt of `usgs.mis_conagg` as above, with `--pdf-table-json` for the table.
+   Copy the page and the earlier run's receipt for it into a folder that `fqauditor` can read. The run manifest names
+   the receipt, the receipt names the page, and both lie under their digest in `mirror/cas/sha256/`.
+3. As `fqauditor`, run the command above with the two runs and two more flags:
+   `--earlier-list <the page> --earlier-list-receipt <its receipt>`.
+
+The shipments of Vulcan and the MSHA hours have no first-print evidence yet, and the command refuses those two rows.
 
 ## Mirror: a corrected roster and the BLS contact string (BD-018.04)
 

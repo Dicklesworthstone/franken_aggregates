@@ -354,28 +354,39 @@ Status: a producer's own step. `fquarry forecast resolve` checks its output agai
 - It signs that one forecast row's outcome is the first figure that the publisher printed. The inputs are the
   frozen roster, the row's commitment, the manifests of two mirror runs, the time evidence of all three, the public
   log and the store that `fquarry-ingest adopt` wrote.
-- It signs only if all of these hold:
-  - the log shows the forecast before the earlier run;
-  - the later run names the earlier one as its predecessor, and both are daily runs, not backfills;
+- For every row the log must show the forecast before the earlier run, and both runs must be daily runs, not
+  backfills.
+- For a row about one month it signs only if all of these hold:
+  - the later run names the earlier one as its predecessor;
   - both runs got the file live and from the same address;
   - the earlier file answers for a month of the year before, but has no row for the month in question;
   - the later file answers for that month.
+- For a row about one quarter of the USGS report, which has a new address each time, it also takes the USGS page
+  that links to every issue (`--earlier-list`) and the mirror's receipt for it (`--earlier-list-receipt`). It signs
+  only if all of these hold:
+  - the earlier run names this receipt, got the page live, and the receipt names this page;
+  - the page names the report on the quarter before, but not the report on the quarter in question;
+  - the later run got a report live whose address names that quarter, at most 7 runs after the page. The mirror takes
+    a new address only once a captured page links to it, so the report comes a few runs later;
+  - that report answers for the quarter.
 - The figure comes from the stored rows through `fquarry-core::data_contract::table_claim`. No flag takes a number.
 - It writes the signed snapshot and, under its BLAKE3 digest, the claim that the ledger reads beside it. It replaces
   no file.
 - Refusals:
   - FQUARRY-REF-222 (exit 8) if the two runs do not show the first print;
   - FQUARRY-REF-308 (exit 8) if time evidence is weak or the log does not hold it;
-  - FQUARRY-REF-101 (exit 3) if the later file has no row for the month;
+  - FQUARRY-REF-101 (exit 3) if the later file has no figure for the period, or is about something else;
   - FQUARRY-REF-201 (exit 3) if a figure is withheld;
   - FQUARRY-REF-267 (exit 8) if the store lacks a capture or holds a changed one.
-- A missing flag is a usage error (exit 2), and an unreadable file is exit 5.
+- A missing flag is a usage error (exit 2), and so is a list of reports for a row about a month. An unreadable file is
+  exit 5.
 
 ### What `xtask time-witness first-print` Does Not Claim
 
 - It cannot see a figure that the publisher replaced between the two captures.
+- It finds a report on the USGS page by the start of its file name, such as `mis-2026q4`. A report under another
+  kind of name goes unnoticed there.
 - It does not use the times inside the run manifests, because they come from the mirror host's own clock.
 - It takes the store as `adopt` wrote it, so whoever signs must trust that account.
-- It covers rows about one month in a file that keeps its address: now the BLS index WPU1321. The USGS tons get a
-  new address each quarter, so an older file cannot show when the new one appeared. Those rows have no first-print
-  evidence yet, and the command refuses them.
+- It covers the four rows about the BLS index WPU1321 and the eight about the USGS tons. The rows about Vulcan's
+  shipments and the MSHA hours have no first-print evidence yet, and the command refuses them.

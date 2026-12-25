@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
-use crate::first_print::{self, FirstPrint, Proven};
+use crate::first_print::{self, FirstPrint, Proven, ReportList};
 use crate::forecast_day1::{
     COMMITMENT_SIGNING_PURPOSE, Digest, EXIT_OK, ForecastError, IntakeWitnessRecord,
     ObservationTime, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
@@ -698,7 +698,8 @@ const USAGE: &str = "xtask time-witness \
 /// - `verify-run --run <path> --evidence <path> --log <path> --witness-config <path>`
 /// - `first-print --roster <path> --opportunity <id> --commitment <path> --commitment-evidence <path>
 ///   --earlier-run <path> --earlier-evidence <path> --run <path> --evidence <path> --store <dir>
-///   --log <path> --key <path> --witness-config <path> --out-dir <existing dir>`
+///   --log <path> --key <path> --witness-config <path> --out-dir <existing dir>
+///   [--earlier-list <path> --earlier-list-receipt <path>]`, the last two for a row about a quarter
 pub fn run_cli(args: &[String]) -> i32 {
     match run_cli_inner(args) {
         Ok(code) => code,
@@ -861,6 +862,8 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
                 })
             };
             let out_dir = path("--out-dir")?;
+            let list = ["--earlier-list", "--earlier-list-receipt"];
+            let given = list.iter().any(|name| rest.iter().any(|arg| arg == name));
             let input = FirstPrint {
                 roster: &roster,
                 opportunity: &flag("--opportunity")?,
@@ -868,6 +871,14 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
                 earlier: proven("--earlier-run", "--earlier-evidence")?,
                 later: proven("--run", "--evidence")?,
                 store: &path("--store")?,
+                earlier_list: given
+                    .then(|| -> Result<ReportList> {
+                        Ok(ReportList {
+                            page: read_file(&path(list[0])?, MAX_RUN_FILE)?,
+                            receipt: read_file(&path(list[1])?, MAX_SMALL_FILE)?,
+                        })
+                    })
+                    .transpose()?,
                 log: &read_log_file(&path("--log")?, &key.verifying_key())?,
             };
             let signed = first_print::witness_first_print(&input, &key, &trust)?;

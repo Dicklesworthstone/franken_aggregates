@@ -1,19 +1,24 @@
 //! Signs the first print of one forecast row (`xtask time-witness first-print`; BD-048, OPEN-FCST-1, ADR-FCST-02,
 //! ADR-DATA-07).
 //!
-//! Two mirror runs in a row captured the same address. The earlier file answers for months before the row's month but
-//! not for that month, and the later file answers for it. The later file then holds the first print that the mirror
-//! could see. The claim is worked out here from the stored rows; nobody hands this program a number.
+//! Two mirror runs show that a figure was not out in the earlier one and was in the later one:
+//! - A row about a month needs two runs in a row that captured the same address. The earlier file answers for months
+//!   before the row's month but not for that month, and the later file answers for it.
+//! - A row about a quarter needs the page on which the publisher lists its reports, because each report has its own
+//!   address. In the earlier run that page names the report before, but not the one about the quarter. A run at most
+//!   [`RUNS_TO_CAPTURE`] later has that report.
+//!
+//! The later file then holds the first print that the mirror could see. The claim is worked out here from the stored
+//! rows; nobody hands this program a number.
 //!
 //! No claim:
 //! - A figure that the publisher replaced between the two captures stays unseen.
+//! - A report that USGS listed under a name of another form is not noticed on the earlier page.
 //! - The times inside the run manifests come from the mirror host's clock and are not used. The order of forecast and
 //!   runs is their order in the public log.
 //! - The store is taken as `fquarry-ingest adopt` wrote it. Whoever runs this command must trust that account.
 //!
-//! A missed first print is not signed here, because it would close the row without a score. A report with a new
-//! address each quarter, such as the USGS tons, needs other evidence: its older file cannot say when the new one
-//! appeared.
+//! A missed first print is not signed here, because it would close the row without a score.
 
 use std::path::{Path, PathBuf};
 
@@ -34,8 +39,8 @@ use fquarry_ledger::forecast_registry::{
 use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{canonicalize_jcs, from_strict_json, to_jcs_bytes};
 use fquarry_wire::commitment_log::{CommitmentKind, CommitmentLog};
-use fquarry_wire::corpus::ArtifactOriginWire;
 use fquarry_wire::corpus::table_rows::AcceptedRowsReader;
+use fquarry_wire::corpus::{ArtifactOriginWire, sha256_wire_digest};
 use fquarry_wire::hex::{HexBytes, encode_hex};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
@@ -44,6 +49,13 @@ use crate::forecast_day1::ForecastError;
 use crate::time_witness::{RunKind, logged_evidence, verify_run, write_new};
 
 const SOURCES_TOML: &str = include_str!("../../../registries/sources.toml");
+
+/// The quarterly report of USGS, and the page that links to every issue of it.
+const REPORT_AND_LIST: (&str, &str) = ("usgs.mis_conagg", "usgs.mis_conagg_hub");
+
+/// How many daily runs after the list the report may have been captured. The mirror takes a new address only once a
+/// captured page links to it, and a person makes that change.
+pub const RUNS_TO_CAPTURE: u64 = 7;
 
 type Result<T, E = ForecastError> = std::result::Result<T, E>;
 
@@ -58,13 +70,22 @@ pub struct FirstPrint<'a> {
     pub roster: &'a OpportunityRoster,
     pub opportunity: &'a str,
     pub commitment: Proven,
-    /// Manifest of the last run whose file lacks the month.
+    /// Manifest of the last run in which the figure was not out.
     pub earlier: Proven,
-    /// Manifest of the run after it, whose file has the month.
+    /// Manifest of the run whose file has it.
     pub later: Proven,
-    /// Where `fquarry-ingest adopt` put the captures of both runs.
+    /// Where `fquarry-ingest adopt` put the captures: of both runs for a month, of the later one for a quarter.
     pub store: &'a Path,
+    /// For a row about a quarter, and for no other.
+    pub earlier_list: Option<ReportList>,
     pub log: &'a CommitmentLog,
+}
+
+/// The page that lists the publisher's reports, as the earlier run captured it, and the mirror's receipt for it.
+#[derive(Clone, Debug)]
+pub struct ReportList {
+    pub page: Vec<u8>,
+    pub receipt: Vec<u8>,
 }
 
 /// What `fquarry forecast resolve` reads: the snapshot with its signed witness, and the archived claim beside it.
@@ -92,6 +113,37 @@ impl RunLinks {
     fn read(run: &[u8]) -> Result<Self> {
         serde_json::from_slice(run).map_err(|e| refuse(format!("not a mirror run manifest: {e}")))
     }
+
+    fn receipt_of(&self, source_id: &str) -> Result<&WireDigest> {
+        let mut of_source = self
+            .receipts
+            .iter()
+            .filter(|receipt| receipt.source_id == source_id);
+        match (of_source.next(), of_source.next()) {
+            (Some(only), None) => Ok(&only.receipt),
+            _ => Err(refuse(
+                "a run does not name exactly one receipt of the source",
+            )),
+        }
+    }
+}
+
+impl ReportList {
+    /// The text of the page in lower case, if the run that names `receipt` got this page.
+    fn text(&self, receipt: &WireDigest) -> Result<String> {
+        if sha256_wire_digest(&self.receipt) != *receipt {
+            return Err(refuse("the earlier run names another receipt of the list"));
+        }
+        let stated: serde_json::Value = serde_json::from_slice(&self.receipt)
+            .map_err(|e| refuse(format!("not a mirror receipt: {e}")))?;
+        let page = stated
+            .pointer("/outcome/Live/content_sha256")
+            .ok_or_else(|| refuse("the earlier run did not get the list from its publisher"))?;
+        if page.as_str() != Some(sha256_wire_digest(&self.page).as_str()) {
+            return Err(refuse("the page is not the one that the receipt names"));
+        }
+        Ok(String::from_utf8_lossy(&self.page).to_ascii_lowercase())
+    }
 }
 
 /// The capture of one source in one run, as `adopt` stored it.
@@ -108,16 +160,8 @@ impl<'a> Capture<'a> {
         source: &'a SourceCatalogRow,
         synthetic_roster: bool,
     ) -> Result<Self> {
-        let mut of_source = links
-            .receipts
-            .iter()
-            .filter(|receipt| receipt.source_id == source.source_id);
-        let (Some(only), None) = (of_source.next(), of_source.next()) else {
-            return Err(refuse(
-                "a run does not name exactly one receipt of the source",
-            ));
-        };
-        let file = AdoptedFile::open(store, &source.source_id, &only.receipt).map_err(unusable)?;
+        let receipt = links.receipt_of(&source.source_id)?;
+        let file = AdoptedFile::open(store, &source.source_id, receipt).map_err(unusable)?;
         let rows = file.rows().map_err(unusable)?;
         let record = file.record();
         if record.endpoint_status != "Live" {
@@ -139,7 +183,65 @@ impl<'a> Capture<'a> {
     }
 }
 
-/// Checks the story that the two runs tell about the row's month and signs it.
+/// The claim about a month that the file of the earlier run lacks and the file of the later run has.
+fn month_that_appeared(
+    without: &Capture<'_>,
+    with: &Capture<'_>,
+    request: &TableClaimRequest,
+    year_before: Vec<String>,
+) -> Result<TableClaim> {
+    if without.file.record().retrieved_url != with.file.record().retrieved_url {
+        return Err(refuse("the two runs captured different addresses"));
+    }
+    let claim = with.answer(request).map_err(unanswered)?;
+    match without.answer(request) {
+        // No row for the month. A withheld or unreadable figure is another error: the month was out by then.
+        Err(ClaimError::EmptyPopulation) => {}
+        Ok(_) => return Err(refuse("the earlier run already has the month")),
+        Err(error) => return Err(unanswered(error)),
+    }
+    // An empty file or one about another series would lack the month as well.
+    let known_before = year_before.into_iter().any(|month| {
+        let request = TableClaimRequest {
+            period: Some(month),
+            ..request.clone()
+        };
+        without.answer(&request).is_ok()
+    });
+    if !known_before {
+        return Err(refuse(
+            "the earlier file has no month of the year before, so what it lacks says nothing",
+        ));
+    }
+    Ok(claim)
+}
+
+/// The claim about a quarter from the publisher's report on it, which the list of the earlier run does not name.
+fn report_that_appeared(
+    list: &str,
+    with: &Capture<'_>,
+    request: &TableClaimRequest,
+    quarter: Quarter,
+) -> Result<TableClaim> {
+    let address = with.file.record().retrieved_url.to_ascii_lowercase();
+    if !address.contains(&quarter.report()) {
+        return Err(refuse(
+            "the later run captured the report on another quarter",
+        ));
+    }
+    if list.contains(&quarter.report()) {
+        return Err(refuse("the earlier list already names the report"));
+    }
+    // An error page or another list would lack the report as well.
+    if !list.contains(&quarter.before().report()) {
+        return Err(refuse(
+            "the earlier list does not name the report before, so what it lacks says nothing",
+        ));
+    }
+    with.answer(request).map_err(unanswered)
+}
+
+/// Checks the story that the two runs tell about the row's period and signs it.
 pub fn witness_first_print(
     input: &FirstPrint<'_>,
     key: &SigningKey,
@@ -151,8 +253,6 @@ pub fn witness_first_print(
         .ok_or_else(|| refuse("the roster has no such row"))?;
     let request =
         outcome_request(row).ok_or_else(|| refuse("no typed claim is known for this row"))?;
-    let year_before = months_before(&row.period)
-        .ok_or_else(|| refuse("only a row about one month can be witnessed from two runs"))?;
 
     let (commitment, _, digest) =
         decode_commitment_strict(&input.commitment.bytes).map_err(registry)?;
@@ -172,10 +272,10 @@ pub fn witness_first_print(
     let proven_run = |run: &Proven| verify_run(&run.bytes, &run.evidence, input.log, policy);
     let earlier = proven_run(&input.earlier)?;
     let later = proven_run(&input.later)?;
-    // Were the forecast logged with that run or after it, the month could have appeared before the forecast.
+    // Were the forecast logged with that run or after it, the figure could have appeared before the forecast.
     if committed.manifest.sequence >= earlier.log_manifest {
         return Err(refuse(
-            "the log does not show the forecast before the run without the month",
+            "the log does not show the forecast before the run without the figure",
         ));
     }
 
@@ -183,12 +283,8 @@ pub fn witness_first_print(
         RunLinks::read(&input.earlier.bytes)?,
         RunLinks::read(&input.later.bytes)?,
     ];
-    let before = HexBytes(Sha256::digest(&input.earlier.bytes).into());
-    if [earlier.span, later.span] != [RunKind::Run; 2]
-        || links[1].previous != Some(before)
-        || later.run != earlier.run + 1
-    {
-        return Err(refuse("the two runs do not follow each other"));
+    if [earlier.span, later.span] != [RunKind::Run; 2] {
+        return Err(refuse("a backfill does not say when it saw a file"));
     }
 
     let (sources, _) = decode_sources_registry_strict(SOURCES_TOML)
@@ -199,32 +295,34 @@ pub fn witness_first_print(
             sources.find(|source| source.source_id == measure.source_id)
         })
         .ok_or_else(|| refuse("the source of the claim is not registered"))?;
-    let without = Capture::of_run(&links[0], input.store, source, roster.synthetic)?;
-    let with = Capture::of_run(&links[1], input.store, source, roster.synthetic)?;
-    if without.file.record().retrieved_url != with.file.record().retrieved_url {
-        return Err(refuse("the two runs captured different addresses"));
-    }
-
-    let claim = with.answer(&request).map_err(unanswered)?;
-    match without.answer(&request) {
-        // No row for the month. A withheld or unreadable figure is another error: the month was out by then.
-        Err(ClaimError::EmptyPopulation) => {}
-        Ok(_) => return Err(refuse("the earlier run already has the month")),
-        Err(error) => return Err(unanswered(error)),
-    }
-    // An empty file or one about another series would lack the month as well.
-    let known_before = year_before.into_iter().any(|month| {
-        let request = TableClaimRequest {
-            period: Some(month),
-            ..request.clone()
-        };
-        without.answer(&request).is_ok()
-    });
-    if !known_before {
-        return Err(refuse(
-            "the earlier file has no month of the year before, so what it lacks says nothing",
-        ));
-    }
+    let capture = |links: &RunLinks| Capture::of_run(links, input.store, source, roster.synthetic);
+    let (year_before, quarter) = (months_before(&row.period), Quarter::of(&row.period));
+    let claim = match (year_before, quarter, &input.earlier_list) {
+        (Some(year_before), _, None) => {
+            let before = HexBytes(Sha256::digest(&input.earlier.bytes).into());
+            if links[1].previous != Some(before) || later.run != earlier.run + 1 {
+                return Err(refuse("the two runs do not follow each other"));
+            }
+            let (without, with) = (capture(&links[0])?, capture(&links[1])?);
+            month_that_appeared(&without, &with, &request, year_before)?
+        }
+        (_, Some(quarter), Some(list)) if source.source_id == REPORT_AND_LIST.0 => {
+            let in_time = earlier.run + 1..=earlier.run + RUNS_TO_CAPTURE;
+            if !in_time.contains(&later.run) {
+                return Err(refuse(format!(
+                    "the report was not captured within {RUNS_TO_CAPTURE} runs after the list"
+                )));
+            }
+            let list = list.text(links[0].receipt_of(REPORT_AND_LIST.1)?)?;
+            report_that_appeared(&list, &capture(&links[1])?, &request, quarter)?
+        }
+        (None, None, _) => return Err(refuse("the row is about neither a month nor a quarter")),
+        _ => {
+            return Err(ForecastError::cli_usage(
+                "a row about a quarter, and no other, needs --earlier-list and --earlier-list-receipt",
+            ));
+        }
+    };
 
     let artifact = to_jcs_bytes(&claim, FORECAST_BUDGET).map_err(|e| refuse(e.message))?;
     let actual = decode_archived_outcome(&artifact, row, roster.synthetic).map_err(registry)?;
@@ -307,6 +405,40 @@ fn months_before(month: &str) -> Option<Vec<String>> {
     Some((1..=12).map(|back| name(this - back)).collect())
 }
 
+/// A quarter such as `2026-Q4`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Quarter {
+    year: u16,
+    number: u8,
+}
+
+impl Quarter {
+    fn of(period: &str) -> Option<Self> {
+        let (year, number) = period.split_once("-Q")?;
+        let number = number.parse().ok().filter(|n| (1..=4).contains(n))?;
+        let year = year.parse().ok()?;
+        Some(Self { year, number })
+    }
+
+    fn before(self) -> Self {
+        match self.number {
+            1 => Self {
+                year: self.year - 1,
+                number: 4,
+            },
+            number => Self {
+                number: number - 1,
+                ..self
+            },
+        }
+    }
+
+    /// How the file name of the report begins, in lower case. USGS ends it in `-conag` or `-conagg`.
+    fn report(self) -> String {
+        format!("mis-{}q{}", self.year, self.number)
+    }
+}
+
 fn wire_digest(hex: &str) -> Result<WireDigest> {
     WireDigest::parse_hex(hex).map_err(|e| refuse(e.message))
 }
@@ -339,7 +471,22 @@ fn unanswered(error: ClaimError) -> ForecastError {
 
 #[cfg(test)]
 mod tests {
-    use super::months_before;
+    use super::{Quarter, months_before};
+
+    #[test]
+    fn a_report_is_named_as_in_the_links_of_usgs() {
+        let quarter = |period| Quarter::of(period).unwrap();
+        // Two links of the page as captured on 2026-12-22.
+        let page = r#"<a href="https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/files/mis-2026q2-conagg.pdf">Second Quarter</a>&nbsp;| <a href="https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/files/mis-2026q3-conag.pdf"><strong>Third Quarter</strong></a>"#;
+        for (period, listed) in [("2026-Q2", true), ("2026-Q3", true), ("2026-Q4", false)] {
+            assert_eq!(page.contains(&quarter(period).report()), listed);
+        }
+        assert_eq!(quarter("2026-Q4").before(), quarter("2026-Q3"));
+        assert_eq!(quarter("2027-Q1").before(), quarter("2026-Q4"));
+        for other in ["2026", "2026-12", "2026-Q0", "2026-Q5", "-Q1", ""] {
+            assert_eq!(Quarter::of(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn the_year_before_a_month_crosses_new_year() {
