@@ -23,8 +23,8 @@ use xtask::stack_admission::{
 use xtask::stack_use::{
     CandidateBuildReceipt, CandidateBuildStatus, CommitId, EvidenceStatus,
     FALLBACK_NIGHTLY_CHANNEL, FullCommitOrVersion, Posture, REFUSAL_STACK_USE_FAILED, ReceiptRef,
-    ResolvedGraphInput, ResolvedGraphNode, RowClass, StackLockFile, StackUseRecord, TargetGraph,
-    extract_offline_workspace_graph, parse_and_validate_stack_lock,
+    ResolvedGraphInput, ResolvedGraphNode, RowClass, StackLockFile, StackUseRecord, StackViolation,
+    TargetGraph, extract_offline_workspace_graph, parse_and_validate_stack_lock,
 };
 
 fn repo_root() -> PathBuf {
@@ -510,112 +510,161 @@ fn the_command_reads_the_graphs_of_the_tree_it_is_pointed_at() {
     assert_eq!(run(&input), (Some(8), evaluate(&input)));
 }
 
+/// Each control plants one fault, and the gate names this fault and nothing else.
 #[test]
-fn all_seven_bd066_negative_controls_fail_with_ref_530_exit_8() {
-    // NC1: Witness from a different graph/lock digest.
-    let mut nc1 = full_passing_m0_input();
-    nc1.stable_witnesses[0].graph = Digest::of_domain_bytes("fquarry.graph", b"different-graph");
-    let r1 = evaluate(&nc1);
-    assert_eq!(r1.exit_code, EXIT_VERIFY_FAILURE);
-    assert_eq!(
-        r1.gate_sub_stable_01.refusal_code.as_deref(),
-        Some(REFUSAL_STACK_USE_FAILED)
-    );
-
-    // NC2: Candidate build with NO INT-AS-001 witness.
-    let mut nc2 = full_passing_m0_input();
-    nc2.stable_witnesses.clear();
-    let r2 = evaluate(&nc2);
-    assert_eq!(r2.exit_code, EXIT_VERIFY_FAILURE);
-    assert_eq!(
-        r2.gate_sub_stable_01.refusal_code.as_deref(),
-        Some(REFUSAL_STACK_USE_FAILED)
-    );
-
-    // NC3: Drifted feature union (`simd-intrinsics` enabled).
-    let mut nc3 = full_passing_m0_input();
-    nc3.stable_receipts[0]
-        .target_graph
-        .feature_union
-        .get_mut("asupersync")
-        .expect("asupersync")
-        .push("simd-intrinsics".into());
-    nc3.stable_receipts[0].target_graph.feature_union_digest =
-        canonical_json_digest(&nc3.stable_receipts[0].target_graph.feature_union).expect("digest");
-    let r3 = evaluate(&nc3);
-    assert_eq!(r3.exit_code, EXIT_VERIFY_FAILURE);
-    assert_eq!(
-        r3.gate_sub_stable_01.refusal_code.as_deref(),
-        Some(REFUSAL_STACK_USE_FAILED)
-    );
-
-    // NC4: Two runtime package IDs on one target (`INV-RT-1`).
-    let mut nc4 = full_passing_m0_input();
-    let second_id =
-        "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.6.9".to_owned();
-    nc4.stable_receipts[0]
-        .target_graph
-        .runtime_package_ids
-        .push(second_id.clone());
-    nc4.stable_witnesses[0].runtime_package_ids.push(second_id);
-    let r4 = evaluate(&nc4);
-    assert_eq!(r4.exit_code, EXIT_VERIFY_FAILURE);
-    assert_eq!(
-        r4.gate_sub_stable_01.refusal_code.as_deref(),
-        Some(REFUSAL_STACK_USE_FAILED)
-    );
-
-    // NC5: Abbreviated or unreachable pin on a Consume row.
-    let mut nc5 = full_passing_m0_input();
-    nc5.lock.records[0].pin.commit_or_version = FullCommitOrVersion("d6364ac".into());
-    let r5 = evaluate(&nc5);
-    assert_eq!(r5.exit_code, EXIT_VERIFY_FAILURE);
-    assert_eq!(
-        r5.gate_stack_use_01.refusal_code.as_deref(),
-        Some(REFUSAL_STACK_USE_FAILED)
-    );
-    assert_eq!(
-        r5.gate_stack_use_01.admitted_lock.records[0].admission_witness,
-        None
-    );
-
-    // NC6: Nightly fallback offered without matching INT-AS-001 witness OR with wrong profile.
-    let mut nc6 = full_passing_m0_input();
-    nc6.stable_receipts[0].status = CandidateBuildStatus::Failed {
-        reason: "stable failed".into(),
+fn each_negative_control_is_refused_for_its_own_fault() {
+    type Edit<'a> = &'a dyn Fn(&mut LiveStackAdmissionInput);
+    let refused = |says: &[&str], edit: Edit<'_>| {
+        let mut input = full_passing_m0_input();
+        edit(&mut input);
+        // A changed witness gets its own receipt id again, or the id alone would give it away.
+        let fallback = &mut input.nightly_fallback_witnesses;
+        for witness in input.stable_witnesses.iter_mut().chain(fallback) {
+            witness.receipt_id = witness.own_receipt_id().expect("receipt id");
+        }
+        let report = evaluate(&input);
+        assert_eq!(report.exit_code, EXIT_VERIFY_FAILURE, "{says:?}");
+        let (stable, rows) = (report.gate_sub_stable_01, report.gate_stack_use_01);
+        let (code, found) = if stable.exit_code == EXIT_OK {
+            (rows.refusal_code, rows.violations)
+        } else {
+            (stable.refusal_code, stable.violations)
+        };
+        assert_eq!(code.as_deref(), Some(REFUSAL_STACK_USE_FAILED), "{says:?}");
+        let named = |(v, says): (&StackViolation, &&str)| v.detail.contains(says);
+        assert!(
+            found.len() == says.len() && found.iter().zip(says).all(named),
+            "{says:?}: {found:?}"
+        );
     };
-    let (n_mac, _) = sample_receipt_and_witness(
-        "aarch64-apple-darwin",
-        FALLBACK_NIGHTLY_CHANNEL,
-        "mminiold",
-        CandidateBuildStatus::Succeeded,
-    );
-    let (mut n_lin, nw_lin) = sample_receipt_and_witness(
-        "x86_64-unknown-linux-gnu",
-        FALLBACK_NIGHTLY_CHANNEL,
-        "ts1",
-        CandidateBuildStatus::Succeeded,
-    );
-    n_lin.profile = "full-runtime (default-features=true)".into();
-    nc6.nightly_fallback_receipts = vec![n_mac, n_lin];
-    nc6.nightly_fallback_witnesses = vec![nw_lin]; // missing mac witness AND wrong linux profile
-    let r6 = evaluate(&nc6);
-    assert_eq!(r6.exit_code, EXIT_VERIFY_FAILURE);
-    assert_eq!(
-        r6.gate_sub_stable_01.refusal_code.as_deref(),
-        Some(REFUSAL_STACK_USE_FAILED)
-    );
 
-    // NC7: Unregistered runner host (`G-SUB-1`).
-    let mut nc7 = full_passing_m0_input();
-    nc7.stable_receipts[0].runner.host = "unregistered-laptop".into();
-    nc7.stable_witnesses[0].runner.host = "unregistered-laptop".into();
-    let r7 = evaluate(&nc7);
-    assert_eq!(r7.exit_code, EXIT_VERIFY_FAILURE);
-    assert_eq!(
-        r7.gate_sub_stable_01.refusal_code.as_deref(),
-        Some(REFUSAL_STACK_USE_FAILED)
-    );
+    // A witness of another graph or lock, and none at all.
+    refused(&["witness graph digest"], &|input| {
+        input.stable_witnesses[0].graph = Digest::of_bytes(b"another graph");
+    });
+    refused(&["witness lock digest"], &|input| {
+        input.stable_witnesses[0].lock_digest = Digest::of_bytes(b"another Cargo.lock");
+    });
+    let unseen = "without matching INT-AS-001 RuntimeWitness";
+    refused(&[unseen, unseen], &|input| input.stable_witnesses.clear());
+
+    // A drifted feature union, and a second runtime package on one target (INV-RT-1).
+    for feature in ["simd-intrinsics", "default"] {
+        let says = format!("asupersync feature `{feature}`");
+        refused(&[says.as_str()], &|input| {
+            let graph = &mut input.stable_receipts[0].target_graph;
+            let features = graph.feature_union.get_mut("asupersync");
+            features.expect("asupersync").push(feature.into());
+            graph.feature_union_digest =
+                canonical_json_digest(&graph.feature_union).expect("digest");
+        });
+    }
+    refused(&["resolved 2 runtime package IDs"], &|input| {
+        let second = "registry+https://github.com/rust-lang/crates.io-index#asupersync@0.6.9";
+        let graph = &mut input.stable_receipts[0].target_graph;
+        graph.runtime_package_ids.push(second.into());
+        let witness = &mut input.stable_witnesses[0];
+        witness.runtime_package_ids.push(second.into());
+    });
+
+    // An abbreviated pin and an unreachable one (INV-SUB-4).
+    refused(&["abbreviated or unpinned"], &|input| {
+        let pin = &mut input.lock.records[0].pin;
+        pin.commit_or_version = FullCommitOrVersion("d6364ac".into());
+    });
+    refused(&["resolves through neither"], &|input| {
+        let pin = &mut input.lock.records[0].pin;
+        pin.evidence_status = EvidenceStatus::NotReproducedHere {
+            why: "unreachable".into(),
+        };
+        pin.archive_bundle = None;
+    });
+
+    // A runner that nobody registered (G-SUB-1).
+    let laptop = ["candidate runner host", "witness runner host"];
+    refused(&laptop, &|input| {
+        input.stable_receipts[0].runner.host = "unregistered-laptop".into();
+        input.stable_witnesses[0].runner.host = "unregistered-laptop".into();
+    });
+
+    // The nightly fallback after a failed stable build (ADJ-P-2): both targets, the one nightly, the same profile and
+    // a witness for each. The stable failure stays on record.
+    let fallback = |fault: &str, edit: Edit<'_>| {
+        refused(&["build failed", fault], &|input| {
+            input.stable_receipts[0].status = CandidateBuildStatus::Failed {
+                reason: "stable failed".into(),
+            };
+            for (target, host) in [
+                ("aarch64-apple-darwin", "mminiold"),
+                ("x86_64-unknown-linux-gnu", "ts1"),
+            ] {
+                let built = CandidateBuildStatus::Succeeded;
+                let (receipt, witness) =
+                    sample_receipt_and_witness(target, FALLBACK_NIGHTLY_CHANNEL, host, built);
+                input.nightly_fallback_receipts.push(receipt);
+                input.nightly_fallback_witnesses.push(witness);
+            }
+            edit(input);
+        });
+    };
+    fallback(unseen, &|input| {
+        input.nightly_fallback_witnesses.remove(0);
+    });
+    fallback("candidate profile `full-runtime", &|input| {
+        input.nightly_fallback_receipts[1].profile = "full-runtime (default-features=true)".into();
+    });
+    fallback("missing native build receipt", &|input| {
+        input.nightly_fallback_receipts.remove(1);
+    });
+    fallback("fallback toolchain channel", &|input| {
+        input.nightly_fallback_receipts[1].toolchain.channel = "nightly-2026-08-30".into();
+    });
+}
+
+/// §35.4: one changed field of one row reopens this row and no other, for every row of the lock and every field that the
+/// section names. The lock holds no measured graph yet, so each row gets one here.
+#[test]
+fn one_changed_field_reopens_exactly_its_row() {
+    type Edit = fn(&mut StackUseRecord);
+    fn other() -> Digest {
+        Digest::of_bytes(b"another one")
+    }
+    let edits: [(&str, Edit); 9] = [
+        ("source", |row| row.source_digest = other()),
+        ("release", |row| row.pin.commit_or_version.0.push('9')),
+        ("evidence", |row| {
+            row.pin.evidence_status = EvidenceStatus::CheckedAtPinnedSource {
+                pin: CommitId("f".repeat(40)),
+                archive: None,
+            };
+        }),
+        ("licence", |row| row.licence_digest = other()),
+        ("protocol", |row| row.use_scope.0.push_str(" [changed]")),
+        ("graph", |row| row.targets[0].graph_digest = other()),
+        ("feature", |row| {
+            row.targets[0].feature_union_digest = other();
+        }),
+        ("build", |row| row.targets[0].toolchain.digest = other()),
+        ("target", |row| {
+            row.targets[0].target = TargetTriple("x86_64-unknown-linux-gnu".into());
+        }),
+    ];
+    let mut base = load_real_m0_lock();
+    let built = CandidateBuildStatus::Succeeded;
+    let (receipt, _) =
+        sample_receipt_and_witness("aarch64-apple-darwin", "stable", "mminiold", built);
+    for row in &mut base.records {
+        row.targets = vec![receipt.target_graph.clone()];
+    }
+    assert!(reopened_rows_on_lock_change(&base, &base).is_empty());
+    for index in 0..base.records.len() {
+        for (field, edit) in &edits {
+            let mut changed = base.clone();
+            edit(&mut changed.records[index]);
+            let reopened = reopened_rows_on_lock_change(&base, &changed);
+            assert_eq!(reopened, [index], "{field} of row {index}");
+        }
+    }
 }
 
 proptest! {
@@ -679,38 +728,6 @@ proptest! {
             _ => record.closure = ClosureId::Mcp,
         }
         prop_assert_eq!(admitted(&evaluate(&inp)), rows);
-    }
-
-    /// Property (b): Any single-field change of source, pin, licence, use_scope, or target on
-    /// one M0 lock row reopens EXACTLY that row and NO others (§35.4).
-    #[test]
-    fn prop_single_field_mutation_reopens_exact_row_only(
-        row_seed in any::<usize>(),
-        field_which in 0u8..5,
-    ) {
-        let base = load_real_m0_lock();
-        let idx = row_seed % base.records.len();
-        let mut mutated = base.clone();
-        match field_which {
-            0 => mutated.records[idx].source_digest = Digest::of_domain_bytes("mut.src", &[idx as u8]),
-            1 => mutated.records[idx].licence_digest = Digest::of_domain_bytes("mut.lic", &[idx as u8]),
-            2 => mutated.records[idx].use_scope.0.push_str(" [mutated]"),
-            3 => mutated.records[idx].pin.evidence_status = EvidenceStatus::CheckedAtPinnedSource {
-                pin: CommitId("ffffffffffffffffffffffffffffffffffffffff".into()),
-                archive: None,
-            },
-            _ => {
-                let (rec, _) = sample_receipt_and_witness(
-                    "x86_64-unknown-linux-gnu",
-                    "stable",
-                    "ts1",
-                    CandidateBuildStatus::Succeeded,
-                );
-                mutated.records[idx].targets.push(rec.target_graph);
-            }
-        }
-        let reopened = reopened_rows_on_lock_change(&base, &mutated);
-        prop_assert_eq!(reopened, vec![idx]);
     }
 }
 
