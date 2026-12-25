@@ -49,6 +49,13 @@ const GROSS_FOLD_DOMAIN_TAG: &[u8] = b"fquarry.fa-bridge.gross-fold.v1\0";
 const CLOSE_CELL_DOMAIN_TAG: &[u8] = b"fquarry.fa-bridge.close-cell.v1\0";
 const AUDIT_FREEZE_DOMAIN_TAG: &[u8] = b"fquarry.fa-bridge.audit-freeze.v1\0";
 
+/// Memory guard for encoding one fold or one frozen audit sample. It holds the largest outbox
+/// that `fquarry-ledger::economic_outbox` admits: 4,096 events, 32,768 legs and 16 MiB.
+/// `max_keys` counts the whole document. A folded leg has 29 keys, its manifest row 6 and the
+/// rest of the fold 84: 32,768 × 29 + 4,096 × 6 + 84 = 974,932 keys, below 2^20.
+const ENCODING_BUDGET: DecodeBudget =
+    DecodeBudget::new(32 * 1024 * 1024, 32 * 1024 * 1024, 32, 1 << 20);
+
 /// Registered `CloseDisposition` variant roster for `BD-042.01` / `GATE-FA-01` M1 stage (§25.4).
 pub const CLOSE_DISPOSITION_STAGE_ROSTER: &[&str] = &[
     "NotClosedSimFold",
@@ -134,6 +141,9 @@ impl FoldError {
         match self {
             Self::Event(e) => e.exit_code(),
             Self::Money(e) => e.exit_code(),
+            Self::DuplicateEffectKey(_)
+            | Self::DuplicateEventId(_)
+            | Self::DuplicateSupersession(_) => 3,
             _ => 8,
         }
     }
@@ -686,11 +696,7 @@ impl FrozenAuditSample {
 }
 
 fn jcs_blake3<T: Serialize>(domain_tag: &[u8], value: &T) -> Result<WireDigest, FoldError> {
-    let bytes = to_jcs_bytes(
-        value,
-        DecodeBudget::new(4 * 1024 * 1024, 4 * 1024 * 1024, 32, 8192),
-    )
-    .map_err(|e| FoldError::Wire(e.to_string()))?;
+    let bytes = to_jcs_bytes(value, ENCODING_BUDGET).map_err(|e| FoldError::Wire(e.to_string()))?;
     let mut hasher = blake3::Hasher::new();
     hasher.update(domain_tag);
     hasher.update(&bytes);

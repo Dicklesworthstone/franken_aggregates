@@ -362,7 +362,11 @@ correction cannot leave the previous amount silently active.
 Before publication, the runtime folds the complete prospective outbox under the actual cell
 fence and validates the bounded response projection. Per-leg posting overflow, aggregate
 overflow, incompatible bases and fold-encoding limits therefore fail before any resource,
-occurrence or head is committed. The final cancellation checkpoint still precedes publication.
+occurrence or head is committed. The fold encodes every outbox that the ledger admits (4,096
+events, 32,768 legs, 16 MiB). Exact residuals add up per leg family, so amounts over many
+unrelated denominators can exceed the exact ratio and refuse with 104/3; nothing is rounded to
+make them fit. A repeated effect key or event id, or a second correction of one event, refuses
+with 502/3. The final cancellation checkpoint still precedes publication.
 A lost acknowledgement remains 310/9 and resolves through the original occurrence.
 
 Intake, status, recovery, cell overview and stored-ledger reads return `economic_projection`

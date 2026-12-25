@@ -253,6 +253,53 @@ fn lost_acknowledgement_and_alias_preserve_one_committed_economic_projection() {
     );
 }
 
+/// The cell folds its whole outbox before every publication. Five deliveries of 32 sales
+/// pass the 126 two-leg events at which an 8,192-key encoding limit refused all later ones.
+#[test]
+fn a_company_cell_keeps_recording_past_one_planned_book_month() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("scenario");
+    let scope = economic_scope();
+    let mut scenario = scenario_example();
+    scenario["economic_scope"] = json!(scope);
+    let reserve = provision(&root, scenario);
+    execute(&root, &reserve).unwrap();
+    for delivery in 1..=5_i128 {
+        let id = format!("delivery-{delivery}");
+        let mut request = transition(
+            &reserve,
+            &id,
+            &id,
+            Some("reserve-1"),
+            "Fulfilled",
+            json!({"Fulfil":{"amounts":amounts("1","0","0")}}),
+        );
+        let sale = classified_amount(&scope, 2500).remove(0);
+        request.economics = (0..32)
+            .map(|load| EconomicDraft {
+                purpose: format!("sale-{load:02}"),
+                ..sale.clone()
+            })
+            .collect();
+        let recorded = execute(&root, &request).unwrap();
+        let projection = &recorded.data["economic_projection"];
+        assert_eq!(
+            projection["recorded_event_count"],
+            (32 * delivery).to_string()
+        );
+        assert_eq!(
+            projection["gross_debits_cents"],
+            (32 * 2500 * delivery).to_string()
+        );
+        assert_eq!(projection["balanced"], true);
+    }
+    let read = overview(&root).unwrap();
+    assert_eq!(
+        read.data["economic_projection"]["recorded_event_count"],
+        "160"
+    );
+}
+
 /// Reconstitute the two recorded publication endpoints from an actual admitted
 /// frame. Ledger unit tests inject faults at these boundaries; this fixture
 /// checks the normal runtime recovery route, not a power-loss experiment.

@@ -247,6 +247,23 @@ const SHARED: &[(&str, &str)] = &[
         "FreightRole",
         "crates/fquarry-core/src/contract/economic.rs",
     ),
+    (
+        "EconomicEvent",
+        "crates/fquarry-core/src/contract/economic.rs",
+    ),
+    (
+        "EconomicEventRef",
+        "crates/fquarry-core/src/contract/economic.rs",
+    ),
+    ("CloseCell", "crates/fquarry-runtime/src/fa_bridge/fold.rs"),
+    (
+        "CloseDisposition",
+        "crates/fquarry-runtime/src/fa_bridge/fold.rs",
+    ),
+    (
+        "SeveranceTrigger",
+        "crates/fquarry-runtime/src/fa_bridge/fold.rs",
+    ),
 ];
 
 /// The macros that declare reference newtypes from a list of names.
@@ -294,6 +311,18 @@ const KNOWN_MIRRORS: &[(&str, &str)] = &[
     (
         "NumericalProofStatus",
         "crates/fquarry-verify/src/known_answers/twin.rs",
+    ),
+    (
+        "CloseCell",
+        "crates/fquarry-verify/src/known_answers/fa_pin.rs",
+    ),
+    (
+        "CloseDisposition",
+        "crates/fquarry-verify/src/known_answers/fa_pin.rs",
+    ),
+    (
+        "SeveranceTrigger",
+        "crates/fquarry-verify/src/known_answers/acct.rs",
     ),
 ];
 
