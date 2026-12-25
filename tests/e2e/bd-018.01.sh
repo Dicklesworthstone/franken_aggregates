@@ -251,8 +251,18 @@ if [[ "${MODE}" == "live" ]]; then
     run_logged_step "roster-freeze" 0 "NONE" "${ACTIVE_ROSTER_DIGEST}" "" "" "Reality" "${EXEC_MODE}" \
         "${MIRROR_BIN}" roster-freeze --manifest "${ACTIVE_ROSTER}" --out "${WORK_DIR}/freeze.json"
 
-    # Iterate every source_id in the frozen Week-1 roster: terms then capture.
+    # Iterate every source_id in the frozen Week-1 roster: terms then capture. The list is complete
+    # before the first fetch: a roster that python cannot read stops here and never reaches the audit.
     # Use non-whitespace '|' delimiter + NONE sentinels so bash read never collapses empty fields.
+    python3 - "${ACTIVE_ROSTER}" >"${WORK_DIR}/live_rows.txt" <<'PYEOF' || exit 8
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    data = tomllib.load(f)
+for s in data["sources"]:
+    lane = s.get("snapshot_lane") or "NONE"
+    url = s.get("canonical_url") or "NONE"
+    print(f"{s['source_id']}|{lane}|{url}")
+PYEOF
     while IFS='|' read -r sid lane url; do
         [[ "${url}" == "NONE" ]] && url=""
         run_logged_step "terms:${sid}" -1 "NONE" "${ACTIVE_ROSTER_DIGEST}" "${sid}" "" "Reality" "${EXEC_MODE}" \
@@ -268,16 +278,7 @@ if [[ "${MODE}" == "live" ]]; then
                 "${MIRROR_BIN}" fetch --manifest "${ACTIVE_ROSTER}" --source "${sid}" \
                 --mirror-dir "${MIRROR_DIR}" --config "${ACTIVE_CONFIG}" --require-preexisting-terms
         fi
-    done < <(python3 - "${ACTIVE_ROSTER}" <<'PYEOF'
-import sys, tomllib
-with open(sys.argv[1], "rb") as f:
-    data = tomllib.load(f)
-for s in data["sources"]:
-    lane = s.get("snapshot_lane") or "NONE"
-    url = s.get("canonical_url") or "NONE"
-    print(f"{s['source_id']}|{lane}|{url}")
-PYEOF
-)
+    done < "${WORK_DIR}/live_rows.txt"
 
     run_logged_step "audit" 0 "NONE" "${ACTIVE_ROSTER_DIGEST}" "" "" "Reality" "${EXEC_MODE}" \
         "${MIRROR_BIN}" audit --manifest "${ACTIVE_ROSTER}" --mirror-dir "${MIRROR_DIR}" \
