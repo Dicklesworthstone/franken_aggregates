@@ -241,3 +241,24 @@ pub fn unit_example() -> Value {
         }
     })
 }
+
+/// A complete time query: a record valid from 10 to 20, observed at 11 and first available at 12, asked of a cut for
+/// the instant 15 as known at 16. The digests are placeholders, not those of a journal.
+pub fn time_example() -> Value {
+    let (head, sources) = ("1".repeat(64), "2".repeat(64));
+    json!({
+        "schema": "fquarry.time-query.v1", "synthetic": true,
+        "cut": {
+            "world": {"Sim":["example-run","example-world"]},
+            "valid_at":"15", "known_at":{"Witnessed":{"at":"16","witness":"example-witness"}},
+            "recorded_head":head, "calendar":"example-calendar", "source_cut":sources,
+            "completeness":{"Verified":{"witness":"example-coverage"}}
+        },
+        "stamp": {
+            "valid":{"start":"10","end":"20"}, "observed_at":"11",
+            "first_available":{"Witnessed":{"at":"12","witness":"example-witness"}},
+            "recorded_at":{"sequence":"0","frame":head}
+        },
+        "membership": [{"sequence":"0","frame":head}]
+    })
+}

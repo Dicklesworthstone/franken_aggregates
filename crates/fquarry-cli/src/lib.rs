@@ -334,6 +334,7 @@ fn execute(
                 "fquarry.claim-query.v1",table_claims::TABLE_QUERY_SCHEMA,
                 "fquarry.ledger-query.v1","fquarry.intake.v1"],
             "unit_example":catalog::unit_example(),
+            "time_example":catalog::time_example(),
             "synthetic_intake":runtime_commands::input_contracts(),
             "claim_decision":{
                 "optional_field":"decision",

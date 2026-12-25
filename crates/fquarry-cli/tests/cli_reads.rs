@@ -224,6 +224,25 @@ fn exact_unit_conversion_preserves_the_hand_derived_wet_dry_balance() {
     assert!(data["stock_effect"].is_null());
 }
 
+/// The documented record was first available at 12: a cut known at 16 includes it, and one known at 11 does not.
+#[test]
+fn the_documented_time_query_counts_a_record_only_once_it_was_available() {
+    let schemas = invoke(&["robot-docs", "schemas"]).data.unwrap();
+    let mut query = schemas["time_example"].clone();
+    let envelope = from_input(&["time", "cut"], &query);
+    assert_eq!(envelope.exit.as_u8(), 0, "{envelope:?}");
+    assert!(envelope.synthetic);
+    assert_eq!(envelope.data.unwrap()["eligibility"], "Included");
+
+    query["cut"]["known_at"]["Witnessed"]["at"] = json!("11");
+    let envelope = from_input(&["time", "cut"], &query);
+    assert_eq!(envelope.exit.as_u8(), 0, "{envelope:?}");
+    assert_eq!(
+        envelope.data.unwrap()["eligibility"],
+        json!({"Excluded":"NotYetAvailable"})
+    );
+}
+
 #[test]
 fn unqualified_or_out_of_scope_moisture_is_refused() {
     let mut expired = fquarry_cli::catalog::unit_example();

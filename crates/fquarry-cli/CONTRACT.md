@@ -401,9 +401,9 @@ versions, numeric negative zero or malformed exact values. Exact integers and ti
 canonical decimal strings. Ratios have the reduced form `{"num":"1","den":"25"}`, with a
 positive denominator.
 
-`fquarry robot-docs schemas --json` describes the input families and includes a complete
-`data.unit_example` payload. `data.exit_table` gives the meaning of each exit code and what the caller does
-then, in the words of plan §12.4.
+`fquarry robot-docs schemas --json` describes the input families. `data.unit_example`, `data.time_example` and
+`data.claim_decision.evidence_example` are complete inputs of `unit explain`, `time cut` and `claim show`.
+`data.exit_table` gives the meaning of each exit code and what the caller does then, in the words of plan §12.4.
 
 ### Unit input: fquarry.unit-query.v1
 
