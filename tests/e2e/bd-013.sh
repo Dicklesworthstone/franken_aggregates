@@ -157,7 +157,7 @@ if [[ "$TWO_USER_MODE" == "true" ]] && ! sudo -n -u "$VERIFIER_OS_USER" test -x 
 fi
 
 ROSTER_FILE="${REPO_ROOT}/crates/fquarry-verify/tests/fixtures/bd013_roster.json"
-"$XTASK_BIN_PATH" e2e-log begin --log "$STEP_LOG" --roster "$ROSTER_FILE" --run-id "$RUN_ID" >/dev/null
+"$XTASK_BIN_PATH" e2e-log begin --log "$STEP_LOG" --roster "$ROSTER_FILE" --run-id "$RUN_ID" >/dev/null || exit 8
 
 # field FILE KEY...: the value at that path of a JSON file.
 field() {

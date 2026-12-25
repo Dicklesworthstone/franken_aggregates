@@ -36,7 +36,7 @@ OUT="${BD01905_OUT_DIR:-$REPO_ROOT/out/bd-019.05/$RUN_ID}"
 LOG="$OUT/steps.jsonl"
 [[ ! -e "$OUT" ]] || { echo "bd-019.05: output directory exists: $OUT" >&2; exit 5; }
 mkdir -p "$OUT" || exit 5
-"$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG" >"$OUT/begin.json"
+"$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG" >"$OUT/begin.json" || exit 8
 
 FOUND=/data/ingest_worker/workbook/repeated_tables
 FIXTURES="$REPO_ROOT/ingest/crates/fquarry-ingest/tests/fixtures"
