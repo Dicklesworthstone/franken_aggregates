@@ -23,6 +23,7 @@
 # signed bundle that `verify-bundle` checks.
 # Exit 0: every step matched. 8: a step differed. 5: it could not start.
 set -euo pipefail
+umask 022 # Ubuntu's is 002, and the verifier refuses a case program, key folder or trust root that a group may write
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 MODE="${1:-}"
 case "$MODE:$#" in
@@ -98,6 +99,7 @@ if [[ "$MODE" == here ]]; then
   MAIN="$(folder Cargo.toml)" INGEST="$(folder ingest/Cargo.toml)" LAB=release/examples/intake_schedules
   export XTASK_BIN="$MAIN/debug/xtask" FQUARRY_BIN="$MAIN/debug/fquarry" FQUARRY_VERIFY_BIN="$MAIN/debug/fquarry-verify"
   export FQUARRY_SEALER_BIN="$MAIN/debug/fquarry-sealer" FQUARRY_INGEST_BIN="$INGEST/debug/fquarry-ingest"
+  chmod go-w "$MAIN/debug/examples/fcst_case" # cargo keeps a program that it built under another umask
   # The stores need a file system with real locks. A worker's own TMPDIR may be on a network share.
   mkdir "$OUT/tmp" && export TMPDIR="$OUT/tmp"
   FAILED=()
