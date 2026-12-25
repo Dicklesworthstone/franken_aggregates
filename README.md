@@ -264,6 +264,33 @@ publisher withholds (`W`) stays withheld: no output gives the difference that wo
 This needs the version of Poppler's `pdftotext` that `registries/dialects.toml` pins by SHA-256. Another version
 is refused before it reads a page.
 
+### Check the forecasts we made in advance
+
+Fourteen forecasts were committed in December 2026, before the figures they are about exist: U.S. and Texas tonnage
+of crushed stone and of sand and gravel (USGS), the producer price index for construction aggregates (BLS), Vulcan
+Materials' shipments, and the hours that operators' employees work at U.S. crushed-stone mines (MSHA). Each one is a
+full distribution beside a simple rule, such as "same as last year". Our witness service, under its own account,
+signed each commitment, and a Bitcoin timestamp proves the latest time by which it existed. The files are in
+`registries/day1_tape`.
+
+The audit writes its journal into the folder it reads, so work on a copy:
+
+~~~bash
+cp -R registries/day1_tape day1-check
+fquarry forecast due --tape-dir day1-check --json
+fquarry forecast audit --tape-dir day1-check --witness-config registries/witness_trust.json --show-vintages --json
+fquarry forecast show --tape-dir day1-check --opportunity rl-agg-02.stone.us.2026q4 --json
+~~~
+
+`due` lists the fourteen questions. `audit` recomputes every fingerprint, signature and timestamp offline, and
+refuses the whole tape if one byte of a forecast has changed. `show` then prints one forecast. The one above says
+379 million metric tons of U.S. crushed stone for the fourth quarter of 2026, with an 80 % range from 370 to 399
+million; the simple rule says 375 million.
+
+No outcome is published yet, so every forecast is still open and nothing here says how good they are. When the
+figures come out, `fquarry forecast resolve` scores each forecast and its simple rule against the first published
+one, and `fquarry forecast score` adds the results up.
+
 ## Why aggregates
 
 Crushed stone and construction sand and gravel are the largest mined commodities in the U.S. by tonnage. They are
