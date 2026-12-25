@@ -287,9 +287,11 @@ refuses the whole tape if one byte of a forecast has changed. `show` then prints
 379 million metric tons of U.S. crushed stone for the fourth quarter of 2026, with an 80 % range from 370 to 399
 million; the simple rule says 375 million.
 
-No outcome is published yet, so every forecast is still open and nothing here says how good they are. When the
-figures come out, `fquarry forecast resolve` scores each forecast and its simple rule against the first published
-one, and `fquarry forecast score` adds the results up.
+No outcome is published yet, so every forecast is still open and nothing here says how good they are. Once a figure
+is out, `fquarry forecast resolve` scores the forecast and its simple rule against the first published value, and
+`fquarry forecast score` adds the results up. `resolve` asks for our witness's signed proof that the value is the
+first one published. The tool that makes this proof handles the four price-index forecasts, the first of them due in
+January 2027; it does not yet handle the other ten.
 
 ## Why aggregates
 
