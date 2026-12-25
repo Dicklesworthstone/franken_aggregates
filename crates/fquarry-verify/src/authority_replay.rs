@@ -11,6 +11,7 @@ use fquarry_wire::WireDigest;
 use fquarry_wire::canonical::{from_strict_json, to_jcs_bytes};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::gates::trust_root::TrustRoot;
 use crate::journal_replay::{
@@ -218,6 +219,10 @@ struct AuthorizedCommand {
     charter: Charter,
     path: Vec<Mandate>,
     actor: Actor,
+    /// Opaque here: the shared resource traversal has already bounded the list and
+    /// its place, and no checker in this crate reads what a posting says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    economics: Vec<Value>,
 }
 
 impl Terms {

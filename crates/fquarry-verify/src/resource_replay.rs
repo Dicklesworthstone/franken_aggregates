@@ -26,6 +26,8 @@ const REQUEST_SCHEMA: &str = "fquarry.reservation-request.v1";
 const AUTHORIZED_SCHEMA: &str = "fquarry.authorized-reservation.v1";
 const MAX_RESOURCES: usize = 64;
 const MAX_RECORDS: usize = 4096;
+/// Recognitions one delivery or ticket correction may carry.
+const MAX_POSTINGS: usize = 32;
 
 /// Exact mirror of the producer's configuration digest preimage. The caller pins
 /// the domain-separated digest independently; a file cannot authenticate itself.
@@ -268,8 +270,10 @@ pub(crate) struct Command {
     pub(crate) operation: Operation,
 }
 
-/// Authority fields remain bounded opaque canonical evidence. Their existence
-/// does not authenticate grants or holds; this checker only projects resources.
+/// Authority fields and postings remain bounded opaque canonical evidence. Their
+/// existence does not authenticate grants or holds and does not show that a posting
+/// balances; this checker only projects resources. An absent `economics` member and
+/// an empty list are different bytes, and only the absent one is the producer's.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AuthorizedCommand {
@@ -278,6 +282,8 @@ struct AuthorizedCommand {
     charter: Value,
     path: Vec<Value>,
     actor: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    economics: Vec<Value>,
 }
 
 fn decode_command(raw: &[u8]) -> Result<(Command, ResourceJournalKind), JournalReplayError> {
@@ -291,6 +297,13 @@ fn decode_command(raw: &[u8]) -> Result<(Command, ResourceJournalKind), JournalR
                 || command.path.is_empty()
                 || command.path.len() > 32
                 || command.path.iter().any(|grant| !grant.is_object())
+                || command.economics.len() > MAX_POSTINGS
+                || command.economics.iter().any(|posting| !posting.is_object())
+                || !(command.economics.is_empty()
+                    || matches!(
+                        command.resource.operation,
+                        Operation::Fulfil { .. } | Operation::Correct { .. }
+                    ))
             {
                 return Err(JournalReplayError::Wire);
             }

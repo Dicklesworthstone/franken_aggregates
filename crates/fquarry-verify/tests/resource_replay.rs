@@ -994,6 +994,73 @@ fn authority_history_reconstructs_each_lifecycle_prefix_without_recharging_ticke
     assert_eq!(report.resources().tickets(), 2);
 }
 
+/// One balanced synthetic sale in the producer's recorded wire shape.
+fn posting(purpose: &str, cents: &str) -> Value {
+    let leg = |id: &str, side: &str| {
+        json!({"leg_id":id,"account":id,"side":side,"kind":"Product","lot":null,"carrier":null,
+            "freight_role":null,"freight_leg_class":null,
+            "amount":{"Exact":{"amount":{"num":cents,"den":"1"},"basis":{"currency":"USD"}}}})
+    };
+    json!({"purpose":purpose,"policy":"synthetic-policy",
+        "legs":[leg("receivable", "Debit"), leg("revenue", "Credit")]})
+}
+
+#[test]
+fn postings_on_deliveries_and_corrections_change_no_balance_and_no_exposure() {
+    let config = configuration();
+    let plain = authority_lifecycle(&configuration_pin(&config));
+    let mut posted = plain.clone();
+    // Two deliveries and the correction of the second one; not the reservation, not the release.
+    for (index, cents) in [(1, "2500"), (2, "5000"), (3, "4375")] {
+        posted[index].semantics["economics"] = json!([posting("product-recognition", cents)]);
+    }
+    for end in 1..=posted.len() {
+        let with = Fixture::new(&config, &posted[..end]).verify_authority();
+        let with = with.unwrap();
+        let without = Fixture::new(&config, &plain[..end])
+            .verify_authority()
+            .unwrap();
+        assert_eq!(with.accounts(), without.accounts());
+        assert_eq!(with.resources().balances(), without.resources().balances());
+    }
+    let report = Fixture::new(&config, &posted).verify().unwrap();
+    assert_eq!(balances(&report, "stock"), (45, 0, 45));
+    assert_eq!(report.tickets(), 2);
+
+    // The request roster freezes the posting with the rest of the request.
+    let mut altered = Fixture::new(&config, &posted);
+    let mut other = posted.clone();
+    other[1].semantics["economics"] = json!([posting("product-recognition", "2501")]);
+    altered.bundle = Fixture::new(&config, &other).bundle;
+    assert_eq!(altered.verify().unwrap_err().code(), "FQUARRY-REF-233");
+
+    let limit: Vec<Value> = (0..32)
+        .map(|n| posting(&format!("purpose:{n:02}"), "1"))
+        .collect();
+    let mut full = posted.clone();
+    full[1].semantics["economics"] = json!(limit);
+    Fixture::new(&config, &full).verify_authority().unwrap();
+
+    let mut excessive = limit;
+    excessive.push(posting("purpose:32", "1"));
+    for (index, economics) in [
+        (0, json!([posting("product-recognition", "2500")])),
+        (4, json!([posting("product-recognition", "2500")])),
+        (1, json!([])),
+        (1, json!(["2500"])),
+        (1, json!({"purpose":"product-recognition"})),
+        (1, json!(null)),
+        (1, json!(excessive)),
+    ] {
+        let mut wrong = posted.clone();
+        wrong[index].semantics["economics"] = economics;
+        Fixture::new(&config, &wrong).assert_resource_refusal("FQUARRY-REF-491");
+    }
+    let mut misnamed = posted;
+    misnamed[1].semantics["postings"] = json!([]);
+    Fixture::new(&config, &misnamed).assert_resource_refusal("FQUARRY-REF-491");
+}
+
 #[test]
 fn authority_aliases_and_refusals_do_not_charge_or_refund_ancestors() {
     let config = configuration();

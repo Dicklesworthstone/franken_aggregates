@@ -255,7 +255,12 @@ and ticket identities remain retained for duplicate protection.
 
 Authorized envelopes are projected only onto their resource command. Their
 charter, bounded mandate path and actor must have the supported outer shape;
-their authority semantics and hold state are not validated. A sealed
+their authority semantics and hold state are not validated. A delivery or a ticket
+correction may also carry `economics`, one to 32 posting objects. The checker
+accepts them as part of the witnessed request and reads nothing in them: that a
+posting balances, or names the right amount, account or policy, is not checked.
+Postings on a reservation or release, an explicit empty list and an entry that is
+no object fail with FQUARRY-REF-491. A sealed
 `ResourceReplayReport` explicitly reports `verification_scope = ResourceArithmeticOnly`
 and `authority_checked = holds_checked = measured_opening_verified = false`.
 Its nested journal report retains the original witness/chronology status and
@@ -302,6 +307,8 @@ identifiers, scope/world references, intervals, complete resource-axis ceilings
 and the actor's evidence cut/configuration read are checked. Refused proposals
 need not be grant-feasible and do not create exposure accounts. Aliases retain
 their original effect and never re-admit a request against later grant state.
+Recorded postings stay unread here too: the checker does not recompute the action
+payload that binds them to the grant, and they count toward no ceiling.
 
 For successful originals, the recorded company and Sim run/world must match.
 The checker verifies the charter's named root, parent links, unique path IDs,
