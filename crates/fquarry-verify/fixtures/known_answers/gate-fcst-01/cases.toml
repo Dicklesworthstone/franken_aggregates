@@ -1,6 +1,6 @@
 # GATE-FCST-01 M0 (BD-020): a witnessed tape of three forecasts, its chronology controls (§11.4, §11.7) and the archive
-# without a first print (§38.9). The original Day-1 tape is not here: its forecasts have no time proof yet, and until
-# they have one this stage says nothing about them.
+# without a first print (§38.9). The first step of the stage, `original-tape`, needs nothing from here: it imports
+# registries/day1_tape, and its answer follows from the files of that tape.
 #
 # Derivation. No value here was read from a run of the ledger:
 # - commitments: derive_stages.py encodes the roster, the commitments and the manifest itself (RFC 8785, BLAKE3 and

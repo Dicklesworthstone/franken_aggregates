@@ -5,6 +5,9 @@
 #
 # The cases are in crates/xtask/examples/fcst_case.rs, their inputs and outcomes in gate-fcst-01/cases.toml, and their
 # answers in gate-fcst-01/stage.json. They call the registry. The gate's own steps then ask the program that people use:
+#   original   it takes over the tape that BD-048 captured on Day 1: every forecast is registered with the digest and the
+#              time bound that follow from the tape's files, no row is closed and no score exists. Without the trust file,
+#              or with one changed byte, nothing is stored
 #   tapes      the files of every case, as a forecaster, a witness and an archive would hand them over
 #   commands   `fquarry forecast register`, `resolve` and `audit` come to the outcome of every case, or refuse it at
 #              the same step for the same reason; what they refuse changes nothing
@@ -12,8 +15,8 @@
 #              GATE-FCST-03 counts its one scored row as raw information only
 #   remedies   the four refusals of §11.6, and the remedy of each run as the envelope words it
 #
-# Forecasts, releases and keys are made for this test; the Bitcoin proof is real. Whether the rows of the original
-# Day-1 tape are closed is not shown here.
+# Apart from the original tape, forecasts, releases and keys are made for this test; the Bitcoin proof is real. The rows
+# of the original tape fall due from 1 January 2027 on. How they end is not shown here.
 #
 # Needs xtask, fquarry, fquarry-verify and the xtask example fcst_case. Exit codes are battery.sh's.
 set -euo pipefail
@@ -24,7 +27,7 @@ case "${1:-}" in
     export BATTERY_RUN_ID="${BATTERY_RUN_ID:-bd-020-$(date -u +%Y%m%dT%H%M%SZ)}"
     export BATTERY_CASE_DETAILS="roster_digest=/report/roster_digest commitment_digest=/report/commitment_digest
       witness_id=/report/witness_id evidence_cut_id=/report/evidence_cut_id"
-    exec bash tests/e2e/lib/battery.sh run gate-fcst-01 fcst_case tapes,commands,records,remedies \
+    exec bash tests/e2e/lib/battery.sh run gate-fcst-01 fcst_case original,tapes,commands,records,remedies \
       bash tests/e2e/bd-020.sh
     ;;
   tapes) exec "$BATTERY_BIN_DIR/examples/fcst_case" tapes "$TREE" "$OUT/tapes" ;;
@@ -32,6 +35,7 @@ esac
 
 exec python3 -I - "$1" "$BATTERY_BIN_DIR/fquarry" "$OUT" <<'PY'
 import json, re, shutil, subprocess, sys, tomllib
+from collections import Counter
 from pathlib import Path
 
 step, program, out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
@@ -63,6 +67,40 @@ def run(words, exit_code=0, code=None, because=""):
 
 def data(*words):
     return run(words)["data"]
+
+
+def original():
+    """The registry keeps its store inside the tape's folder, so it gets a copy of the original tape."""
+    derived = json.loads((out / "cases/original-tape.answer").read_text())["found"]
+    roster = re.match("roster ([0-9a-f]{64}): ", derived)[1]
+    forecasts = re.findall(r"(\S+) ([0-9a-f]{64}) before (\d+)", derived)
+    sealed, witness = Path("registries/day1_tape"), ["--witness-config", "registries/witness_trust.json"]
+    whole, changed = (shutil.copytree(sealed, out / name) for name in ("day1-tape", "day1-tape-changed"))
+    stream = changed / "commitments" / forecasts[-1][0] / "distribution.bin"
+    first, *rest = stream.read_bytes()
+    stream.write_bytes(bytes([first ^ 1, *rest]))
+
+    register = ["register", "--opportunity", forecasts[0][0]]
+    run([*register, "--tape-dir", whole], 8, "FQUARRY-REF-308", "trust root not configured")
+    run([*register, "--tape-dir", changed, *witness], 8, "FQUARRY-REF-308", "pinned Distribution stream BLAKE3")
+    for folder in (whole, changed):
+        expect("journal_head" not in data("due", "--tape-dir", folder), folder, "a refused tape was stored")
+
+    there = ["--tape-dir", whole, *witness]
+    for opportunity, commitment, bound in forecasts:
+        entry = data("register", "--opportunity", opportunity, *there)
+        expect((entry["roster_digest"], entry["frozen_commitment_digest"], entry["witness_upper_bound_ns"],
+                entry["registration_action"]) == (roster, commitment, bound, "ImportedRegistration"), entry)
+    count = data("audit", "--show-vintages", *there)["coverage"]
+    expect(derived.endswith(f"; {count['closed_dispositions']} of {count['due_roster_rows']} due rows closed")
+           and count["is_original_capture"] is True, count)
+    lane_of = {row["opportunity"]: row["lane"] for row in json.loads((sealed / "roster.json").read_text())["rows"]}
+    lanes = Counter(lane_of[opportunity] for opportunity, _, _ in forecasts)
+    for lane, count in lanes.items():
+        score = data("score", "--lane", lane, *there)
+        expect((score["witness_verified"], score["registered_count"], score["pending_count"], score["scored_count"])
+               == (True, count, count, 0), score)
+    return {"registered": len(forecasts), "lanes": lanes}
 
 
 def words_of(receipt):
@@ -183,5 +221,5 @@ def remedies():
     return ran
 
 
-print(json.dumps({"commands": commands, "records": records, "remedies": remedies}[step]()))
+print(json.dumps({"original": original, "commands": commands, "records": records, "remedies": remedies}[step]()))
 PY

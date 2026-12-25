@@ -3,7 +3,94 @@
   "input_provenance": {
     "cases": "protocol_control",
     "time-proof": "protocol_control",
-    "forecast-lanes": "protocol_control"
+    "forecast-lanes": "protocol_control",
+    "witness-trust": "protocol_control",
+    "rl-agg-03-wpu1321-2026-12-commitment": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-distribution": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-baseline": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-as-of-inputs": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-witness": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-time-proof": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-commitment": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-distribution": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-baseline": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-as-of-inputs": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-witness": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-time-proof": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-commitment": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-distribution": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-baseline": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-as-of-inputs": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-witness": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-time-proof": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-commitment": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-distribution": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-baseline": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-as-of-inputs": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-witness": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-time-proof": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-commitment": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-distribution": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-baseline": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-witness": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-time-proof": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-commitment": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-distribution": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-baseline": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-witness": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-time-proof": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-commitment": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-distribution": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-baseline": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-witness": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-time-proof": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-commitment": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-distribution": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-baseline": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-witness": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-time-proof": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-commitment": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-distribution": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-baseline": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-witness": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-commitment": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-distribution": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-baseline": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-witness": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-commitment": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-distribution": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-baseline": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-witness": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-commitment": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-distribution": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-baseline": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-witness": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-commitment": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-distribution": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-baseline": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-witness": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-commitment": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-distribution": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-baseline": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-witness": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-time-proof": "pinned_empirical",
+    "roster": "pinned_empirical",
+    "tape-header": "pinned_empirical"
   },
   "registration": {
     "gate": "GATE-FCST-01",
@@ -11,7 +98,7 @@
     "determinism_class": "BitwisePortable",
     "operating_characteristic": {
       "Deterministic": {
-        "expected_roster": "c34693ee5acc63e7ee0a8786cfa21f2002beaa8d0aabcde6b37c8ea8ce7cb01d",
+        "expected_roster": "4cb1e644ce8f6fa6663a8a8e83063eb5eed3b44fa607bbd7b259f297f9c2e370",
         "mutated_controls": "74eb128118ec4035958909e6ef077195bba2895892294d21ab2031aed7130d4f"
       }
     },
@@ -19,6 +106,13 @@
       "schema": "fquarry.step_roster.v1",
       "roster_id": "bd-020.verify-bundle.v2",
       "steps": [
+        {
+          "step": "original-tape",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
         {
           "step": "provisioned-tape",
           "world": "Replay",
@@ -191,6 +285,12 @@
     },
     "expected_steps": [
       {
+        "step": "original-tape",
+        "expected_cut": "cut.m0.gate_fcst_01.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
         "step": "provisioned-tape",
         "expected_cut": "cut.m0.gate_fcst_01.v1",
         "expected_world": "Replay",
@@ -335,7 +435,7 @@
         "expected_exit_code": 0
       }
     ],
-    "terminal_position": "24",
+    "terminal_position": "25",
     "comparison_rule": {
       "kind": "exact_digest"
     },
@@ -359,6 +459,10 @@
       "kind": "external_binary"
     },
     "expected_outputs": [
+      {
+        "name": "original-tape",
+        "digest": "4c7e716b17a5022d0238c0ef86522a83fff49126fc638f19d654d1907c8f875c"
+      },
       {
         "name": "provisioned-tape",
         "digest": "31a2fb1b1cb44b73d6e7da5b0ed5cca0d1ddfdaecfbc2f413409fbbdd8cab174"

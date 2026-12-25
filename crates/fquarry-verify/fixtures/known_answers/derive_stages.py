@@ -4994,6 +4994,31 @@ def log_entry(salt, commitment) -> str:
     return hashlib.sha256(b"".join(len(part).to_bytes(8, "big") + part for part in parts)).hexdigest()
 
 
+def day1_tape():
+    """The original Day-1 tape: its files by name, the digest of its roster, and for every row its name, the digest of
+    its commitment and the nanosecond before which Bitcoin carried that. A row that ended in a disposition has only its
+    name. `fcst_day1` holds these files to the rules."""
+    home = "registries/day1_tape"
+    roster = (REPO / home / "roster.json").read_bytes()
+    files, rows = {}, []
+    for name in (row["opportunity"] for row in json.loads(roster)["rows"]):
+        if (REPO / home / f"dispositions/{name}.json").exists():
+            files[f"{name.replace('.', '-')}-disposition"] = f"{home}/dispositions/{name}.json"
+            rows.append((name, None, None))
+            continue
+        own = {"commitment": f"commitments/{name}/commitment.json",
+               **{part.replace("_", "-"): f"commitments/{name}/{part}.bin"
+                  for part in ("distribution", "baseline", "as_of_inputs")},
+               "witness": f"witnesses/{name}.json", "time-proof": f"witnesses/{name}.time.json"}
+        files |= {f"{name.replace('.', '-')}-{part}": f"{home}/{path}" for part, path in own.items()}
+        digest = blake3((REPO / home / own["commitment"]).read_bytes())
+        evidence = json.loads((REPO / home / own["time-proof"]).read_bytes())
+        assert log_entry(evidence["salt"], digest) in evidence["manifest"]["entries"], name
+        assert evidence["proof"]["subject"] == hashlib.sha256(jcs(evidence["manifest"])).hexdigest(), name
+        rows.append((name, digest, bitcoin_time(evidence["proof"]) * 10**9))
+    return files | {"roster": f"{home}/roster.json", "tape-header": f"{home}/tape_header.json"}, blake3(roster), rows
+
+
 def fcst_segment(given, tape, row) -> str:
     """The segment that the commitment to a roster row names."""
     return tape.get("segment", given["commitment"]["segments"][row["lead_class"]])
@@ -5068,9 +5093,10 @@ def fcst_monitor(given) -> str:
 
 
 def fcst_01(load, _digest):
-    """GATE-FCST-01 (§11.7) on the fixture tape: P1, N1 to N7, the archive without a first print, and what else an
-    importer or a resolver could be told. Every outcome is written down in the fixture and worked out here, and the
-    commitments have to be the ones that Bitcoin carries. No second program implements these rules: no oracle."""
+    """GATE-FCST-01 (§11.7): the import of the original Day-1 tape, and on the fixture tape P1, N1 to N7, the archive
+    without a first print, and what else an importer or a resolver could be told. Every outcome is written down in the
+    fixture and worked out here, and the commitments have to be the ones that Bitcoin carries. No second program
+    implements these rules: no oracle."""
     given = load("cases")
     cut = "cut.m0.gate_fcst_01.v1"
     sources = {"time-proof": "crates/fquarry-ledger/examples/gate_fcst_01_time_proof.json",
@@ -5145,6 +5171,10 @@ def fcst_01(load, _digest):
 
     _, roster, committed = fcst_tape(given, tapes["main"])
     tape = f"roster {roster}, commitments {', '.join(committed)}, manifest {subject}, proven before {proven}"
+    files, day1_roster, day1_rows = day1_tape()
+    original = f"roster {day1_roster}: " + ", ".join(
+        f"{name} {commitment} before {bound}" if commitment else f"{name} without a forecast"
+        for name, commitment, bound in day1_rows)
     return {
         "gate": "GATE-FCST-01",
         "scope": "bd-020-gate-fcst-01-m0",
@@ -5154,8 +5184,11 @@ def fcst_01(load, _digest):
         "entrypoint": "external_binary",
         "oracles": [],
         "fixtures": ["cases"],
-        "sources": sources,
-        "steps": [external_step(cut, "provisioned-tape", tape), *map(step, given["cases"]),
+        "sources": sources | {"witness-trust": "registries/witness_trust.json"} | files,
+        "provenance": dict.fromkeys(files, "pinned_empirical"),
+        "steps": [external_step(cut, "original-tape", f"{original}; 0 of {len(day1_rows)} due rows closed",
+                                world="Reality"),
+                  external_step(cut, "provisioned-tape", tape), *map(step, given["cases"]),
                   external_step(cut, "dot-monitor", fcst_monitor(given["monitor"]))],
     }
 
@@ -5293,11 +5326,7 @@ def fcst_day1(load, _digest):
 
     shown = [case["name"] for case in cases if case["words"][1] == "check-witness" and "mentions" not in case]
     assert shown == list(rows), "every row of the roster has its own step"
-    files = {f"{name.replace('.', '-')}-{part}": path for name in rows for part, path in zip(
-        ("commitment", "distribution", "baseline", "as-of-inputs", "witness", "time-proof"),
-        (f"{home}/commitments/{name}/commitment.json", *streams(name), f"{home}/witnesses/{name}.json",
-         f"{home}/witnesses/{name}.time.json"), strict=True)}
-    files |= {"roster": f"{home}/roster.json", "tape-header": f"{home}/tape_header.json"}
+    files, _, _ = day1_tape()
     return {
         "gate": "GATE-FCST-01",
         "scope": "bd-048-gate-fcst-01-m0",

@@ -1,0 +1,535 @@
+{
+  "schema": "fquarry.stage_file.v1",
+  "input_provenance": {
+    "cases": "protocol_control",
+    "forecast-lanes": "protocol_control",
+    "witness-trust": "protocol_control",
+    "rl-agg-03-wpu1321-2026-12-commitment": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-distribution": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-baseline": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-as-of-inputs": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-witness": "pinned_empirical",
+    "rl-agg-03-wpu1321-2026-12-time-proof": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-commitment": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-distribution": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-baseline": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-as-of-inputs": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-witness": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-01-time-proof": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-commitment": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-distribution": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-baseline": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-as-of-inputs": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-witness": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-02-time-proof": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-commitment": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-distribution": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-baseline": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-as-of-inputs": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-witness": "pinned_empirical",
+    "rl-agg-03-wpu1321-2027-03-time-proof": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-commitment": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-distribution": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-baseline": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-witness": "pinned_empirical",
+    "rl-agg-02-stone-us-2026q4-time-proof": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-commitment": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-distribution": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-baseline": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-witness": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2026q4-time-proof": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-commitment": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-distribution": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-baseline": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-witness": "pinned_empirical",
+    "rl-agg-02-stone-tx-2026q4-time-proof": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-commitment": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-distribution": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-baseline": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-witness": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2026q4-time-proof": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-commitment": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-distribution": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-baseline": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-witness": "pinned_empirical",
+    "rl-agg-02-stone-us-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-commitment": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-distribution": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-baseline": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-witness": "pinned_empirical",
+    "rl-agg-02-sand-gravel-us-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-commitment": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-distribution": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-baseline": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-witness": "pinned_empirical",
+    "rl-agg-02-stone-tx-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-commitment": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-distribution": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-baseline": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-witness": "pinned_empirical",
+    "rl-agg-02-sand-gravel-tx-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-commitment": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-distribution": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-baseline": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-witness": "pinned_empirical",
+    "rl-agg-01-vmc-shipments-2027q1-time-proof": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-commitment": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-distribution": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-baseline": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-as-of-inputs": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-witness": "pinned_empirical",
+    "rl-agg-05-msha-hours-2027q1-time-proof": "pinned_empirical",
+    "roster": "pinned_empirical",
+    "tape-header": "pinned_empirical",
+    "xtask-build": "pinned_empirical"
+  },
+  "registration": {
+    "gate": "GATE-FCST-01",
+    "scope": "bd-048-gate-fcst-01-m0",
+    "determinism_class": "BitwisePortable",
+    "operating_characteristic": {
+      "Deterministic": {
+        "expected_roster": "6e51fd2847c772656393b5444ee79890537a928b1222140bc8f9f1bbe8daed80",
+        "mutated_controls": "05da1e96298c1936fe480dc71f67ae1ef6e5c667858ff7afc96131c109a26f6d"
+      }
+    },
+    "expected_roster": {
+      "schema": "fquarry.step_roster.v1",
+      "roster_id": "bd-048.verify-bundle.v1",
+      "steps": [
+        {
+          "step": "lanes",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "roster",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-03.wpu1321.2026-12",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-03.wpu1321.2027-01",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-03.wpu1321.2027-02",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-03.wpu1321.2027-03",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-02.stone.us.2026q4",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-02.sand-gravel.us.2026q4",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-02.stone.tx.2026q4",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-02.sand-gravel.tx.2026q4",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-02.stone.us.2027q1",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-02.sand-gravel.us.2027q1",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-02.stone.tx.2027q1",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-02.sand-gravel.tx.2027q1",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-01.vmc.shipments.2027q1",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "rl-agg-05.msha.hours.2027q1",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "tape",
+          "world": "Reality",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-baseline-of-another-row",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-witness-of-another-row",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-proof-of-another-row",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-time-proof",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-no-trust-file",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        },
+        {
+          "step": "neg-tape-without-trust-file",
+          "world": "Sim",
+          "required_detail_fields": [
+            "cut"
+          ]
+        }
+      ]
+    },
+    "expected_steps": [
+      {
+        "step": "lanes",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "roster",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-03.wpu1321.2026-12",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-03.wpu1321.2027-01",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-03.wpu1321.2027-02",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-03.wpu1321.2027-03",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-02.stone.us.2026q4",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-02.sand-gravel.us.2026q4",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-02.stone.tx.2026q4",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-02.sand-gravel.tx.2026q4",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-02.stone.us.2027q1",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-02.sand-gravel.us.2027q1",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-02.stone.tx.2027q1",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-02.sand-gravel.tx.2027q1",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-01.vmc.shipments.2027q1",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "rl-agg-05.msha.hours.2027q1",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "tape",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Reality",
+        "expected_exit_code": 0
+      },
+      {
+        "step": "neg-baseline-of-another-row",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-witness-of-another-row",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-proof-of-another-row",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-no-time-proof",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-no-trust-file",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      },
+      {
+        "step": "neg-tape-without-trust-file",
+        "expected_cut": "cut.m0.gate_fcst_01_day1.v1",
+        "expected_world": "Sim",
+        "expected_exit_code": 8
+      }
+    ],
+    "terminal_position": "23",
+    "comparison_rule": {
+      "kind": "exact_digest"
+    },
+    "allowed_args": [
+      {
+        "flag": "--mode",
+        "allowed_values": [
+          "shipped-programs-m0-v1"
+        ]
+      },
+      {
+        "flag": "--cut",
+        "allowed_values": [
+          "cut.m0.gate_fcst_01_day1.v1"
+        ]
+      }
+    ],
+    "allowed_oracles": [],
+    "allowed_observations": [],
+    "registered_entrypoint": {
+      "kind": "external_binary"
+    },
+    "expected_outputs": [
+      {
+        "name": "lanes",
+        "digest": "f3d4d7bc66d2b28ee392714df18222c91e8afdc70dd767383018dff9ceaff0fc"
+      },
+      {
+        "name": "roster",
+        "digest": "72444b4b12e72a386946691d95a7843c02c7e15229cb21082f7fdcfd20f1031f"
+      },
+      {
+        "name": "rl-agg-03.wpu1321.2026-12",
+        "digest": "09410e7b0920b20c0460e496e65b4c8f94c93c6acb83a0be79bb87de23d2966c"
+      },
+      {
+        "name": "rl-agg-03.wpu1321.2027-01",
+        "digest": "068691a50d543c665d27a6ecf04334c7d33fd5aac5a4f5e3d2e39928aae12023"
+      },
+      {
+        "name": "rl-agg-03.wpu1321.2027-02",
+        "digest": "30d3eb0ad941bba92335cfa95dd28ebdf70020ea4ba1fe403d4c88d7e199ff0a"
+      },
+      {
+        "name": "rl-agg-03.wpu1321.2027-03",
+        "digest": "7a280736b07336d2cadc1351b28d375b6554d9a53401138cf8407fbdaa21ffce"
+      },
+      {
+        "name": "rl-agg-02.stone.us.2026q4",
+        "digest": "4b6c9efb5b65fc952216c07a32cd03a49f30fea27893ae98c95954b93a55f64d"
+      },
+      {
+        "name": "rl-agg-02.sand-gravel.us.2026q4",
+        "digest": "53b66f606e1ae43ebe2f01d2057aa25c0621debe294a430891d3b558098304d6"
+      },
+      {
+        "name": "rl-agg-02.stone.tx.2026q4",
+        "digest": "ff21350a114f83091ff40e13087dcd9f388e9dddbc5e2e5cdc04f05f3d51855e"
+      },
+      {
+        "name": "rl-agg-02.sand-gravel.tx.2026q4",
+        "digest": "f14752bcd068704182d43f720fa0fa8d2ab1da842219bd7e409d4c6585ec1e10"
+      },
+      {
+        "name": "rl-agg-02.stone.us.2027q1",
+        "digest": "ca3c9d9966ca4ff89167dcdc4b7bfb7e0da37cdccd46a3454203d83edc651113"
+      },
+      {
+        "name": "rl-agg-02.sand-gravel.us.2027q1",
+        "digest": "b00dcb1fa732250be8e5126e1048e82a538a26e373a45b2733a39e711fc833fc"
+      },
+      {
+        "name": "rl-agg-02.stone.tx.2027q1",
+        "digest": "15f3cb208c6f6eb60b661790312dcddba17d832dff2b3d372705bd0350ac5f54"
+      },
+      {
+        "name": "rl-agg-02.sand-gravel.tx.2027q1",
+        "digest": "bc6de790b9a90bbbf330346707791e228bec83c6fe0f15842e3a6b2c77d24588"
+      },
+      {
+        "name": "rl-agg-01.vmc.shipments.2027q1",
+        "digest": "63b632c5bf495a1a2d2e5d9cbb7587d2d2b743072a589a20b8511dfb63dd4089"
+      },
+      {
+        "name": "rl-agg-05.msha.hours.2027q1",
+        "digest": "fff4e9faf8e4251805080a046143cbb7944487b156159663941179862b6d8d93"
+      },
+      {
+        "name": "tape",
+        "digest": "3f02f01c9053acb2b65dae903c42341300d1003c0a332ac7413ce876ca24b1d9"
+      },
+      {
+        "name": "neg-baseline-of-another-row",
+        "digest": "666b2b930c8049a223202245fd2187df09e1766c58199d99997be637f3dfd1e3"
+      },
+      {
+        "name": "neg-witness-of-another-row",
+        "digest": "1b60e8d996f91ee9b94f18119675983de639a3c9bd598d3daad8385cf5b3f7f5"
+      },
+      {
+        "name": "neg-proof-of-another-row",
+        "digest": "ea470fa842a68f52c8255c4f8824d3154e81f1849939fbacfdb19e53a647f201"
+      },
+      {
+        "name": "neg-no-time-proof",
+        "digest": "34287148838c7230b47f828bbcafda8dc7fbbf4400dd5f37e1c223ef4518dcec"
+      },
+      {
+        "name": "neg-no-trust-file",
+        "digest": "258da744269a222d291cc96f6527ece0fa8dd5ec43d113097e1beffdb13710e5"
+      },
+      {
+        "name": "neg-tape-without-trust-file",
+        "digest": "6a1bc278297962ede9b4ef75373d4e9e212af89cd15a775871e12727a0234e09"
+      }
+    ],
+    "require_custody": true,
+    "require_recomputation": true,
+    "require_implementation": false,
+    "require_empirical_measurement": false,
+    "max_support_level": "external_deterministic_control"
+  }
+}

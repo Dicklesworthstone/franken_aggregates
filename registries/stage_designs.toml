@@ -244,8 +244,8 @@ wp = "WP-09"
 bead = "BD-048, BD-020"
 fallback = "date moves (require the original tape, passing controls and a verified disposition per due row)"
 kind = "deterministic"
-expected_roster = "crates/xtask/tests/fixtures/bd048_01_roster.json, crates/fquarry-verify/fixtures/known_answers/gate-fcst-01/stage.json"
-mutated_controls = "74eb128118ec4035958909e6ef077195bba2895892294d21ab2031aed7130d4f"
+expected_roster = "crates/fquarry-verify/fixtures/known_answers/gate-fcst-01-day1/stage.json, crates/fquarry-verify/fixtures/known_answers/gate-fcst-01/stage.json"
+mutated_controls = "05da1e96298c1936fe480dc71f67ae1ef6e5c667858ff7afc96131c109a26f6d, 74eb128118ec4035958909e6ef077195bba2895892294d21ab2031aed7130d4f"
 
 [[stages]]
 stage_key = "101028591da4ca58a97a9a810e4d2c0ababf901230b70caf3c3d406daaf8d7b1"
