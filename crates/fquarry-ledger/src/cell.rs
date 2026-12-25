@@ -370,7 +370,7 @@ impl Cell {
                     CasError::Integrity("existing cell lock has no initialized context").into(),
                 );
             }
-            for name in ["HEAD", "FENCE", "RECOVERY", "FENCE_RECOVERY"] {
+            for name in ["HEAD", "FENCE", "RECOVERY", "FENCE_RECOVERY", "ROOTS"] {
                 if regular_present(&cell.path(name))? {
                     return Err(
                         CasError::Integrity("incomplete cell controls cannot be reset").into(),
@@ -414,19 +414,7 @@ impl Cell {
     /// §13.4 [`ReplayBudget`] (`G-REPLAY-BUDGET-1`).
     pub fn read_with_budget(&self, budget: ReplayBudget) -> Result<VerifiedJournal, CellError> {
         let _guard = self.lock(false)?;
-        self.check_context()?;
-        if regular_present(&self.path("RECOVERY"))?
-            || regular_present(&self.path("FENCE_RECOVERY"))?
-        {
-            return Err(CellError::unknown(
-                "cell requires explicit occurrence or fence recovery",
-                None,
-            ));
-        }
-        let head: HeadDisk = self.read_control("HEAD")?;
-        let tip = head.to_tip()?;
-        let fence: FenceDisk = self.read_control("FENCE")?;
-        let epoch = fence.value()?;
+        let (tip, epoch) = self.head_locked()?;
         let verified = self
             .journal
             .verify_with_budget(&self.context, tip.as_ref(), budget)?;
@@ -518,16 +506,11 @@ impl Cell {
         if let CutSelector::At(selected) = &request.selector
             && selected != &active
         {
-            if let Some(head) = selected {
-                let entry = usize::try_from(head.sequence())
-                    .ok()
-                    .and_then(|index| journal.entries().get(index));
-                if entry.map(|e| &e.recorded_at().frame) != Some(head.digest()) {
-                    return Err(CasError::ContextMismatch(
-                        "requested head is outside the committed prefix",
-                    )
-                    .into());
-                }
+            if selected.as_ref().is_some_and(|head| !journal.holds(head)) {
+                return Err(CasError::ContextMismatch(
+                    "requested head is outside the committed prefix",
+                )
+                .into());
             }
             journal = self.journal.verify(&self.context, selected.as_ref())?;
         }
@@ -786,12 +769,31 @@ impl Cell {
         self.root.join(name)
     }
 
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn context(&self) -> &JournalContext {
+        &self.context
+    }
+
+    pub(crate) fn journal(&self) -> &JournalStore {
+        &self.journal
+    }
+
     fn establish_lock(&self) -> Result<bool, CasError> {
         let lock = self.path("LOCK");
         if regular_present(&lock)? {
             return Ok(false);
         }
-        for name in ["CONTEXT", "HEAD", "FENCE", "RECOVERY", "FENCE_RECOVERY"] {
+        for name in [
+            "CONTEXT",
+            "HEAD",
+            "FENCE",
+            "RECOVERY",
+            "FENCE_RECOVERY",
+            "ROOTS",
+        ] {
             if regular_present(&self.path(name))? {
                 // Another opener may have initialized the namespace after our
                 // first check. It must have installed the permanent lock first.
@@ -823,7 +825,7 @@ impl Cell {
         Ok(created)
     }
 
-    fn lock(&self, exclusive: bool) -> Result<CellLock, CasError> {
+    pub(crate) fn lock(&self, exclusive: bool) -> Result<CellLock, CasError> {
         check_directory(&self.root)?;
         let path = self.path("LOCK");
         require_regular(&path)?;
@@ -873,7 +875,17 @@ impl Cell {
         })
     }
 
-    fn active_locked(&self) -> Result<(Option<JournalTip>, u64, VerifiedJournal), CellError> {
+    pub(crate) fn active_locked(
+        &self,
+    ) -> Result<(Option<JournalTip>, u64, VerifiedJournal), CellError> {
+        let (tip, epoch) = self.head_locked()?;
+        let verified = self.journal.verify(&self.context, tip.as_ref())?;
+        check_epoch(&verified, epoch)?;
+        Ok((tip, epoch, verified))
+    }
+
+    /// The active head and the writer epoch. The caller holds the lock and verifies the head's records.
+    pub(crate) fn head_locked(&self) -> Result<(Option<JournalTip>, u64), CellError> {
         self.check_context()?;
         if regular_present(&self.path("RECOVERY"))?
             || regular_present(&self.path("FENCE_RECOVERY"))?
@@ -886,10 +898,7 @@ impl Cell {
         let head: HeadDisk = self.read_control("HEAD")?;
         let tip = head.to_tip()?;
         let fence: FenceDisk = self.read_control("FENCE")?;
-        let epoch = fence.value()?;
-        let verified = self.journal.verify(&self.context, tip.as_ref())?;
-        check_epoch(&verified, epoch)?;
-        Ok((tip, epoch, verified))
+        Ok((tip, fence.value()?))
     }
 
     fn check_context(&self) -> Result<(), CasError> {
@@ -912,6 +921,42 @@ impl Cell {
             ));
         }
         Ok(value)
+    }
+
+    pub(crate) fn read_control_if_present<T: DeserializeOwned + Serialize>(
+        &self,
+        name: &str,
+    ) -> Result<Option<T>, CasError> {
+        regular_present(&self.path(name))?
+            .then(|| self.read_control(name))
+            .transpose()
+    }
+
+    /// Put a new version of a control in place. Both versions must be valid after a crash. An error after
+    /// the replacement may have happened says so (310), and the same request again settles it.
+    pub(crate) fn replace_control<T: Serialize>(
+        &self,
+        name: &str,
+        value: &T,
+    ) -> Result<(), CellError> {
+        let stage = stage_control(&self.root, &encode_control(value)?)?;
+        let unknown = |error: CasError| {
+            CellError::unknown(
+                "cell control replacement outcome is unknown",
+                Some(error.into()),
+            )
+        };
+        fs::rename(&stage.path, self.path(name))
+            .map_err(|e| unknown(CasError::io("replace cell control", e)))?;
+        sync_directory(&self.root).map_err(unknown)
+    }
+
+    /// Make the control that is in place durable, so that nothing older can come back after a crash.
+    pub(crate) fn settle_control_if_present(&self, name: &str) -> Result<(), CasError> {
+        if regular_present(&self.path(name))? {
+            self.sync_control(name)?;
+        }
+        sync_directory(&self.root)
     }
 
     fn sync_control(&self, name: &str) -> Result<(), CasError> {
@@ -994,7 +1039,7 @@ impl Cell {
 
 /// Closing this independently opened descriptor releases its OS lock. The lock
 /// pathname is never removed or replaced, including when a process is interrupted.
-struct CellLock {
+pub(crate) struct CellLock {
     _file: File,
     key: CellLockKey,
 }

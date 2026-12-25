@@ -1,5 +1,6 @@
 //! Local immutable-file mechanics. No mutable head, authority fence or effect index.
 
+use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -33,6 +34,16 @@ fn require_exclusion(second_lock: Result<(), TryLockError>) -> io::Result<()> {
             "this file system grants an exclusive lock twice; move the store to a local disk",
         )),
     }
+}
+
+/// What the object folder holds, by name (BD-059).
+#[derive(Debug, Default)]
+pub(crate) struct Listing {
+    pub(crate) objects: BTreeMap<WireDigest, u64>,
+    /// What interrupted puts have left behind.
+    pub(crate) staged: Vec<PathBuf>,
+    /// How many names this store never writes. They are left alone.
+    pub(crate) foreign: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -125,6 +136,56 @@ impl LocalFs {
         limit: usize,
     ) -> Result<(), CasError> {
         self.publish("exchanges", digest, bytes, limit, None, None)
+    }
+
+    pub(crate) fn holds_manifests(&self) -> Result<bool, CasError> {
+        let mut entries = fs::read_dir(self.namespace("exchanges")?)
+            .map_err(|e| CasError::io("list exchange manifests", e))?;
+        Ok(entries.next().is_some())
+    }
+
+    pub(crate) fn list_bodies(&self) -> Result<Listing, CasError> {
+        let entries = fs::read_dir(self.namespace("objects")?)
+            .map_err(|e| CasError::io("list stored objects", e))?;
+        let mut found = Listing::default();
+        for entry in entries {
+            let entry = entry.map_err(|e| CasError::io("list stored objects", e))?;
+            let name = entry.file_name();
+            let name = name.to_str().unwrap_or_default();
+            let object = WireDigest::parse_hex(name).ok();
+            if object.is_none() && !(name.starts_with('.') && name.ends_with(".part")) {
+                found.foreign += 1;
+                continue;
+            }
+            // This is the metadata of the name itself: a link is not followed.
+            let metadata = entry
+                .metadata()
+                .map_err(|e| CasError::io("inspect stored object", e))?;
+            if !metadata.is_file() {
+                return Err(CasError::Integrity("storage entry is not a regular file"));
+            }
+            match object {
+                Some(digest) => {
+                    found.objects.insert(digest, metadata.len());
+                }
+                None => found.staged.push(entry.path()),
+            }
+        }
+        Ok(found)
+    }
+
+    /// Remove listed names and make that durable. Nothing may refer to them, and the caller must keep
+    /// every writer of this store out from before the listing until this returns.
+    pub(crate) fn remove_bodies(&self, listed: &Listing) -> Result<(), CasError> {
+        let directory = self.namespace("objects")?;
+        let objects = listed
+            .objects
+            .keys()
+            .map(|own| directory.join(own.as_str()));
+        for path in objects.chain(listed.staged.iter().cloned()) {
+            fs::remove_file(path).map_err(|e| CasError::io("remove stored object", e))?;
+        }
+        sync_directory(&directory)
     }
 
     fn namespace(&self, name: &str) -> Result<PathBuf, CasError> {

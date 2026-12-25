@@ -1,8 +1,8 @@
 //! Authenticated committed-tail backup and clean-host restore against an independently
 //! witnessed head (BD-058, Controls R1–R2, plan §13.4 & §13.7).
 //!
-//! Owns the canonical §13.4 `BackupManifest` type (M0 form: `checkpoint` is `"genesis"` or
-//! empty; BD-059 reuses this exact type at M1 with checkpoint-anchored backups).
+//! Owns the canonical §13.4 `BackupManifest` type. `checkpoint` is the digest of the cell's
+//! current `LedgerCheckpoint` (BD-059), or `"genesis"` or empty for a cell without one.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -148,7 +148,8 @@ impl fmt::Display for RestoreError {
 
 impl std::error::Error for RestoreError {}
 
-/// Create an Ed25519-signed backup of the committed tail from genesis (`checkpoint = "genesis"`).
+/// Create an Ed25519-signed backup of the whole cell. `checkpoint` names the cell's current checkpoint, or
+/// `"genesis"` if it has none. The journal is complete either way.
 pub fn create_authenticated_backup(
     cell_dir: &Path,
     context: &JournalContext,
@@ -157,7 +158,10 @@ pub fn create_authenticated_backup(
     readers: Vec<String>,
 ) -> Result<AuthenticatedBackup, RestoreError> {
     let cell = Cell::open_existing(cell_dir, context.clone(), JournalLimits::default())?;
-    let journal = cell.read()?;
+    // The head, its checkpoint and the copied files belong to one moment.
+    let _guard = cell.lock(false).map_err(CellError::from)?;
+    let (_, _, journal) = cell.active_locked()?;
+    let roots = cell.audit_locked(&journal)?;
     let tip = journal.tip().ok_or_else(|| {
         RestoreError::witness_or_reader("cannot back up an empty cell with no committed head")
     })?;
@@ -176,7 +180,9 @@ pub fn create_authenticated_backup(
     let raw_bytes_digest = blake3::hash(&files_jcs).to_hex().to_string();
 
     let mut manifest = BackupManifest {
-        checkpoint: "genesis".into(),
+        checkpoint: roots
+            .checkpoint
+            .map_or("genesis".into(), |own| own.as_str().into()),
         witnessed_head,
         committed_tail: format!("0..{frame_count}"),
         raw_bytes: raw_bytes_digest,
@@ -229,13 +235,15 @@ pub fn restore_clean_host(
         .verify_strict(&preimage, &sig)
         .map_err(|_| RestoreError::integrity("backup manifest signature verification failed"))?;
 
-    // M0 checkpoint contract (§13.4): checkpoint must be `"genesis"` or empty.
-    if backup.manifest.checkpoint != "genesis" && !backup.manifest.checkpoint.is_empty() {
-        return Err(RestoreError::integrity(format!(
-            "unsupported M0 backup checkpoint `{}` (expected `genesis` or empty)",
-            backup.manifest.checkpoint
-        )));
-    }
+    // Without a checkpoint the manifest says `"genesis"` or nothing (§13.4).
+    let declared_checkpoint = match backup.manifest.checkpoint.as_str() {
+        "genesis" | "" => None,
+        named => Some(WireDigest::parse_hex(named).map_err(|_| {
+            RestoreError::integrity(format!(
+                "malformed backup checkpoint `{named}` (expected a digest, `genesis` or empty)"
+            ))
+        })?),
+    };
     let declared_tail_len = parse_committed_tail_len(&backup.manifest.committed_tail)?;
 
     // Verify reader build authentication.
@@ -363,6 +371,11 @@ pub fn restore_clean_host(
     if tip.sequence().checked_add(1) != Some(replayed_len as u64) {
         return Err(RestoreError::integrity(
             "restored journal tip sequence does not match contiguous genesis committed_tail",
+        ));
+    }
+    if cell.audit_checkpoints()?.checkpoint != declared_checkpoint {
+        return Err(RestoreError::integrity(
+            "restored cell has another checkpoint than its backup manifest names",
         ));
     }
 

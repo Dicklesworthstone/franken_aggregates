@@ -4,16 +4,18 @@
 //! reporter-supplied roster cannot establish completeness. The offline verifier
 //! owns signature, external roster and replay-guarantee checks (BD-009).
 
+use ed25519_dalek::{Signature, VerifyingKey};
 use fquarry_core::ids::{EvidenceCutId, OccurrenceId, WorldRef};
 use fquarry_core::kernelctl::DeterminismClass;
 use fquarry_wire::canonical::{DecodeBudget, SignedJsonPayload, to_jcs_bytes};
 use fquarry_wire::exact::{ExactU128, PosixNanos};
+use fquarry_wire::hex::HexBytes;
 use fquarry_wire::{WireDigest, WireError};
 use serde::{Deserialize, Serialize};
 
 use crate::CasError;
 use crate::effect::StoredDisposition;
-use crate::journal::VerifiedJournal;
+use crate::journal::{JournalContext, JournalTip, VerifiedJournal};
 
 pub const REPLAY_BUNDLE_SCHEMA: &str = "fquarry.journal-replay.v1";
 pub const WITNESS_ROSTER_SCHEMA: &str = "fquarry.journal-roster.v1";
@@ -30,6 +32,16 @@ pub struct ReplayContext {
     pub cell: String,
     pub world: WorldRef,
     pub cut: EvidenceCutId,
+}
+
+impl From<&JournalContext> for ReplayContext {
+    fn from(context: &JournalContext) -> Self {
+        Self {
+            cell: context.cell().into(),
+            world: context.world().clone(),
+            cut: context.cut().clone(),
+        }
+    }
 }
 
 /// Build and interpretation metadata must come from the admitted caller. This
@@ -49,6 +61,23 @@ pub struct ReplayBinding {
 pub struct JournalTerminal {
     pub head: WireDigest,
     pub sequence: ExactU128,
+}
+
+impl From<&JournalTip> for JournalTerminal {
+    fn from(tip: &JournalTip) -> Self {
+        Self {
+            head: tip.digest().clone(),
+            sequence: ExactU128(u128::from(tip.sequence())),
+        }
+    }
+}
+
+impl JournalTerminal {
+    pub(crate) fn tip(&self) -> Result<JournalTip, CasError> {
+        let sequence = u64::try_from(self.sequence.value())
+            .map_err(|_| CasError::Integrity("journal terminal sequence exceeds u64"))?;
+        Ok(JournalTip::new(self.head.clone(), sequence))
+    }
 }
 
 /// Original canonical framed bytes and payload bytes; lowercase hex avoids any
@@ -147,16 +176,9 @@ impl JournalReplayBundle {
         }
         let bundle = Self {
             schema: REPLAY_BUNDLE_SCHEMA.into(),
-            context: ReplayContext {
-                cell: journal.context().cell().into(),
-                world: journal.context().world().clone(),
-                cut: journal.context().cut().clone(),
-            },
+            context: ReplayContext::from(journal.context()),
             binding,
-            terminal: journal.tip().map(|tip| JournalTerminal {
-                head: tip.digest().clone(),
-                sequence: ExactU128(u128::from(tip.sequence())),
-            }),
+            terminal: journal.tip().map(JournalTerminal::from),
             records,
         };
         // Includes object metadata and hex expansion in the final fixed ceiling.
@@ -213,6 +235,27 @@ pub struct WitnessCheckpoint {
 }
 
 impl WitnessCheckpoint {
+    /// The head that the holder of `key` has signed, or none for an empty journal. Whether a journal has
+    /// that head is for its reader to check.
+    pub(crate) fn verified_terminal(
+        &self,
+        key: &VerifyingKey,
+    ) -> Result<Option<JournalTip>, CasError> {
+        if self.schema != CHECKPOINT_SCHEMA {
+            return Err(CasError::Integrity(
+                "a witness checkpoint has another schema",
+            ));
+        }
+        let own = &self.signature;
+        check_signature(
+            key,
+            &self.signing_preimage()?,
+            &own.algorithm,
+            &own.signature_hex,
+        )?;
+        self.terminal.as_ref().map(JournalTerminal::tip).transpose()
+    }
+
     /// Bytes an external witness signs. No private key or signing operation is
     /// present here. Schema, purpose and key identity are included in the preimage.
     pub fn signing_preimage(&self) -> Result<Vec<u8>, WireError> {
@@ -243,7 +286,25 @@ impl WitnessCheckpoint {
     }
 }
 
-fn digest(bytes: &[u8]) -> WireDigest {
+pub(crate) fn check_signature(
+    key: &VerifyingKey,
+    preimage: &[u8],
+    algorithm: &str,
+    signature_hex: &str,
+) -> Result<(), CasError> {
+    let signed = HexBytes::<64>::parse(signature_hex).is_ok_and(|raw| {
+        let signature = Signature::from_bytes(&raw.0);
+        algorithm == "ed25519" && key.verify_strict(preimage, &signature).is_ok()
+    });
+    if !signed {
+        return Err(CasError::Integrity(
+            "a signature does not belong to its key and bytes",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn digest(bytes: &[u8]) -> WireDigest {
     WireDigest::parse_hex(blake3::hash(bytes).to_hex().as_str())
         .expect("BLAKE3 emits a canonical digest")
 }

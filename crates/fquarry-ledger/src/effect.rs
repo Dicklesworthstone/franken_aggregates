@@ -171,11 +171,20 @@ pub enum EffectPreflight {
     TransitionRetry(StoredDisposition),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct IndexedEffect {
     effect: DomainEffectKey,
     fingerprint: WireDigest,
     receipt: StoredDisposition,
+}
+
+/// The index as a checkpoint stores it (BD-059). Limits belong to a reader and are not stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StoredIndex {
+    occurrences: BTreeMap<OccurrenceId, IndexedEffect>,
+    transitions: BTreeMap<EffectTransitionKey, IndexedEffect>,
 }
 
 /// A disposable projection of verified journal records with caller-selected limits.
@@ -206,6 +215,33 @@ impl EffectIndex {
             max_occurrences,
             max_transitions,
         }
+    }
+
+    pub(crate) fn to_stored(&self) -> StoredIndex {
+        StoredIndex {
+            occurrences: self.occurrences.clone(),
+            transitions: self.transitions.clone(),
+        }
+    }
+
+    /// The caller has checked where the stored index comes from. Its size is checked here.
+    pub(crate) fn from_stored(
+        stored: StoredIndex,
+        max_occurrences: usize,
+        max_transitions: usize,
+    ) -> Result<Self, EffectError> {
+        if stored.occurrences.len() > max_occurrences || stored.transitions.len() > max_transitions
+        {
+            return Err(EffectError::BudgetExceeded(
+                "stored effect index exceeds its limits",
+            ));
+        }
+        Ok(Self {
+            occurrences: stored.occurrences,
+            transitions: stored.transitions,
+            max_occurrences,
+            max_transitions,
+        })
     }
 
     pub fn occurrence_count(&self) -> usize {

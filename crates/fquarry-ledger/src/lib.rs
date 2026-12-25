@@ -11,6 +11,7 @@ pub mod authorized_reservation;
 mod backend;
 pub mod cas;
 pub mod cell;
+pub mod checkpoint;
 pub mod disclosure;
 pub mod economic_outbox;
 pub mod effect;

@@ -257,6 +257,14 @@ impl VerifiedJournal {
         &self.entries
     }
 
+    /// Whether `head` names a record of this prefix. A record of a fork does not count.
+    pub(crate) fn holds(&self, head: &JournalTip) -> bool {
+        usize::try_from(head.sequence)
+            .ok()
+            .and_then(|at| self.entries.get(at))
+            .is_some_and(|own| own.recorded_at.frame == head.digest)
+    }
+
     /// Bind core bitemporal selection to the frames verified for this exact
     /// world and read head. The journal context's cut records the input to
     /// business effects; the query cut can look back at their resulting head.
@@ -317,6 +325,14 @@ struct JournalPayload {
     original: Option<StoredDisposition>,
 }
 
+/// Where a replay may stop: a head up to which a checkpoint has folded the journal (BD-059).
+pub(crate) struct ReplayBase {
+    pub(crate) head: JournalTip,
+    /// The writer epoch of the frame at `head`.
+    pub(crate) epoch: u64,
+    pub(crate) index: EffectIndex,
+}
+
 /// Uses the existing private CAS and its verified immutable publication barriers.
 /// Every read starts from the supplied tip; no mutable global current-head cache.
 #[derive(Clone, Debug)]
@@ -375,17 +391,60 @@ impl JournalStore {
         tip: Option<&JournalTip>,
         budget: ReplayBudget,
     ) -> Result<VerifiedJournal, JournalError> {
+        self.replay(context, tip, budget, None)
+    }
+
+    /// The records after `base` up to `tip`, and the effect index with them applied. They are no
+    /// `VerifiedJournal`: whoever folds one starts from genesis and would lose what `base` holds.
+    pub(crate) fn verify_after(
+        &self,
+        context: &JournalContext,
+        base: ReplayBase,
+        tip: &JournalTip,
+    ) -> Result<(Vec<JournalEntry>, EffectIndex), JournalError> {
+        let tail = self.replay(context, Some(tip), self.limits.replay_budget, Some(base))?;
+        Ok((tail.entries, tail.index))
+    }
+
+    pub(crate) fn limits(&self) -> &JournalLimits {
+        &self.limits
+    }
+
+    /// Replays from genesis, or from a base that a checkpoint has verified. With a base the result holds
+    /// only the records after it, so it must not leave this module as a `VerifiedJournal`.
+    fn replay(
+        &self,
+        context: &JournalContext,
+        tip: Option<&JournalTip>,
+        budget: ReplayBudget,
+        base: Option<ReplayBase>,
+    ) -> Result<VerifiedJournal, JournalError> {
         let mut meter = ReplayBudgetMeter::new(budget)?;
+        let (base, index) = match base {
+            Some(base) => (Some((base.head, base.epoch)), base.index),
+            None => {
+                let max = self.limits.max_frames;
+                (None, EffectIndex::new(max, max))
+            }
+        };
         let mut verified = VerifiedJournal {
             context: context.clone(),
             tip: tip.cloned(),
             entries: Vec::new(),
-            index: EffectIndex::new(self.limits.max_frames, self.limits.max_frames),
+            index,
             replay_bytes: 0,
         };
         let Some(tip) = tip else {
             return Ok(verified);
         };
+        if let Some((head, _)) = &base
+            && tip.sequence <= head.sequence
+        {
+            if head == tip {
+                return Ok(verified);
+            }
+            return Err(CasError::ContextMismatch("journal behind the checkpoint").into());
+        }
         if u128::from(tip.sequence) + 1 > self.limits.max_frames as u128 {
             return Err(CasError::BudgetExceeded("journal frame budget exhausted").into());
         }
@@ -602,6 +661,18 @@ impl JournalStore {
                         .ok_or(CasError::Integrity("journal extends before genesis"))?;
                     expected_digest = parent;
                 }
+            }
+            // The walk starts above the base and goes down one record at a time.
+            if let Some((head, base_epoch)) = &base
+                && expected_sequence == head.sequence
+            {
+                if expected_digest != head.digest {
+                    return Err(CasError::ContextMismatch("journal behind the checkpoint").into());
+                }
+                if epoch < u128::from(*base_epoch) {
+                    return Err(CasError::Integrity("journal writer epoch regressed").into());
+                }
+                break;
             }
         }
 

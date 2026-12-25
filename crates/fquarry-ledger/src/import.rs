@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::VerifyingKey;
 use fquarry_core::ids::{
     DomainEffectKey, EffectTransitionKey, EntityId, GapSetRef, IdError, OccurrenceId, SupportId,
     WitnessRef,
@@ -29,7 +29,7 @@ use crate::effect::{EffectError, EffectIdentity, EffectPhase, EffectRequest, Fra
 use crate::journal::{JournalEntry, VerifiedJournal};
 use crate::read_cut::{HeadObservations, ReadCutRequest, ReadSnapshot, SupportObservation};
 use crate::restore::DetachedSignature;
-use crate::witness::{CHECKPOINT_SCHEMA, WitnessCheckpoint};
+use crate::witness::{WitnessCheckpoint, check_signature, digest};
 
 pub const IMPORT_PART_SCHEMA: &str = "fquarry.import-part.v1";
 const PART_PURPOSE: &str = "offline_collector_part";
@@ -530,45 +530,19 @@ pub fn resume_from(
     witnessed: Option<(&WitnessCheckpoint, &VerifyingKey)>,
 ) -> Result<BTreeMap<EntityId, u128>, CellError> {
     let mut seen = 0;
-    if let Some((checkpoint, key)) = witnessed {
-        if checkpoint.schema != CHECKPOINT_SCHEMA {
-            return Err(CasError::Integrity("a witness checkpoint has another schema").into());
+    if let Some((checkpoint, key)) = witnessed
+        && let Some(head) = checkpoint.verified_terminal(key)?
+    {
+        if !journal.holds(&head) {
+            return Err(CasError::ContextMismatch("the journal lacks the witnessed head").into());
         }
-        let own = &checkpoint.signature;
-        let preimage = checkpoint.signing_preimage()?;
-        check_signature(key, &preimage, &own.algorithm, &own.signature_hex)?;
-        if let Some(terminal) = &checkpoint.terminal {
-            let at = usize::try_from(terminal.sequence.value()).ok();
-            let entry = at.and_then(|at| journal.entries().get(at));
-            if entry.map(|own| &own.recorded_at().frame) != Some(&terminal.head) {
-                return Err(
-                    CasError::ContextMismatch("the journal lacks the witnessed head").into(),
-                );
-            }
-            seen = at.map_or(0, |at| at + 1);
-        }
+        seen = usize::try_from(head.sequence()).map_or(0, |at| at + 1);
     }
     let state = ImportState::fold(&journal.entries()[..seen], roster)?;
     let starts = state.sources.iter();
     Ok(starts
         .map(|(name, own)| (name.clone(), own.resume_at()))
         .collect())
-}
-
-fn check_signature(
-    key: &VerifyingKey,
-    preimage: &[u8],
-    algorithm: &str,
-    signature_hex: &str,
-) -> Result<(), CellError> {
-    let signed = HexBytes::<64>::parse(signature_hex).is_ok_and(|raw| {
-        let signature = Signature::from_bytes(&raw.0);
-        algorithm == "ed25519" && key.verify_strict(preimage, &signature).is_ok()
-    });
-    if !signed {
-        return Err(CasError::Integrity("a signature does not belong to its key and bytes").into());
-    }
-    Ok(())
 }
 
 /// The later of two instants. If one is unknown, so is the later one.
@@ -582,11 +556,6 @@ fn latest(first: &AvailabilityBound, second: &AvailabilityBound) -> Availability
 
 fn unnamed(_: IdError) -> CellError {
     CasError::Integrity("an import has no name for the journal").into()
-}
-
-fn digest(bytes: &[u8]) -> WireDigest {
-    WireDigest::parse_hex(blake3::hash(bytes).to_hex().as_str())
-        .expect("BLAKE3 emits a canonical digest")
 }
 
 fn digest_of<T: Serialize>(value: &T) -> Result<WireDigest, CellError> {

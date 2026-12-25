@@ -1,5 +1,6 @@
 //! Context checks precede storage and are repeated on every persisted read.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use fquarry_core::ids::EvidenceCutId;
@@ -11,7 +12,7 @@ use fquarry_wire::exchange::{
 };
 
 use crate::CasError;
-use crate::backend::LocalFs;
+use crate::backend::{Listing, LocalFs};
 use crate::fault::{BoundaryFaultHook, InstallBoundaries};
 
 /// Both encoded bytes and the structure of canonical JSON are explicitly bounded.
@@ -278,6 +279,26 @@ impl CasStore {
             return Err(CasError::Integrity("journal object digest mismatch"));
         }
         Ok(bytes)
+    }
+
+    /// What a cell may remove: every object but the named ones, and what interrupted puts have left. A
+    /// store that also holds exchanges is refused, because nothing here names their bodies.
+    pub(crate) fn unreferenced(
+        &self,
+        referenced: &BTreeSet<WireDigest>,
+    ) -> Result<Listing, CasError> {
+        if self.backend.holds_manifests()? {
+            return Err(CasError::InvalidConfiguration(
+                "a store that holds exchanges cannot be collected",
+            ));
+        }
+        let mut found = self.backend.list_bodies()?;
+        found.objects.retain(|own, _| !referenced.contains(own));
+        Ok(found)
+    }
+
+    pub(crate) fn remove(&self, listed: &Listing) -> Result<(), CasError> {
+        self.backend.remove_bodies(listed)
     }
 
     fn check_body(&self, body: &[u8], manifest: &ExchangeManifest) -> Result<(), CasError> {

@@ -699,7 +699,9 @@ the head that the caller got from an independent witness. It then writes the fil
 frame count refuses FQUARRY-REF-232, and an unadmitted reader or a gap to the witnessed head
 FQUARRY-REF-233 (both exit 8). A storage failure is FQUARRY-REF-235 (exit 5). After a refusal nothing
 exists at the target. What was written stays under the staging name, and a later restore to the same
-target refuses until an operator has moved it away.
+target refuses until an operator has moved it away. The manifest names the cell's current checkpoint
+(next section), or `genesis`. A restored cell with another one, or with a checkpoint that differs from
+its journal, refuses FQUARRY-REF-232. A backup holds at most 8 MiB, counted in hex.
 
 `replay::interpret` replays one archived event under a named decoder, upcast chain and rule version.
 The event's source identity, bytes, times and cut stay as they were, and the output digest binds the
@@ -710,6 +712,41 @@ transition group leaves the head and the logical time unchanged.
 
 `tests/gate_ledger_03_m0.rs` checks these within one process. `tests/e2e/bd-058.sh` runs the
 registered cases of GATE-LEDGER-03, each commit in a process of its own. Both are producer checks.
+
+## Checkpoints, pinned cuts and collection (BD-059)
+
+DESIGN (§13.4, §13.7, G-DURABILITY-1). `Cell::checkpoint` stores what a replay up to a witnessed head has
+given: the disposition of every occurrence, and the list of every frame and body. The caller brings the
+signed `WitnessCheckpoint` and the witness's key. `Cell::read_from_checkpoint` then replays only the
+records after that head.
+
+- **The journal stays whole.** No frame and no body is ever removed. `Cell::read`, `Cell::open` and every
+  writer replay from genesis as before, because reservations, imports and disclosures rebuild their state
+  from all records. `CheckpointRead` is a type of its own without `entries()`, so a shortened journal
+  cannot reach an admission. A checkpoint therefore saves a reader time and a writer nothing.
+- **ROOTS** is a control file beside HEAD. It names the current checkpoint and at most 12 pins. Objects are
+  written first and ROOTS last, so an interrupted checkpoint leaves only objects that nothing names. If the
+  replacement of ROOTS fails, the outcome is unknown (FQUARRY-REF-310, exit 9); the same call can be repeated.
+- **A pin** keeps a cut readable, and the checkpoint that was current when it was set, until `release`.
+- **`collect`** removes the objects that neither the journal nor ROOTS names, and staging files of
+  interrupted puts. It holds the exclusive lock from the first look to the last removal. Names that this
+  store does not write are counted and stay. `collectable` gives the same answer and removes nothing.
+- **`audit_checkpoints`** compares every checkpoint that ROOTS names with a replay from genesis.
+
+| Case | Answer |
+| --- | --- |
+| the head, pin or context is not that of this journal, another interpretation, an older checkpoint | FQUARRY-REF-231 (exit 6) |
+| a damaged object, a wrong signature, a checkpoint that differs from its journal | FQUARRY-REF-232 (exit 8) |
+| an invalid pin name, an empty journal, a store that also holds exchanges | FQUARRY-REF-235 (exit 5) |
+| a 13th pin, or an interpretation that no decoder supports | FQUARRY-REF-236 (exit 8) |
+| a commit whose outcome is still open | FQUARRY-REF-310 (exit 9) |
+
+After each of these refusals nothing has been removed.
+
+No claims: the witness signs the head, not the snapshot. A reader from a checkpoint does not look at the
+records before it, so damage there shows in the audit and at the next writer. `RetentionTombstone` and the
+removal of payloads whose grant has ended do not exist yet. The tests kill no process and cut no power:
+`KernelCrash`, `PowerLoss` and `DiskLoss` stay without a witness.
 
 ## Obligation checks at the publication fence
 
