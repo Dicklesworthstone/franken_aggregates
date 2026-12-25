@@ -435,12 +435,13 @@ planning/
 - The tests pass in all three closures: 1,680 in `main`, 200 in `ingest` and 13 in `oracle`, with 11 ignored and
   none failed. `cargo check` and `cargo clippy -- -D warnings` exit 0 in `main` and `ingest`, and
   `cargo fmt --check` exits 0 in all three.
-- 33 of the 40 M0 `required_exit_stages` have a `Pass` from `fquarry-verify`, which ran as another OS user than the
+- 34 of the 40 M0 `required_exit_stages` have a `Pass` from `fquarry-verify`, which ran as another OS user than the
   one that made the bundle. One operator owns both users, so these receipts show separate custody and a rerun, not
   a second implementation.
-- Seven stages have none yet. GATE-LIC-01, GATE-DATA-01 and GATE-DATA-03 wait for the owner's licence signatures;
-  parts of the last two have passed on their own. GATE-SUB-STABLE-01 and GATE-STACK-USE-01 wait for a Linux build on
-  their registered runner. The M0 collection (GATE-VERIFY-01, BD-068) and GATE-VERIFY-04 have not finished.
+- Six stages have none yet. GATE-LIC-01 and GATE-DATA-01 wait for the owner's licence signatures, and GATE-DATA-03 has
+  to be run again once they exist. GATE-SUB-STABLE-01 and GATE-STACK-USE-01 wait for a Linux build on their
+  registered runner. GATE-VERIFY-04 has not finished. The sixth is the M0 collection itself (GATE-VERIFY-01, BD-068):
+  a rehearsal held the milestone for the other five and signed nothing.
 
 A capability is *implemented* only when all seven conditions of plan §0.4 hold. The gate receipt is one of them.
 
