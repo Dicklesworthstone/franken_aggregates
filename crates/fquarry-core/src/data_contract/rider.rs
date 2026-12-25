@@ -26,7 +26,7 @@ use std::fmt;
 use fquarry_wire::canonical::{DecodeBudget, from_strict_json, to_jcs_bytes};
 use fquarry_wire::envelope::{
     ENVELOPE_SCHEMA_V1, Envelope, EvidenceCutView, ExitCode, LicenceTierWire, NextAction,
-    RefusalKind, RefusalView, RetryClass, ScopeKind, Status,
+    ScopeKind, Status,
 };
 use fquarry_wire::noclaim::NoClaimFlags;
 use fquarry_wire::steplog::blake3_digest;
@@ -173,21 +173,6 @@ impl RiderRefusal {
             reason,
             message: message.into(),
             next_action: FQUARRY_REF_269_REMEDY.to_string(),
-        }
-    }
-
-    /// Project this refusal into a validated `FMT-ENV-1` `RefusalView`.
-    pub fn to_refusal_view(&self, scope: impl Into<String>, evidence: Vec<String>) -> RefusalView {
-        RefusalView {
-            code: self.code.clone(),
-            kind: RefusalKind::DataLane,
-            why: self.message.clone(),
-            evidence,
-            scope: scope.into(),
-            reason: format!("{:?}", self.reason),
-            retry: RetryClass::EscalateToOwner,
-            hint: Some(self.next_action.clone()),
-            docs: "docs/plan/38-public-data-lane#adr-lic-01".to_string(),
         }
     }
 }

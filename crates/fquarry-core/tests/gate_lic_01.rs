@@ -1109,6 +1109,7 @@ fn arb_mutation_kind() -> impl Strategy<Value = SingleFieldMutationKind> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
+    /// Each fault is rare, so that both sides occur: about one pair in five has none and is admitted.
     #[test]
     fn prop_core_a_admits_iff_all_invariants_hold(
         actors in prop::collection::vec(arb_clean_id("owner:actor"), 1..=4),
@@ -1117,13 +1118,15 @@ proptest! {
         start_utc in 1_700_000_000i64..1_800_000_000i64,
         span in 1i64..100_000i64,
         offset in -5i64..100_005i64,
-        epoch_matches in any::<bool>(),
-        sig_valid in any::<bool>(),
-        actor_matches in any::<bool>(),
-        beneficiary_matches in any::<bool>(),
-        access_matches in any::<bool>(),
-        allowlist_matches in any::<bool>(),
-        restricted_party in any::<bool>(),
+        workflow_matches in prop::bool::weighted(0.9),
+        manifest_matches in prop::bool::weighted(0.9),
+        epoch_matches in prop::bool::weighted(0.9),
+        sig_valid in prop::bool::weighted(0.9),
+        actor_matches in prop::bool::weighted(0.9),
+        beneficiary_matches in prop::bool::weighted(0.9),
+        access_matches in prop::bool::weighted(0.9),
+        allowlist_matches in prop::bool::weighted(0.9),
+        restricted_party in prop::bool::weighted(0.1),
         empty_dist_targets in any::<bool>(),
     ) {
         let bytes = repo_license_bytes();
@@ -1177,9 +1180,21 @@ proptest! {
             EpochRef("m0-epoch-stale".to_string())
         };
 
+        let disp_workflow = if workflow_matches {
+            req.workflow.clone()
+        } else {
+            WorkflowRef("m0.main_build".to_string())
+        };
+        let mut disp_manifest = req.closure_manifest.canonical_digest().expect("manifest");
+        if !manifest_matches {
+            let mut alt = req.closure_manifest.clone();
+            alt.closure = "ingest".to_string();
+            disp_manifest = alt.canonical_digest().expect("alt manifest");
+        }
+
         let disp = RiderDisposition {
-            workflow: req.workflow.clone(),
-            resolved_dependency_manifest: req.closure_manifest.canonical_digest().expect("manifest"),
+            workflow: disp_workflow,
+            resolved_dependency_manifest: disp_manifest,
             actors: disp_actors,
             beneficiaries: disp_bens,
             access_plan: disp_access,
@@ -1203,7 +1218,9 @@ proptest! {
         };
 
         let in_window = start_utc <= eval_utc && eval_utc < end_utc;
-        let expected_admit = actor_matches
+        let expected_admit = workflow_matches
+            && manifest_matches
+            && actor_matches
             && beneficiary_matches
             && access_matches
             && allowlist_matches
