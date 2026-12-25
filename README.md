@@ -5,12 +5,12 @@ end to end. It also includes a national and metro digital twin built from free p
 built on [asupersync](https://github.com/Dicklesworthstone/asupersync) and the franken suite, and it extends
 FrankenSim and its materials database.
 
-> **Status: M0 candidate Rust code, local read commands and synthetic intake are present; milestone gates remain pending.**
+> **Status: M0 is built, and 32 of its 40 exit stages have an independent `Pass` at commit `e44ef91`.** The
+> [status note](#repository-layout) below the repository layout names the other eight and what they wait for.
 > The repository includes exact quantity and money primitives, temporal and claim semantics, a durable journal
 > and reservation machinery, public-data capture tooling, and an initial `fquarry` read surface.
 > The CLI exposes synthetic local calculations, bounded reads and owner-provisioned Sim intake with durable
-> retry/status recovery. Independent milestone qualification and the complete simulator/gym remain unfinished. Candidate source is not a claim
-> that the plan's implementation or milestone gates have passed.
+> retry/status recovery. The complete simulator and gym start with M1 and are not here yet.
 
 ## Try the candidate CLI
 
@@ -430,10 +430,20 @@ planning/
   PLAN_SPINE.md, STATE.md
 ```
 
-*Status note (plan §0.4, ADJ-R1-3):* All M0 allowlisted crates (`main` 7/7 + `xtask`, `ingest` 2/2, `oracle` 1/1),
-40/40 M0 CLI verbs, and 40/40 M0 `required_exit_stages` exist in-tree and pass local/RCH producer self-checks
-(`PassSelfVerified`). No capability is *implemented* in the plan §0.4 sense until its gate records an independent
-`fquarry-verify` `Pass` receipt under a separate verifier principal.
+*Status note (plan §0.4, ADJ-R1-3).* Observed at commit `e44ef91` on 2026-12-25:
+
+- The tests pass in all three closures: 1,680 in `main`, 200 in `ingest` and 13 in `oracle`, with 11 ignored and
+  none failed. `cargo check` and `cargo clippy -- -D warnings` exit 0 in `main` and `ingest`, and
+  `cargo fmt --check` exits 0 in all three.
+- 32 of the 40 M0 `required_exit_stages` have a `Pass` from `fquarry-verify`, which ran as another OS user than the
+  one that made the bundle. One operator owns both users, so these receipts show separate custody and a rerun, not
+  a second implementation.
+- Eight stages have none yet. GATE-LIC-01, GATE-DATA-01 and GATE-DATA-03 wait for the owner's licence signatures;
+  parts of the last two have passed on their own. GATE-SUB-STABLE-01 and GATE-STACK-USE-01 wait for a Linux build on
+  their registered runner. GATE-SEAL-01, the M0 collection (GATE-VERIFY-01, BD-068) and GATE-VERIFY-04 have not
+  finished.
+
+A capability is *implemented* only when all seven conditions of plan §0.4 hold. The gate receipt is one of them.
 
 `planning/brenner/` also contains the session's own local git directory and bead workspace (prefix `bb`). Its
 files are tracked here, but its `.git` directory is not.
