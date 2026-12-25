@@ -164,7 +164,10 @@ case "${1:-}" in
     unset RUSTUP_TOOLCHAIN
     JOBS="${JOBS:-2}" FAILED=0
     RUN_ID="${RUN_ID:-bd-001.04-$(date -u +%Y%m%dT%H%M%SZ)}"
-    WORK="$(mktemp -d "${TMPDIR:-/tmp}/fquarry-bd-001.04.XXXXXX")"
+    # Tests open Unix sockets below TMPDIR and add up to 18 bytes to it. Linux allows 107; a worker's folder is longer.
+    : "${TMPDIR:=/tmp}"
+    ((${#TMPDIR} <= 80)) || export TMPDIR=/var/tmp
+    WORK="$(mktemp -d "$TMPDIR/fquarry-bd-001.04.XXXXXX")"
     for step in "$@"; do run_one "$step"; done
     [[ "$(source_digest)" == "$DIGEST" ]] || { echo "bd-001.04: the files changed during the run" >&2; exit 8; }
     ((FAILED == 0)) || exit 8
