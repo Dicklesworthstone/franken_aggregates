@@ -210,7 +210,17 @@ fn observe(host_id: &str) -> Result<HostObservation, String> {
         .filter(|name| secret(name))
         .map(|name| format!("environment variable {name}"))
         .collect();
-    let mut folders = vec![PathBuf::from("/")];
+    let (repositories, logins) = search(Path::new("/"));
+    host.repositories = repositories;
+    host.credentials.extend(logins);
+    host.credentials.sort();
+    Ok(host)
+}
+
+/// The Git repositories below `root` and the files that hold a login, both sorted. `proc`, `sys` and `dev` are left out.
+fn search(root: &Path) -> (Vec<String>, Vec<String>) {
+    let (mut repositories, mut logins) = (Vec::new(), Vec::new());
+    let mut folders = vec![root.to_owned()];
     while let Some(folder) = folders.pop() {
         // What this user cannot open is out of its reach.
         let Ok(entries) = fs::read_dir(&folder) else {
@@ -220,12 +230,12 @@ fn observe(host_id: &str) -> Result<HostObservation, String> {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if entry.file_type().is_ok_and(|kind| kind.is_dir())
-                && !(folder == Path::new("/") && ["proc", "sys", "dev"].contains(&name.as_str()))
+                && !(folder == root && ["proc", "sys", "dev"].contains(&name.as_str()))
             {
                 folders.push(entry.path());
             }
             if is_credential(&folder, &name) {
-                host.credentials.push(entry.path().display().to_string());
+                logins.push(entry.path().display().to_string());
             }
             names.insert(name);
         }
@@ -234,12 +244,12 @@ fn observe(host_id: &str) -> Result<HostObservation, String> {
                 .iter()
                 .all(|n| names.contains(*n))
         {
-            host.repositories.push(folder.display().to_string());
+            repositories.push(folder.display().to_string());
         }
     }
-    host.repositories.sort();
-    host.credentials.sort();
-    Ok(host)
+    repositories.sort();
+    logins.sort();
+    (repositories, logins)
 }
 
 /// Whether the file is where git, ssh, gh or cargo keep a login.
@@ -644,6 +654,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fquarry_verify::gates::bundle::PathDigest;
 
     #[test]
     fn logins_are_found_where_the_tools_keep_them() {
@@ -727,5 +738,197 @@ mod tests {
         altered[middle] ^= 1;
         fs::write(&whole, altered).unwrap();
         assert!(commit_of_pack(&whole).is_err());
+    }
+
+    #[test]
+    fn the_search_finds_repositories_and_logins_below_its_root() {
+        let folder = TempDir::new().unwrap();
+        let root = folder.path();
+        for made in ["clone/.git", "bare/objects", "bare/refs", "half/refs"] {
+            fs::create_dir_all(root.join(made)).unwrap();
+        }
+        fs::create_dir_all(root.join("home/.ssh")).unwrap();
+        fs::create_dir_all(root.join("home/sys")).unwrap();
+        fs::create_dir(root.join("sys")).unwrap();
+        for file in [
+            "bare/HEAD",
+            "half/HEAD",
+            "home/.ssh/id_rsa",
+            "home/sys/.netrc",
+            "sys/.netrc",
+        ] {
+            fs::write(root.join(file), "").unwrap();
+        }
+        let below = |names: [&str; 2]| names.map(|name| root.join(name).display().to_string());
+        let (repositories, logins) = search(root);
+        assert_eq!(repositories, below(["bare", "clone"]));
+        assert_eq!(logins, below(["home/.ssh/id_rsa", "home/sys/.netrc"]));
+    }
+
+    /// Linux gives a real network card a `device` entry below `/sys/class/net`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_host_is_seen_with_every_network_card_and_without_its_loopback() {
+        let host = observe("here").unwrap();
+        assert_eq!(host.host_id, "here");
+        assert!(!host.network_interfaces.contains(&"lo".to_owned()));
+        for card in fs::read_dir("/sys/class/net").unwrap().flatten() {
+            if card.path().join("device").exists() {
+                let name = card.file_name().to_string_lossy().into_owned();
+                assert!(host.network_interfaces.contains(&name), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_copied_folder_is_whole_and_writable() {
+        let folder = TempDir::new().unwrap();
+        let (from, to) = (folder.path().join("from"), folder.path().join("to"));
+        fs::create_dir_all(from.join("sub/empty")).unwrap();
+        fs::write(from.join("sub/a"), "a\n").unwrap();
+        let mut sealed = fs::metadata(from.join("sub/a")).unwrap().permissions();
+        sealed.set_readonly(true);
+        fs::set_permissions(from.join("sub/a"), sealed).unwrap();
+
+        copy_folder(&from, &to).unwrap();
+        assert!(to.join("sub/empty").is_dir());
+        assert_eq!(fs::read(to.join("sub/a")).unwrap(), b"a\n");
+        fs::write(to.join("sub/a"), "b\n").unwrap();
+        assert_eq!(fs::read(from.join("sub/a")).unwrap(), b"a\n");
+        assert!(copy_folder(&from, &to).is_err()); // never into a folder that is there
+    }
+
+    const MANIFEST: &str = "[package]\nname = \"a\"\nversion = \"1.2.3\"\n";
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// A gzipped tar with `members`, as `cargo publish` makes it, and its SHA-256 as `shasum` sees it.
+    fn packed(home: &Path, members: &[(&str, &str)]) -> (PathBuf, String) {
+        let path = home.join("a.crate");
+        let mut words = vec![OsStr::new("-czf"), path.as_os_str()];
+        words.extend([OsStr::new("-C"), home.as_os_str()]);
+        for (name, text) in members {
+            fs::create_dir_all(home.join(name).parent().unwrap()).unwrap();
+            fs::write(home.join(name), text).unwrap();
+            words.push(OsStr::new(name));
+        }
+        tool("tar", home, &words, Stdio::null()).unwrap();
+        let words = [OsStr::new("-a"), OsStr::new("256"), path.as_os_str()];
+        let said = tool("shasum", home, &words, Stdio::null()).unwrap();
+        let sum = String::from_utf8(said).unwrap()[..64].to_owned();
+        (path, sum)
+    }
+
+    #[test]
+    fn a_crate_is_what_its_own_files_say() {
+        let recorded = format!(r#"{{"git": {{"sha1": "{COMMIT}"}}, "path_in_vcs": ""}}"#);
+        let published = ("a-1.2.3/.cargo_vcs_info.json", recorded.as_str());
+        let manifest = ("a-1.2.3/Cargo.toml", MANIFEST);
+        for (members, commit) in [
+            (vec![manifest, published], Some(COMMIT)),
+            (vec![manifest], None),
+        ] {
+            let folder = TempDir::new().unwrap();
+            let (path, sum) = packed(folder.path(), &members);
+            let found = read_crate(&path).unwrap();
+            assert_eq!((&*found.name, &*found.version), ("a", "1.2.3"));
+            assert_eq!((found.sha256, found.commit.as_deref()), (sum, commit));
+        }
+        for (members, why) in [
+            (vec![manifest, ("b/Cargo.toml", MANIFEST)], "2 top folders"),
+            (
+                vec![("a/Cargo.toml", "[package]\nname = \"a\"\n")],
+                "no name and version",
+            ),
+            (vec![("a/lib.rs", "")], "tar: "),
+        ] {
+            let folder = TempDir::new().unwrap();
+            let said = read_crate(&packed(folder.path(), &members).0).err();
+            assert!(said.as_ref().is_some_and(|s| s.contains(why)), "{said:?}");
+        }
+    }
+
+    /// A crate proves its version only with the checksum of every lock file that has it and the source of its pin.
+    #[test]
+    fn a_crate_counts_only_with_the_locked_checksum_and_the_pinned_source() {
+        let folder = TempDir::new().unwrap();
+        let home = folder.path();
+        let recorded = format!(r#"{{"git": {{"sha1": "{COMMIT}"}}}}"#);
+        let (path, sum) = packed(
+            home,
+            &[
+                ("a-1.2.3/Cargo.toml", MANIFEST),
+                ("a-1.2.3/.cargo_vcs_info.json", &recorded),
+            ],
+        );
+        let other = "0".repeat(64);
+        let lock = |file: &str, version: &str, checksum: &str| {
+            let text = format!(
+                "[[package]]\nname = \"a\"\nversion = \"{version}\"\nchecksum = \"{checksum}\"\n"
+            );
+            fs::create_dir_all(home.join(file).parent().unwrap()).unwrap();
+            fs::write(home.join(file), text).unwrap();
+        };
+        lock("Cargo.lock", "1.2.3", &sum);
+        lock("ingest/Cargo.lock", "1.2.3", &sum);
+        lock("oracle/Cargo.lock", "1.2.4", &other); // another version says nothing about this one
+        let here = Reproduction {
+            tree: home.to_owned(),
+            runner_kind: String::new(),
+            runner_host: String::new(),
+            archives: home.to_owned(),
+            pins: String::new(),
+            rows: String::new(),
+            host: OnceCell::new(),
+            bundle: OnceCell::new(),
+        };
+        let bytes = fs::read(&path).unwrap();
+        let pinned = |evidence_status| ReproduciblePin {
+            pin_id: "a@1.2.3".into(),
+            commit_or_version: "=1.2.3".into(),
+            remote_locator: None,
+            archive_bundle: Some(PathDigest {
+                path: "a.crate".into(),
+                digest: blake3_wire_digest(&bytes),
+            }),
+            evidence_status,
+            reference_only: false,
+        };
+        let checked = |source: &str| {
+            pinned(EvidenceStatus::CheckedAtPinnedSource {
+                pin: source.into(),
+                archive: None,
+            })
+        };
+        let identity = |pin: &ReproduciblePin| here.identity_of_crate(&path, pin).ok();
+        let right = Some("a =1.2.3".to_owned());
+        let wrong = Some(format!("a =1.2.3 with SHA-256 {sum}"));
+        assert_eq!(identity(&checked(&sum)), right);
+        assert_eq!(identity(&checked(COMMIT)), right);
+        assert_eq!(identity(&checked(&other)), wrong);
+        let unchecked = pinned(EvidenceStatus::NotReproducedHere { why: "x".into() });
+        assert!(matches!(
+            here.identity_of_crate(&path, &unchecked),
+            Err(Stop::Refused(PlanEvidenceError::UnresolvedPin(_)))
+        ));
+
+        let mut pin = checked(&sum);
+        assert_eq!(step_of(&pin), "resolve-a-1.2.3");
+        let measured = here.measure(home, &pin).ok().unwrap();
+        assert_eq!(
+            measured["a.crate"].digest,
+            pin.archive_bundle.clone().unwrap().digest
+        );
+        assert_eq!(measured["a.crate"].identity, "a =1.2.3");
+        assert!(
+            here.measure(&home.join("ingest"), &pin)
+                .ok()
+                .unwrap()
+                .is_empty()
+        );
+        pin.archive_bundle = None;
+        assert!(here.measure(home, &pin).ok().unwrap().is_empty());
+
+        lock("ingest/Cargo.lock", "1.2.3", &other);
+        assert_eq!(identity(&checked(&sum)), wrong);
     }
 }
