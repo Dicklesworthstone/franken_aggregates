@@ -35,12 +35,12 @@ use proptest::prelude::*;
 use tempfile::TempDir;
 use xtask::rider::{
     DEFAULT_M0_EVAL_UTC, EphemeralTestSigner, compute_license_sha256, cross_check_stack_lock,
-    evaluate_workflow_by_name, load_rider_registry_file, load_trusted_review_identity,
-    naive_spdx_only_classification, owner_review_identity, parse_rider_registry_toml,
-    resolve_and_verify_registry, resolve_and_verify_registry_with_sources,
-    resolve_target_from_source_dir, run_all_f1_controls, run_cli, sign_registry,
-    verify_disposition_signature, verify_disposition_signature_for_mode, verify_gate_lic_01_bundle,
-    write_gate_lic_01_bundle, write_gate_lic_01_bundle_with_trust,
+    evaluate_workflow_by_name, is_known_f1_control_id, load_rider_registry_file,
+    load_trusted_review_identity, naive_spdx_only_classification, owner_review_identity,
+    parse_rider_registry_toml, resolve_and_verify_registry,
+    resolve_and_verify_registry_with_sources, resolve_target_from_source_dir, run_all_f1_controls,
+    run_cli, sign_registry, verify_disposition_signature, verify_disposition_signature_for_mode,
+    verify_gate_lic_01_bundle, write_gate_lic_01_bundle, write_gate_lic_01_bundle_with_trust,
 };
 use xtask::stack_use::parse_and_validate_stack_lock;
 
@@ -301,6 +301,35 @@ fn test_rider_disposition_encode_decode_and_strict_toml_registry() {
     assert_eq!(err_status.code, FQUARRY_REF_269);
     assert_eq!(err_status.exit_code, FQUARRY_REF_269_EXIT);
     assert_eq!(err_status.reason, RiderRefusalReason::SchemaOrDecodeError);
+}
+
+#[test]
+fn the_closure_of_a_row_holds_the_targets_that_its_keys_name_and_no_unknown_key() {
+    let path = repo_root().join("registries/rider_dispositions.toml");
+    let reg = load_rider_registry_file(&path).expect("load real registry");
+    for row in &reg.dispositions {
+        let closure = reg.build_closure_manifest(row).expect("closure");
+        assert!(
+            closure
+                .targets
+                .iter()
+                .map(|t| &t.target_key)
+                .eq(&row.target_keys)
+        );
+        assert_eq!(
+            (&closure.workflow, &closure.closure),
+            (&row.workflow, &row.closure)
+        );
+
+        let mut other = row.clone();
+        other.target_keys.push("not-in-the-registry".to_string());
+        let refused = reg.build_closure_manifest(&other).expect_err("unknown key");
+        assert_eq!(
+            refused.reason,
+            RiderRefusalReason::DependencyManifestMismatch
+        );
+        assert!(refused.message.contains("`not-in-the-registry`"));
+    }
 }
 
 #[test]
@@ -1278,7 +1307,11 @@ fn test_restricted_party_predicate_and_all_f1_controls_and_fa_withdrawal() {
 
     let results = run_all_f1_controls(&reg, &bytes).expect("run_all_f1_controls");
     assert_eq!(results.len(), 8 + SingleFieldMutationKind::ALL.len());
+    for stranger in ["", "mutate-", "mutate-everything", "restricted-party-2"] {
+        assert!(!is_known_f1_control_id(stranger), "{stranger}");
+    }
     for res in &results {
+        assert!(is_known_f1_control_id(&res.control_id));
         assert!(
             res.passed,
             "control `{}` failed: exit={} expected={} detail={}",

@@ -528,6 +528,45 @@ fn test_classify_license_bytes_and_target_classification_tamper_refusal() {
 }
 
 #[test]
+fn one_target_with_the_rider_or_unknown_bytes_puts_the_whole_closure_under_the_gate() {
+    use LicenceClassification::{
+        MitWithOpenAiAnthropicRider as Rider, PermissiveNoRider as Free,
+        UnknownOrModifiedLicenseBytes as Unknown,
+    };
+    let (req, _, _) = make_pure_admitted_fixture(&repo_license_bytes());
+    let under_the_gate = |kinds: &[LicenceClassification]| {
+        let mut closure = req.closure_manifest.clone();
+        let target = closure.targets.remove(0);
+        closure.targets = kinds
+            .iter()
+            .map(|&classification| ResolvedLicenseTarget {
+                classification,
+                ..target.clone()
+            })
+            .collect();
+        closure.has_rider_or_unverified_target()
+    };
+    assert!(!Free.requires_rider_clearance());
+    assert!(!under_the_gate(&[]) && !under_the_gate(&[Free, Free]));
+    for kind in [Rider, Unknown] {
+        assert!(kind.requires_rider_clearance(), "{kind:?}");
+        assert!(under_the_gate(&[Free, kind]) && under_the_gate(&[kind, Free]));
+    }
+}
+
+#[test]
+fn only_the_owner_class_counts_in_production_and_each_class_signs_under_its_own_tag() {
+    let (owner, test) = (TrustRootClass::Owner, TrustRootClass::EphemeralTestOnly);
+    assert!(owner.is_production_eligible() && !test.is_production_eligible());
+    assert_eq!(owner.signing_domain_tag(), "fquarry.rider.disposition.v1");
+    assert_eq!(
+        test.signing_domain_tag(),
+        RIDER_EPHEMERAL_TEST_SIGNING_DOMAIN_TAG
+    );
+    assert_ne!(owner.signing_domain_tag(), test.signing_domain_tag());
+}
+
+#[test]
 fn test_review_signature_check_preimage_binding_and_pending_owner_review() {
     let bytes = repo_license_bytes();
     let (req, mut disp, sig_ok) = make_pure_admitted_fixture(&bytes);
