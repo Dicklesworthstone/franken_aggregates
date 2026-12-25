@@ -20,14 +20,17 @@ use fquarry_core::contract::{
     PopulationManifest, QuantityClaim, SearchRecord, SourceEvidence, SourceRecordId, SumRecipe,
     ValueState, aggregate_quantities,
 };
-use fquarry_core::ids::{ClaimId, EvidenceCutId, SimRunId, SimWorldId, UnitId};
+use fquarry_core::ids::{ClaimId, EvidenceCutId, SimRunId, SimWorldId, SupportId, UnitId};
 use fquarry_core::time::{AvailabilityBound, CutCompleteness, EvidenceCut};
 use fquarry_core::units::Qty;
 use fquarry_ledger::CasError;
 use fquarry_ledger::authorized_reservation::replay_authorized_reservations;
 use fquarry_ledger::cell::{Cell, CellError};
+use fquarry_ledger::import::{ImportSource, ImportState, read_imported_cut};
 use fquarry_ledger::journal::{JournalContext, JournalError, JournalLimits, JournalTip};
-use fquarry_ledger::read_cut::{CutSelector, ReadCutRequest, ReadPurpose, ReadSnapshot};
+use fquarry_ledger::read_cut::{
+    CutSelector, FreshnessLimits, ReadCutRequest, ReadPurpose, ReadSnapshot,
+};
 use fquarry_ledger::reservation::{
     ReservationConfig, ReservationError, ReservationLimits, ReservationScope, ResourceSpec,
 };
@@ -672,6 +675,38 @@ struct LedgerQuery {
     /// Optional explicit metadata for a portable, independently verifiable export.
     /// A caller's metadata is not itself a build or determinism admission.
     export: Option<ReplayBinding>,
+    imports: Option<ImportsInput>,
+}
+
+/// What a decision asks of imported evidence. The caller answers for the roster, the time and the limits.
+/// Without this input no support is required, and no read is good for a current decision.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportsInput {
+    sources: Vec<ImportSource>,
+    evaluated_at: AvailabilityBound,
+    /// `null`: the support is needed, and its limits are unknown.
+    required: BTreeMap<SupportId, Option<LimitsInput>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LimitsInput {
+    max_age_ns: ExactU128,
+    max_processing_lag_ns: ExactU128,
+}
+
+impl ImportsInput {
+    fn required(&self) -> BTreeMap<SupportId, Option<FreshnessLimits>> {
+        let limits = |own: &LimitsInput| FreshnessLimits {
+            max_age_ns: own.max_age_ns.value(),
+            max_processing_lag_ns: own.max_processing_lag_ns.value(),
+        };
+        let supports = self.required.iter();
+        supports
+            .map(|(support, own)| (support.clone(), own.as_ref().map(limits)))
+            .collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -788,23 +823,29 @@ pub fn query_ledger(
         .map(TipInput::resolve)
         .transpose()?;
     let cell = Cell::open_existing(&query.store, context.clone(), JournalLimits::default())?;
-    let snapshot = cell.read_cut(
-        &ReadCutRequest {
-            selector: if historical {
-                CutSelector::At(expected.clone())
-            } else {
-                CutSelector::Active
-            },
-            purpose: if historical {
-                ReadPurpose::Historical
-            } else {
-                ReadPurpose::CurrentDecision
-            },
-            required: BTreeMap::new(),
-            evaluated_at: AvailabilityBound::Unknown,
+    let mut request = ReadCutRequest {
+        selector: if historical {
+            CutSelector::At(expected.clone())
+        } else {
+            CutSelector::Active
         },
-        None,
-    )?;
+        purpose: if historical {
+            ReadPurpose::Historical
+        } else {
+            ReadPurpose::CurrentDecision
+        },
+        required: BTreeMap::new(),
+        evaluated_at: AvailabilityBound::Unknown,
+    };
+    let (snapshot, imported) = match &query.imports {
+        None => (cell.read_cut(&request, None)?, None),
+        Some(own) => {
+            request.required = own.required();
+            request.evaluated_at = own.evaluated_at.clone();
+            let (snapshot, state) = read_imported_cut(&cell, &own.sources, &request)?;
+            (snapshot, Some(state))
+        }
+    };
     let journal = snapshot.journal();
     if !historical && journal.tip() != expected.as_ref() {
         return Err(QueryError::new(
@@ -819,7 +860,7 @@ pub fn query_ledger(
         .filter(|_| route == "ledger replay")
         .map(|input| -> Result<_, QueryError> { Ok((input.resolve(&context)?, input.authorized)) })
         .transpose()?;
-    project_ledger(
+    let mut output = project_ledger(
         route,
         &snapshot,
         expected.as_ref(),
@@ -828,7 +869,79 @@ pub fn query_ledger(
             .as_ref()
             .map(|(config, authorized)| (config, *authorized)),
         query.export.as_ref(),
-    )
+    )?;
+    if let Some(state) = &imported {
+        project_imports(&mut output, &snapshot, state, require_current);
+    }
+    Ok(output)
+}
+
+/// How many gaps and how many disputed numbers of one source an answer lists. The counts are exact.
+const LISTED: usize = 32;
+
+/// Add what the imports up to the served head hold, and what follows from it for the decision.
+fn project_imports(
+    output: &mut QueryOutput,
+    snapshot: &ReadSnapshot,
+    state: &ImportState,
+    require_current: bool,
+) {
+    let count = |number: usize| ExactU128(number as u128);
+    let supports = snapshot.evidence().supports().iter().map(|(id, own)| {
+        let seen = own.observation.as_ref();
+        let limits = own.limits.map(|limits| {
+            json!({
+                "max_age_ns": ExactU128(limits.max_age_ns),
+                "max_processing_lag_ns": ExactU128(limits.max_processing_lag_ns),
+            })
+        });
+        let value = json!({
+            "observed_through": seen.map(|own| &own.observed_through),
+            "available_at": seen.map(|own| &own.available_at),
+            "admitted_at": seen.map(|own| &own.admitted_at),
+            "completeness": seen.map(|own| &own.completeness),
+            "age_ns": own.age_ns.map(ExactU128),
+            "processing_lag_ns": own.processing_lag_ns.map(ExactU128),
+            "limits": limits,
+            "degradation": own.degradation.map(|reason| format!("{reason:?}")),
+        });
+        (id.to_string(), value)
+    });
+    output.data["read_evidence"]["supports"] = Value::Object(supports.collect());
+    let sources = state.sources().iter().map(|(id, own)| {
+        let (gaps, disputed) = (own.gaps(), own.open_conflicts());
+        let ends = |gap: &(u128, u128)| [ExactU128(gap.0), ExactU128(gap.1)];
+        let value = json!({
+            "support": own.support(),
+            "events": count(own.events().count()),
+            "corrections": count(own.corrections().count()),
+            "high_water": own.high_water().map(ExactU128),
+            "missing": ExactU128(own.missing()),
+            "gaps": count(gaps.len()),
+            "first_gaps": gaps.iter().take(LISTED).map(ends).collect::<Vec<_>>(),
+            "open_conflicts": count(disputed.len()),
+            "first_open_conflicts":
+                disputed.iter().take(LISTED).copied().map(ExactU128).collect::<Vec<_>>(),
+            "resume_at": ExactU128(own.resume_at()),
+        });
+        (id.to_string(), value)
+    });
+    output.data["imports"] = Value::Object(sources.collect());
+    if !require_current {
+        return;
+    }
+    match snapshot.evidence().require_current() {
+        Ok(()) => output.data["current_decision_admission"] = json!("Eligible"),
+        Err(refused) => {
+            let refusals = output.warnings.iter_mut();
+            for warning in refusals.filter(|own| own.code == refused.code()) {
+                warning.summary = format!(
+                    "the imported evidence is no basis for a current decision: {:?}",
+                    refused.0
+                );
+            }
+        }
+    }
 }
 
 /// Resolve a real stored head or original occurrence using the installed

@@ -1,0 +1,16 @@
+{
+  "schema": "fquarry.import-fixture.v1",
+  "synthetic": true,
+  "basis": "Plan §13.7, read-cut controls. The lag limit and the sizes of the burst and of the long history are this fixture's own. No service threshold follows from them.",
+  "decision": {
+    "observed_minute": 0,
+    "available_minute": 1,
+    "admitted_minute": 2,
+    "asked_minutes": [3, 8],
+    "max_age_minutes": 5,
+    "max_lag_minutes": 2
+  },
+  "interrupted": { "first": 10, "through": 12, "cut_off": [10, 12, 12], "resumed": [11], "reused": 12 },
+  "burst": { "parts": 1, "events_per_part": 1200 },
+  "long_history": { "parts": 40, "events_per_part": 30 }
+}

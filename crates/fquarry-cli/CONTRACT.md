@@ -625,6 +625,20 @@ Optional `reservation` contains `scope`, `resources`, `expected_configuration` a
 `quantum` and exact `opening`. The configuration digest is checked before replay. The flag
 selects plain or authorized historical reservation replay; it grants no new authority.
 
+Optional `imports` asks whether the imported evidence of the cell carries a current decision (BD-059.01). It contains
+
+- `sources`: for each source its `source`, `support`, `first` number, `key_id` and Ed25519 `public_key` in hex;
+- `evaluated_at`: `{"Witnessed":{"at":"<ns>","witness":"<id>"}}` or `"Unknown"`;
+- `required`: for each support that the decision needs, `max_age_ns` and `max_processing_lag_ns`, or `null` if its
+  limits are unknown.
+
+The answer then reports age, lag, limits, coverage and the reason of a refusal per support in
+`read_evidence.supports`, and per source in `imports` the distinct events, gaps, missing numbers, open conflicts and the
+number to go on with. At most 32 gaps and 32 conflicts of a source are listed; the counts are exact. With
+`--require-current` the admission is `Eligible` when every required support is whole and within its limits. The
+roster, the time and the limits are the caller's. Without `imports` no support is required and `--require-current`
+always withholds.
+
 Without a reservation configuration, replay checks effect identities. With one, it also runs
 the existing reducer and reports physical, reserved and free amounts. Raw request bodies are
 not exported. Results identify `VerifiedWithinSelectedPrefix`, retain unknown coverage and

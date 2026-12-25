@@ -527,6 +527,40 @@ and membership together. A sibling branch at the same sequence cannot supply an 
 An empty prefix has no recorded head to bind. Exhaustive callers still require a complete
 source roster. Source timestamp attestation remains the caller's responsibility.
 
+## Import in parts (BD-059.01)
+
+`import` takes the events of an offline collector (§13.4). The source numbers its events from a start that the
+reader's roster fixes, and signs every part (`fquarry.import-part.v1`, Ed25519) together with the last number that it
+had given out and the instant up to which it had seen everything. The cell keeps one frame per part that brought
+something new. An exact repeat writes nothing. Everything else is folded from those frames, and every fold checks the
+signatures again.
+
+- **Gaps.** A number up to the stated last one that the journal does not hold is missing. `resume_at` names the first.
+- **Reuse.** The content that came first under a number stands. Another content is recorded, reported in `conflicts`
+  (`require_no_conflict`: FQUARRY-REF-306, exit 6) and posts nothing. It stays open until a later event names the
+  number in `corrects`.
+- **Reads.** `read_imported_cut` is `Cell::read_cut` with the observations of the head that it serves, taken under
+  the same lock. A gap or an open conflict gives `CoverageGap`, so the read is no basis for a current decision
+  (FQUARRY-REF-238, exit 4). The age runs from the instant up to which the source had seen everything. The lag runs
+  from the instant at which the last needed part was available to the one at which the last was admitted. An unknown
+  instant stays unknown. A support without a source in the roster has no observation.
+- **Checkpoint.** `resume_from` tells each source where to start again, from the head that an outside witness signed.
+  What came after that head comes again and posts nothing twice. It checks the signature and the place of the head,
+  not whether the witness saw every occurrence.
+
+| Code | Exit | Meaning here |
+| --- | ---: | --- |
+| FQUARRY-REF-231 | 6 | Source or support is not the roster's, the part is not synthetic, or the witnessed head is not in the journal. |
+| FQUARRY-REF-232 | 8 | Wrong schema, key or signature, a number outside the source's own count, or times that run backwards. |
+| FQUARRY-REF-235 | 5 | The roster names a support or a source twice, or holds a malformed key. |
+| FQUARRY-REF-236 | 8 | More than 512 KiB or 16,384 keys in one part, or a count past 64 bits. |
+
+Limits. The signature shows who numbered the events, not that the source saw everything, or when. A source that
+changes its key needs a new name, since old frames are checked with the roster's key. Each import replays the whole
+journal, and a cell holds at most 4,096 frames and 16 MiB. No service threshold is set. The tests are
+`tests/imports.rs`; `tests/e2e/bd-059.01.sh` runs the read-cut controls of §13.7 through the example `import_case`
+and `fquarry ledger show`.
+
 ## Fenced authority and resource admission
 
 `authorized_reservation` composes the core authority validator with the existing

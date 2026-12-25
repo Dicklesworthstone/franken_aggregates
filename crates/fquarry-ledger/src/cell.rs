@@ -474,6 +474,45 @@ impl Cell {
         G: FnOnce(&VerifiedJournal) -> Result<ReadCutRequest, CellError>,
     {
         let _guard = self.lock(false)?;
+        let (request, active, journal) = self.select_locked(select)?;
+        Ok(ReadSnapshot::assess(
+            journal,
+            active.as_ref(),
+            &request,
+            observations,
+        ))
+    }
+
+    /// As `read_cut`, for observations that the selected prefix holds itself. They are derived under the
+    /// lock of the selection, so they belong to the served head. The callback must be read-only and must
+    /// not recursively enter this cell.
+    pub fn read_cut_observed<F>(
+        &self,
+        request: &ReadCutRequest,
+        observe: F,
+    ) -> Result<ReadSnapshot, CellError>
+    where
+        F: FnOnce(&VerifiedJournal) -> Result<HeadObservations, CellError>,
+    {
+        let _guard = self.lock(false)?;
+        let (request, active, journal) = self.select_locked(|_| Ok(request.clone()))?;
+        let observations = observe(&journal)?;
+        Ok(ReadSnapshot::assess(
+            journal,
+            active.as_ref(),
+            &request,
+            Some(&observations),
+        ))
+    }
+
+    /// The caller holds the lock. Returns the request, the active head and the selected prefix.
+    fn select_locked<G>(
+        &self,
+        select: G,
+    ) -> Result<(ReadCutRequest, Option<JournalTip>, VerifiedJournal), CellError>
+    where
+        G: FnOnce(&VerifiedJournal) -> Result<ReadCutRequest, CellError>,
+    {
         let (active, _, mut journal) = self.active_locked()?;
         let request = select(&journal)?;
         if let CutSelector::At(selected) = &request.selector
@@ -492,12 +531,7 @@ impl Cell {
             }
             journal = self.journal.verify(&self.context, selected.as_ref())?;
         }
-        Ok(ReadSnapshot::assess(
-            journal,
-            active.as_ref(),
-            &request,
-            observations,
-        ))
+        Ok((request, active, journal))
     }
 
     /// Claim a fresh monotonic epoch. This invalidates older writer handles.
@@ -983,6 +1017,10 @@ pub struct CellWriter {
 }
 
 impl CellWriter {
+    /// The cell, to read it between commits. Inside a callback of `commit` it is locked.
+    pub fn cell(&self) -> &Cell {
+        &self.cell
+    }
     pub fn epoch(&self) -> u64 {
         self.epoch
     }

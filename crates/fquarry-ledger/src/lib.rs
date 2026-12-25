@@ -17,6 +17,7 @@ pub mod effect;
 pub mod fault;
 pub mod forecast_registry;
 pub mod frame;
+pub mod import;
 pub mod journal;
 pub mod obligation_store;
 pub mod read_cut;
