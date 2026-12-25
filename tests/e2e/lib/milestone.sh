@@ -32,6 +32,7 @@ held() {
     exit 8
   fi
   cat "$OUT/held.json"
+  ((status >= 2 && status <= 9)) || status=8 # a crash or a signal is not an answer of `fquarry-verify`
   exit "$status"
 }
 
