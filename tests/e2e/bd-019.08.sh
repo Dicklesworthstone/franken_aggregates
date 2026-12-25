@@ -27,7 +27,7 @@ LOG="$OUT/steps.jsonl"
 WORK="$OUT/work"
 mkdir -p "$WORK"
 
-"$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG" >"$OUT/begin.json"
+"$XTASK_BIN" e2e-log begin --run-id "$RUN_ID" --roster "$ROSTER" --log "$LOG" >"$OUT/begin.json" || exit 8
 
 step() { # <name> <expected exit> [e2e-log options...] -- <command...>
   local name="$1" want="$2"

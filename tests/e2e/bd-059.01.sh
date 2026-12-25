@@ -37,7 +37,7 @@ printf '%s\n' "${STEPS[@]}" |
   jq -R --argjson fields "$FIELDS" '{step: ., world: "Sim", required_detail_fields: $fields}' |
   jq -s '{schema: "fquarry.step_roster.v1", roster_id: "bd-059.01", steps: .}' >"$OUT/roster.json"
 LOG=(--log "$OUT/steps.jsonl" --roster "$OUT/roster.json" --run-id "$RUN_ID")
-"$BIN/xtask" e2e-log begin "${LOG[@]}" >/dev/null
+"$BIN/xtask" e2e-log begin "${LOG[@]}" >/dev/null || stop "the step log does not begin" 8
 
 # step NAME EXIT CODE INPUT PROGRAM ARG...: CODE is the expected refusal or -
 step() {
