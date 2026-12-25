@@ -4,6 +4,8 @@
 # GATE is a folder of crates/fquarry-verify/fixtures/known_answers. STEPS are checks of the gate's own, one name or more
 # joined by commas: after the cases, `PROGRAM ARG... NAME` runs for each, finds the cases' answers in
 # $OUT/cases/*.answer and must end with exit 0.
+#   battery.sh log GATE CASE_PROGRAM REGEX
+# only runs and records the registered cases whose names match, for a second target of a gate: no bundle, no verdict.
 #
 # Steps: pins, every registered case and control, STEPS, oracle, bundle, verify, and verify-mutated-omit, -reorder,
 # -duplicate and -alter. `xtask e2e-log run` runs and records each one. What a case must answer comes from the gate's
@@ -47,7 +49,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 REPO="$PWD"
-MODE="${1:?run or bundle}" GATE="${2:?gate folder}" CASE_PROGRAM="${3:?case program}"
+MODE="${1:?run, log or bundle}" GATE="${2:?gate folder}" CASE_PROGRAM="${3:?case program}"
 OWN_STEPS="${4:-}"
 shift $(($# < 4 ? $# : 4)) # what is left runs each of the gate's own steps
 FIXTURES="crates/fquarry-verify/fixtures/known_answers"
@@ -185,7 +187,9 @@ if [[ "$MODE" == bundle ]]; then
   bundle
   exit 0
 fi
-[[ "$MODE" == run ]] || stop "unknown mode $MODE" 2
+[[ "$MODE" == run || "$MODE" == log ]] || stop "unknown mode $MODE" 2
+ONLY="" # every registered case
+[[ "$MODE" == run ]] || { ONLY="${OWN_STEPS:?the cases to log}" OWN_STEPS=""; }
 
 for binary in "$XTASK" "$VERIFY" "$CASE"; do
   [[ -x "$binary" ]] || stop "missing $binary; build xtask, fquarry-verify and the example $CASE_PROGRAM first" 5
@@ -212,7 +216,8 @@ if [[ -z "${BATTERY_MANIFEST:-}" ]]; then
 fi
 CUT="$(python3 -I -c 'import json,sys
 print(json.load(open(sys.argv[1]))["registration"]["expected_steps"][0]["expected_cut"])' "$STAGE")"
-stages steps >"$OUT/steps"
+stages steps | awk -F '\t' -v only="$ONLY" '$1 ~ only' >"$OUT/steps"
+[[ -s "$OUT/steps" ]] || stop "no registered case matches $ONLY" 2
 stages inputs >"$OUT/inputs"
 if [[ -n "$PINS" ]]; then
   for record in "$PINS"/*.build.json; do
@@ -267,16 +272,18 @@ export BATTERY_BIN_DIR="$BIN_DIR" BATTERY_STAGE="$STAGE" RUN_ID OUT COMMIT TREE 
 
 LOG="$OUT/smoke_log.jsonl" ROSTER="$OUT/roster.json"
 ORACLE="$(oracle_of "$STAGE")"
-python3 -I - "$OUT/steps" "$GATE" "$ROSTER" "$OWN_STEPS${ORACLE:+,oracle}" $(cut -f1 "$OUT/altered") <<'PY'
+python3 -I - "$OUT/steps" "$GATE" "$ROSTER" "$MODE" "$OWN_STEPS${ORACLE:+,oracle}" $(cut -f1 "$OUT/altered") <<'PY'
 import json, sys
 lines = [line.rstrip("\n").split("\t") for line in open(sys.argv[1])]
 worlds = {line[0]: line[5] for line in lines}
 fields = ["case_id", "expected_digest", "inputs_digest"]
+after = [] if sys.argv[4] == "log" else [
+    *filter(None, sys.argv[5].split(",")), "bundle", "verify",
+    *(f"verify-mutated-{change}" for change in ["omit", "reorder", "duplicate", "alter", *sys.argv[6:]])]
 steps = [
     {"step": step, "world": worlds.get(step, "Replay"),
      "required_detail_fields": fields + (["receipt_id"] if step == "verify" else [])}
-    for step in ["pins", *worlds, *filter(None, sys.argv[4].split(",")), "bundle", "verify",
-                 *(f"verify-mutated-{change}" for change in ["omit", "reorder", "duplicate", "alter", *sys.argv[5:]])]
+    for step in ["pins", *worlds, *after]
 ]
 roster = {"schema": "fquarry.step_roster.v1", "roster_id": f"{sys.argv[2]}-e2e-v2", "steps": steps}
 json.dump(roster, open(sys.argv[3], "x"))
@@ -296,6 +303,15 @@ step pins 0 - --input "stage=$STAGE" --input "manifest=$MANIFEST" --stdout-file 
 mkdir "$OUT/cases"
 [[ -z "${BATTERY_CASES_AS:-}" ]] || chown "$BATTERY_CASES_AS" "$OUT/cases"
 log_cases "" "$LOG" "$ROSTER" "$RUN_ID" "$OUT/cases"
+finish() { # WHAT: check the whole log, and say what it shows
+  "$XTASK" e2e-log check --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --expect-tail "$TAIL" --require-observed \
+    >"$OUT/check.out" || stop "the log does not check: $(cat "$OUT/check.out")"
+  echo "$GATE: $1; log $LOG"
+}
+if [[ "$MODE" == log ]]; then
+  finish "$(grep -c '' "$OUT/steps") cases answered as registered at commit $COMMIT, without bundle or verdict"
+  exit 0
+fi
 own_options=()
 while read -r input; do own_options+=(--input "$input"); done <"$OUT/inputs"
 for detail in ${BATTERY_STEP_DETAILS:-}; do own_options+=(--detail-from-stdout "$detail"); done
@@ -345,9 +361,7 @@ for change in omit reorder duplicate alter $(cut -f1 "$OUT/altered"); do
     stop "the $change bundle was refused for another reason: $(cat "$OUT/$change.out")"
 done
 
-"$XTASK" e2e-log check --log "$LOG" --roster "$ROSTER" --run-id "$RUN_ID" --expect-tail "$TAIL" --require-observed \
-  >"$OUT/check.out" || stop "the log does not check: $(cat "$OUT/check.out")"
 custody="one OS user, self-check only"
 [[ -z "$PRODUCER" || -z "$VERIFIER" ]] || custody="$PRODUCER and $VERIFIER"
 refused="$((4 + ${#more[@]} / 2))"
-echo "$GATE: verdict Pass at commit $COMMIT ($custody); the $refused altered bundles were refused; log $LOG"
+finish "verdict Pass at commit $COMMIT ($custody); the $refused altered bundles were refused"

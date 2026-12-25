@@ -22,6 +22,9 @@
 # 0); verify-mutated-omit, -reorder, -duplicate and -alter, and one more for each of the first, fifth and sixth control,
 # in which its answer stands for that of the case it alters (exit 8 each).
 #
+# `bd-021.15.sh threads` logs the 150 steps of part H alone. That is the run for aarch64-apple-darwin: the figures and
+# digests have to be the registered ones there too, while the answers of `oracle-builds` name the SciPy of the runner.
+#
 # lib/battery.sh describes the run, its environment and what it does not show. SciPy runs in the host's `python3`; its
 # version is one of the three that `oracle-builds` answers with.
 set -euo pipefail
@@ -31,6 +34,7 @@ BIN_DIR="${BATTERY_BIN_DIR:-${CARGO_TARGET_DIR:-target}/debug}"
 BATTERY_PINS="$(bash tests/e2e/lib/ship.sh "fquarry-oracles=$BIN_DIR/fquarry-oracles")"
 export BATTERY_PINS
 export BATTERY_CASE_DETAILS="threads=/report/threads target=/report/target oracle_build=/report/oracle_build"
+[[ "${1:-}" != threads ]] || exec bash tests/e2e/lib/battery.sh log int-num-001 int_num_case '^int-.*-t(1|4|16)$'
 BATTERY_CASE_DETAILS+=" comparisons=/report/comparisons"
 export BATTERY_ALTERED="mut-thread-16-digest=int-l-a-t16 mut-lp-objective=int-l-a-highs mut-tail-p-089=int-t-01"
 exec bash tests/e2e/lib/battery.sh run int-num-001 int_num_case
