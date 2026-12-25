@@ -5,8 +5,8 @@ end to end. It also includes a national and metro digital twin built from free p
 built on [asupersync](https://github.com/Dicklesworthstone/asupersync) and the franken suite, and it extends
 FrankenSim and its materials database.
 
-> **Status: M0 is built, and 32 of its 40 exit stages have an independent `Pass` at commit `e44ef91`.** The
-> [status note](#repository-layout) below the repository layout names the other eight and what they wait for.
+> **Status: M0 is built, and 33 of its 40 exit stages have an independent `Pass` at commit `e44ef91`.** The
+> [status note](#repository-layout) below the repository layout names the other seven and what they wait for.
 > The repository includes exact quantity and money primitives, temporal and claim semantics, a durable journal
 > and reservation machinery, public-data capture tooling, and an initial `fquarry` read surface.
 > The CLI exposes synthetic local calculations, bounded reads and owner-provisioned Sim intake with durable
@@ -435,13 +435,12 @@ planning/
 - The tests pass in all three closures: 1,680 in `main`, 200 in `ingest` and 13 in `oracle`, with 11 ignored and
   none failed. `cargo check` and `cargo clippy -- -D warnings` exit 0 in `main` and `ingest`, and
   `cargo fmt --check` exits 0 in all three.
-- 32 of the 40 M0 `required_exit_stages` have a `Pass` from `fquarry-verify`, which ran as another OS user than the
+- 33 of the 40 M0 `required_exit_stages` have a `Pass` from `fquarry-verify`, which ran as another OS user than the
   one that made the bundle. One operator owns both users, so these receipts show separate custody and a rerun, not
   a second implementation.
-- Eight stages have none yet. GATE-LIC-01, GATE-DATA-01 and GATE-DATA-03 wait for the owner's licence signatures;
+- Seven stages have none yet. GATE-LIC-01, GATE-DATA-01 and GATE-DATA-03 wait for the owner's licence signatures;
   parts of the last two have passed on their own. GATE-SUB-STABLE-01 and GATE-STACK-USE-01 wait for a Linux build on
-  their registered runner. GATE-SEAL-01, the M0 collection (GATE-VERIFY-01, BD-068) and GATE-VERIFY-04 have not
-  finished.
+  their registered runner. The M0 collection (GATE-VERIFY-01, BD-068) and GATE-VERIFY-04 have not finished.
 
 A capability is *implemented* only when all seven conditions of plan §0.4 hold. The gate receipt is one of them.
 
