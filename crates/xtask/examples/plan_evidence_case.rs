@@ -654,7 +654,334 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fquarry_verify::gates::bundle::PathDigest;
+    use fquarry_verify::gates::bundle::{PathDigest, RunnerKind, RunnerReceipt, ToolchainDigest};
+    use fquarry_verify::plan_evidence::BuildRecord;
+    use fquarry_wire::canonical::to_jcs_bytes;
+
+    /// The bundle of this repository, without the archives and builds that `bd-057.sh prepare` measures.
+    fn own_bundle() -> (PathBuf, PlanEvidenceBundle) {
+        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let tree = tree.canonicalize().unwrap();
+        let bundle = assemble_plan_evidence_bundle(&tree, &AssemblyInputs::default()).unwrap();
+        (tree, bundle)
+    }
+
+    /// A clean host with these folders, on which `bundle` is already assembled.
+    fn clean_host(tree: &Path, archives: &Path, bundle: PlanEvidenceBundle) -> Reproduction {
+        Reproduction {
+            tree: tree.to_owned(),
+            runner_kind: "RchWorker".into(),
+            runner_host: "here".into(),
+            archives: archives.to_owned(),
+            pins: String::new(),
+            rows: String::new(),
+            host: OnceCell::from(HostObservation {
+                host_id: "here".into(),
+                ..HostObservation::default()
+            }),
+            bundle: OnceCell::from(bundle),
+        }
+    }
+
+    fn resealed(mut bundle: PlanEvidenceBundle) -> PlanEvidenceBundle {
+        bundle.bundle_digest = bundle.compute_bundle_digest().unwrap();
+        bundle
+    }
+
+    fn refused(answer: Result<Outcome, Stop>) -> Option<PlanEvidenceError> {
+        match answer {
+            Err(Stop::Refused(refused)) => Some(refused),
+            _ => None,
+        }
+    }
+
+    /// What a control found, its refusal code, and whether it holds.
+    fn control(answer: Result<Outcome, Stop>) -> Option<(String, &'static str, bool)> {
+        let outcome = answer.ok()?;
+        Some((outcome.found, outcome.refusal?, outcome.holds))
+    }
+
+    /// A bundle counts only if it is complete, and only with the bytes and the digest that it names.
+    #[test]
+    fn the_first_case_holds_for_a_whole_bundle_only() {
+        let (tree, mut bundle) = own_bundle();
+        let asked = |bundle: PlanEvidenceBundle| {
+            clean_host(&tree, &tree, bundle).outcome("assemble-bundle")
+        };
+        assert!(!asked(bundle.clone()).ok().unwrap().holds, "no archives");
+        for pin in &mut bundle.pins {
+            pin.archive_bundle = Some(PathDigest {
+                path: format!("{}.pack", pin.pin_id),
+                digest: blake3_wire_digest(b"a pack"),
+            });
+        }
+        let whole = resealed(bundle);
+        let outcome = asked(whole.clone()).ok().unwrap();
+        assert!(outcome.holds);
+        let found = format!("{} pins, 0 builds, 16 batteries", whole.pins.len());
+        assert_eq!(outcome.found, found);
+
+        let mut unscripted = whole.clone();
+        unscripted.research_scripts.clear();
+        assert!(!asked(resealed(unscripted)).ok().unwrap().holds);
+        let mut short = whole.clone();
+        let lost = short.known_answers.remove(0);
+        assert_eq!(
+            refused(asked(resealed(short))),
+            Some(PlanEvidenceError::Incomplete(format!(
+                "battery {} ({})",
+                lost.battery_id, lost.gate_id
+            )))
+        );
+        let mut other = whole;
+        other.plan.digest = blake3_wire_digest(b"another plan");
+        let path = other.plan.path.clone();
+        assert!(matches!(
+            refused(asked(other.clone())),
+            Some(PlanEvidenceError::BundleDigestMismatch { .. })
+        ));
+        assert!(matches!(
+            refused(asked(resealed(other))),
+            Some(PlanEvidenceError::FileDigestMismatch { path: named, .. }) if named == path
+        ));
+    }
+
+    #[test]
+    fn premises_and_batteries_answer_from_the_bundle() {
+        let (tree, bundle) = own_bundle();
+        let asked = |bundle: &PlanEvidenceBundle, case: &str| {
+            clean_host(&tree, &tree, bundle.clone()).outcome(case)
+        };
+        let premises = asked(&bundle, "check-premise-tags").ok().unwrap();
+        assert!(premises.holds);
+        let missing = premises.report["sources_without_receipt"].as_array();
+        assert_eq!(missing.unwrap().len(), bundle.sources.len());
+        let mut untagged = bundle.clone();
+        let mut entries = untagged.premises.iter_mut();
+        let fact = entries.find(|entry| entry.premise.label == PremiseLabel::Fact);
+        let fact = fact.unwrap();
+        fact.status = None;
+        let id = fact.premise.premise_id.clone();
+        assert_eq!(
+            refused(asked(&untagged, "check-premise-tags")),
+            Some(PlanEvidenceError::UntaggedPremise(id))
+        );
+        let mut without_facts = bundle.clone();
+        without_facts
+            .premises
+            .retain(|entry| entry.premise.label != PremiseLabel::Fact);
+        let nothing = asked(&without_facts, "check-premise-tags");
+        assert!(!nothing.ok().unwrap().holds);
+
+        // The answer is the digest of the outputs that the stage file registers.
+        let mut battery = bundle.known_answers.iter();
+        let battery = battery.find(|b| b.battery_id == "BD-021.01").unwrap();
+        let registered = to_jcs_bytes(&battery.expected_outputs, VERIFY_BUDGET).unwrap();
+        let rerun = asked(&bundle, "rerun-bd-021.01").ok().unwrap();
+        assert!(rerun.holds);
+        assert_eq!(rerun.found, blake3_wire_digest(&registered).to_string());
+        assert_eq!(
+            refused(asked(&bundle, "rerun-bd-099")),
+            Some(PlanEvidenceError::Incomplete("battery BD-099".into()))
+        );
+    }
+
+    /// A pack proves its pin. The pack of another commit, no pack and the word `HEAD` do not.
+    #[test]
+    fn a_pin_resolves_from_its_own_pack_only() {
+        let folder = TempDir::new().unwrap();
+        let ([commit, tree, blob], pack) = one_commit(folder.path());
+        let path = pack(&[&commit, &tree, &blob]);
+        let archive = PathDigest {
+            path: path.file_name().unwrap().to_str().unwrap().into(),
+            digest: blake3_wire_digest(&fs::read(&path).unwrap()),
+        };
+        let pin = |name: &str, commit: &str, archive: &PathDigest| ReproduciblePin {
+            pin_id: name.into(),
+            commit_or_version: commit.into(),
+            remote_locator: None,
+            archive_bundle: Some(archive.clone()),
+            evidence_status: EvidenceStatus::CheckedAtPinnedSource {
+                pin: commit.into(),
+                archive: None,
+            },
+            reference_only: false,
+        };
+        let absent = PathDigest {
+            path: "fa.pack".into(),
+            digest: archive.digest.clone(),
+        };
+        let own = pin("own@1", &commit, &archive);
+        let fa = pin("fa@455fd0fd", FA_PIN_FULL_COMMIT, &absent);
+        let other = pin("fa@f32c64a6", FA_MANIFEST_REFERENCE_COMMIT, &archive);
+        let (_, bundle) = own_bundle();
+        let asked = |pins: [&ReproduciblePin; 3], case: &str| {
+            let pins = pins.map(Clone::clone).to_vec();
+            let bundle = PlanEvidenceBundle {
+                pins,
+                ..bundle.clone()
+            };
+            clean_host(folder.path(), folder.path(), bundle).outcome(case)
+        };
+        let pins = [&own, &fa, &other];
+
+        let resolved = asked(pins, "resolve-own-1").ok().unwrap();
+        assert!(resolved.holds);
+        assert_eq!(resolved.found, commit);
+        assert_eq!(resolved.resolution.unwrap().resolved_id(), commit);
+        assert!(matches!(
+            refused(asked(pins, "resolve-fa-455fd0fd")),
+            Some(PlanEvidenceError::MissingArchive { .. })
+        ));
+        assert!(matches!(asked(pins, "resolve-own-2"), Err(Stop::Broken(_))));
+
+        let stands_in = format!("{commit} stands in for {FA_PIN_FULL_COMMIT}");
+        assert_eq!(
+            control(asked(pins, "neg-substituted-head")),
+            Some((stands_in, "FQUARRY-REF-232", true))
+        );
+        assert_eq!(
+            control(asked(pins, "neg-missing-archive")),
+            Some(("fa@455fd0fd".into(), "FQUARRY-REF-233", true))
+        );
+        // A control that meets another fault than its own is no answer.
+        let mut unread = other.clone();
+        unread.archive_bundle = Some(absent.clone());
+        assert!(matches!(
+            refused(asked([&own, &fa, &unread], "neg-substituted-head")),
+            Some(PlanEvidenceError::MissingArchive { .. })
+        ));
+        let mut bare = fa.clone();
+        bare.archive_bundle = None;
+        assert_eq!(
+            refused(asked([&own, &bare, &other], "neg-missing-archive")),
+            Some(PlanEvidenceError::UnresolvedPin("fa@455fd0fd".into()))
+        );
+        assert_eq!(
+            refused(asked([&own, &own, &own], "neg-missing-archive")),
+            Some(PlanEvidenceError::UnresolvedPin(FA_PIN_FULL_COMMIT.into()))
+        );
+    }
+
+    /// Three lock files and one generated source, and the builds that were measured on them.
+    fn measured_tree(tree: &Path) -> Vec<BuildRecord> {
+        let paths = LOCKS.map(|(_, _, lock)| lock).into_iter();
+        let digests: BTreeMap<String, WireDigest> = paths
+            .chain([GENERATED])
+            .map(|path| {
+                fs::create_dir_all(tree.join(path).parent().unwrap()).unwrap();
+                fs::write(tree.join(path), path).unwrap();
+                (path.to_owned(), blake3_wire_digest(path.as_bytes()))
+            })
+            .collect();
+        let file = |path: &str| PathDigest {
+            path: path.into(),
+            digest: digests[path].clone(),
+        };
+        let toolchain = ToolchainDigest {
+            channel: "1.100.0".into(),
+            digest: blake3_wire_digest(b"toolchain"),
+        };
+        let manifest = CleanBuildManifest {
+            source_tree: CleanBuildManifest::compute_source_tree_digest(&digests).unwrap(),
+            generated_sources: vec![file(GENERATED)],
+            allowlisted_env: vec![],
+            build_scripts_and_proc_macros: vec![],
+            toolchain: toolchain.clone(),
+            lock_checksums: digests["Cargo.lock"].clone(),
+            feature_union: blake3_wire_digest(b"features"),
+            runner: RunnerReceipt {
+                kind: RunnerKind::RchWorker,
+                host: "worker-1".into(),
+                toolchain,
+                clean_input_manifest: None,
+            },
+        };
+        LOCKS
+            .map(|(closure, _, lock)| BuildRecord {
+                closure,
+                target_triple: "x86_64-unknown-linux-gnu".into(),
+                cargo_lock: file(lock),
+                manifest: manifest.clone(),
+                manifest_digest: manifest.digest().unwrap(),
+            })
+            .to_vec()
+    }
+
+    #[test]
+    fn a_tree_is_the_measured_one_to_the_last_byte_and_file() {
+        let folder = TempDir::new().unwrap();
+        let tree = folder.path();
+        let builds = measured_tree(tree);
+        let (_, bundle) = own_bundle();
+        let asked = |builds: &[BuildRecord], case: &str| {
+            let bundle = PlanEvidenceBundle {
+                builds: builds.to_vec(),
+                ..bundle.clone()
+            };
+            clean_host(tree, tree, bundle).outcome(case)
+        };
+        let rebuilt = |builds: &[BuildRecord]| asked(builds, "rebuild-clean-manifest");
+        let altered = |builds: &[BuildRecord]| asked(builds, "neg-altered-compile-input");
+        let other_tree = |answer| {
+            matches!(
+                refused(answer),
+                Some(PlanEvidenceError::BuildTreeMismatch { .. })
+            )
+        };
+        let whole = rebuilt(&builds).ok().unwrap();
+        assert_eq!(
+            (whole.found.as_str(), whole.holds),
+            ("main, ingest, oracle", true)
+        );
+        assert!(!rebuilt(&builds[..2]).ok().unwrap().holds);
+        assert_eq!(
+            control(altered(&builds)),
+            Some((GENERATED.into(), "FQUARRY-REF-232", true))
+        );
+        assert_eq!(
+            refused(altered(&[])),
+            Some(PlanEvidenceError::Incomplete("builds".into()))
+        );
+        // The control names the file only if the manifest lists it as generated.
+        let mut unlisted = builds.clone();
+        for build in &mut unlisted {
+            build.manifest.generated_sources.clear();
+            build.manifest_digest = build.manifest.digest().unwrap();
+        }
+        assert!(other_tree(altered(&unlisted)));
+
+        // The control changed a copy, so this tree still is the measured one until it gets a file more.
+        assert!(rebuilt(&builds).ok().unwrap().holds);
+        fs::write(tree.join("build.rs"), "").unwrap();
+        assert!(other_tree(rebuilt(&builds)));
+        assert!(other_tree(altered(&builds)));
+    }
+
+    #[test]
+    fn a_finding_has_its_code_and_a_host_with_a_network_gets_no_answer() {
+        let (tree, bundle) = own_bundle();
+        let pins = bundle.pins.len();
+        let mut here = clean_host(&tree, &tree, bundle);
+        let names = here.names();
+        assert_eq!(names.len(), 1 + pins + 1 + 16 + 4);
+        assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len());
+        let found = |here: &Reproduction, case: &str| {
+            let finding = here.run(case).unwrap();
+            (finding.exit_code, finding.refusal_code, finding.holds)
+        };
+        let not_covered = || (8, Some("FQUARRY-REF-233".to_owned()), false);
+        assert_eq!(found(&here, "check-premise-tags"), (0, None, true));
+        assert_eq!(found(&here, "rerun-bd-099"), not_covered());
+        assert!(here.run("another-case").is_err());
+
+        let connected = HostObservation {
+            network_interfaces: vec!["eth0".into()],
+            ..here.host().unwrap().clone()
+        };
+        here.host = OnceCell::from(connected);
+        assert_eq!(found(&here, "check-premise-tags"), not_covered());
+    }
 
     #[test]
     fn logins_are_found_where_the_tools_keep_them() {
@@ -685,11 +1012,9 @@ mod tests {
         }
     }
 
-    /// Git names the commit of a pack from its bytes, and a pack that lost a file of the commit is refused.
-    #[test]
-    fn a_pack_proves_its_commit_only_when_complete() {
-        let folder = TempDir::new().unwrap();
-        let home = folder.path();
+    /// A repository below `home` with one commit of one file: the ids of the commit, its tree and its blob, and what
+    /// makes a pack of some of them.
+    fn one_commit(home: &Path) -> ([String; 3], impl Fn(&[&str]) -> PathBuf) {
         let work = home.join("work");
         let run = |args: &[&str], stdin: Stdio| {
             let mut words = vec![OsStr::new("-C"), work.as_os_str()];
@@ -709,7 +1034,7 @@ mod tests {
         let commit = run(&["rev-parse", "HEAD"], Stdio::null());
         let tree = run(&["rev-parse", "HEAD^{tree}"], Stdio::null());
         let blob = run(&["rev-parse", "HEAD:a.txt"], Stdio::null());
-        let pack = |objects: &[&str]| {
+        let pack = move |objects: &[&str]| {
             let list = home.join(format!("{}.list", objects.len()));
             fs::write(&list, format!("{}\n", objects.join("\n"))).unwrap();
             let words = [
@@ -724,6 +1049,14 @@ mod tests {
             fs::write(&path, bytes).unwrap();
             path
         };
+        ([commit, tree, blob], pack)
+    }
+
+    /// Git names the commit of a pack from its bytes, and a pack that lost a file of the commit is refused.
+    #[test]
+    fn a_pack_proves_its_commit_only_when_complete() {
+        let folder = TempDir::new().unwrap();
+        let ([commit, tree, blob], pack) = one_commit(folder.path());
         let whole = pack(&[&commit, &tree, &blob]);
         assert_eq!(commit_of_pack(&whole), Ok(commit.clone()));
         assert!(commit_of_pack(&pack(&[&commit, &tree])).is_err());
