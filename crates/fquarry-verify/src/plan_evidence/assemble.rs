@@ -36,10 +36,13 @@ pub const STACK_LOCK_PATH: &str = "franken-stack.lock";
 pub const KNOWN_ANSWERS_DIR: &str = "crates/fquarry-verify/fixtures/known_answers";
 const RESEARCH_SCRIPT_DIRS: [&str; 2] = ["planning/brenner/deliverables/scripts", "tools/oc"];
 const REGISTRIES_DIR: &str = "registries";
-/// The rights catalog and the current revision of the mirror roster.
-const SOURCE_REGISTRIES: [&str; 2] = [
+/// The rights catalog, the current revision of the mirror roster and the two rosters that were captured once. The first
+/// row of a source counts.
+const SOURCE_REGISTRIES: [&str; 4] = [
     "registries/sources.toml",
     "registries/m0_week1_mirror_r2.toml",
+    "registries/dr3_mirror.toml",
+    "registries/day1_tape/vmc_sources.toml",
 ];
 
 /// Commits that the plan cites and `franken-stack.lock` does not pin.
@@ -292,7 +295,7 @@ fn pin_id(locator: &str, commit_or_version: &str) -> String {
     format!("{}@{at}", name.trim_end_matches(".git"))
 }
 
-/// Every source of the rights catalog and of the Week-1 roster that may be used, with its receipt.
+/// Every source of [`SOURCE_REGISTRIES`] that may be used, with its receipt.
 fn sources(
     tree: &Path,
     receipts: &BTreeMap<String, WireDigest>,

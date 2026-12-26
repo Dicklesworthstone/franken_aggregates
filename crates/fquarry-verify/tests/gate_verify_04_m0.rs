@@ -97,6 +97,16 @@ fn small_tree() -> tempfile::TempDir {
     );
     write(
         tree,
+        "registries/dr3_mirror.toml",
+        source_row("report", "T1PublicDomain"),
+    );
+    write(
+        tree,
+        "registries/day1_tape/vmc_sources.toml",
+        source_row("filing", "T3IsolatedOrFactsOnly"),
+    );
+    write(
+        tree,
         "crates/fquarry-verify/fixtures/known_answers/README.md",
         "No battery here.\n",
     );
@@ -168,7 +178,9 @@ fn small_bundle(tree: &Path) -> (PlanEvidenceBundle, CleanHostContext) {
             cargo_lock: "Cargo.lock".into(),
             manifest: manifest_of(tree),
         }],
-        receipts: [("one".to_owned(), blake3_wire_digest(b"receipt of one"))].into(),
+        receipts: ["one", "report", "filing"]
+            .map(|id| (id.to_owned(), blake3_wire_digest(id.as_bytes())))
+            .into(),
     };
     let bundle = assemble_plan_evidence_bundle(tree, &inputs).expect("assemble");
     let remotes = bundle
@@ -253,11 +265,36 @@ fn assembler_tags_each_fact_with_the_evidence_that_it_names() {
         .iter()
         .map(|source| (source.source_id.as_str(), source.receipt_digest.is_some()))
         .collect();
-    assert_eq!(sources, [("one", true), ("two", false)]);
+    assert_eq!(
+        sources,
+        [
+            ("filing", true),
+            ("one", true),
+            ("report", true),
+            ("two", false)
+        ]
+    );
     assert_eq!(
         validate_premises_and_sources(&bundle.premises, &bundle.sources).expect("valid"),
         ["two"]
     );
+}
+
+#[test]
+fn a_receipt_of_a_source_without_a_usable_row_stops_the_assembly() {
+    let tmp = small_tree();
+    for id in ["unknown", "banned"] {
+        let inputs = AssemblyInputs {
+            receipts: [(id.to_owned(), blake3_wire_digest(b"receipt"))].into(),
+            ..AssemblyInputs::default()
+        };
+        assert_eq!(
+            assemble_plan_evidence_bundle(tmp.path(), &inputs).err(),
+            Some(PlanEvidenceError::Incomplete(format!(
+                "a registry row for the source `{id}`, which has a receipt"
+            )))
+        );
+    }
 }
 
 /// A FACT whose anchor leads nowhere, or that gives only a URL, stops the gate by its id.
@@ -647,6 +684,31 @@ fn this_repository_has_evidence_for_every_fact_and_reproduces_its_batteries() {
         .filter(|entry| entry.premise.label == PremiseLabel::Fact)
         .count();
     assert!(facts > 50, "the plan has {facts} FACTs");
+
+    // The mirror captures from any of these files, and each receipt needs its row.
+    let held: BTreeSet<&str> = bundle
+        .sources
+        .iter()
+        .map(|source| source.source_id.as_str())
+        .collect();
+    let mut registries = BTreeMap::new();
+    tree_files(&root, &root.join("registries"), &mut registries);
+    registries.retain(|path, _| path.ends_with(".toml"));
+    for (path, bytes) in &registries {
+        let text = std::str::from_utf8(bytes).expect("utf-8");
+        for row in text.split("\n[[sources]]\n").skip(1) {
+            let id = row
+                .split("source_id = \"")
+                .nth(1)
+                .and_then(|id| id.split('"').next());
+            let id = id.expect("each row has an id");
+            let banned = row.contains("tier = \"T4Banned\"");
+            assert!(
+                banned || held.contains(id),
+                "{path}: the bundle lacks `{id}`"
+            );
+        }
+    }
 
     let committed: BTreeSet<&str> = bundle
         .known_answers
