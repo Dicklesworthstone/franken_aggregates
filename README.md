@@ -430,18 +430,18 @@ planning/
   PLAN_SPINE.md, STATE.md
 ```
 
-*Status note (plan §0.4, ADJ-R1-3).* Observed at commit `e44ef91` on 2026-12-25:
+*Status note (plan §0.4, ADJ-R1-3).* Observed at commit `e44ef91` on 2026-12-25 and 26:
 
 - The tests pass in all three closures: 1,680 in `main`, 200 in `ingest` and 13 in `oracle`, with 11 ignored and
   none failed. `cargo check` and `cargo clippy -- -D warnings` exit 0 in `main` and `ingest`, and
   `cargo fmt --check` exits 0 in all three.
-- 34 of the 40 M0 `required_exit_stages` have a `Pass` from `fquarry-verify`, which ran as another OS user than the
+- 36 of the 40 M0 `required_exit_stages` have a `Pass` from `fquarry-verify`, which ran as another OS user than the
   one that made the bundle. One operator owns both users, so these receipts show separate custody and a rerun, not
   a second implementation.
-- Six stages have none yet. GATE-LIC-01 and GATE-DATA-01 wait for the owner's licence signatures, and GATE-DATA-03 has
-  to be run again once they exist. GATE-SUB-STABLE-01 and GATE-STACK-USE-01 wait for a Linux build on their
-  registered runner. GATE-VERIFY-04 has not finished. The sixth is the M0 collection itself (GATE-VERIFY-01, BD-068):
-  a rehearsal held the milestone for the other five and signed nothing.
+- Four stages have none yet. GATE-LIC-01 and GATE-DATA-01 wait for the owner's licence signatures, and GATE-DATA-03 has
+  to be run again once they exist. GATE-VERIFY-04 stopped on its clean host: the evidence bundle left out two source
+  registries. `75309f5` repairs that, and the run has to be repeated. The fourth is the M0 collection itself
+  (GATE-VERIFY-01, BD-068): a rehearsal held the milestone for the stages that lacked a receipt and signed nothing.
 
 A capability is *implemented* only when all seven conditions of plan §0.4 hold. The gate receipt is one of them.
 
