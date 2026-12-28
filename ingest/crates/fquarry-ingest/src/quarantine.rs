@@ -199,28 +199,23 @@ pub fn quarantine_bytes(
     .map_err(|e| delimited_refusal(source_id, dialect, e))?;
     let mut rejoined = Rejoined::new(dialect, &text);
 
+    // Without its header a table is missing. It is not a table of zero rows.
     let Some(header) = records
         .next()
         .transpose()
         .map_err(|e| delimited_refusal(source_id, dialect, e))?
     else {
-        let report = finalize_report(source_id, &dialect.dialect_id, 0, 0, 0, 0, 0, 0, 0, 0)?;
-        return Ok(QuarantineOutcome {
-            report,
-            headers: Vec::new(),
-            accepted_rows: Vec::new(),
-            quarantined_rows: Vec::new(),
-            excluded_rows: Vec::new(),
-            duplicate_groups: Vec::new(),
-            suppressed_cells_count: 0,
-            parsed_ole2_biff8,
-            zip_member,
-            workbook,
-            biff8_workbook,
-            json_table,
-            pdf_table,
-            unescaped_quoting: rejoined.map(Rejoined::finish),
-        });
+        return Err(IngestError::new(
+            FQUARRY_REF_261,
+            8,
+            "G-DATA-QUAR",
+            "missing_delimited_header",
+            "the file has no header line, so its columns are unknown",
+            format!(
+                "fquarry data quarantine --file <p> --dialect {} --source {source_id} --emit-report",
+                dialect.dialect_id
+            ),
+        ));
     };
     if let Some(rejoined) = &mut rejoined {
         rejoined.add(&header);

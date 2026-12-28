@@ -141,14 +141,18 @@ fn data_descriptors_and_archive_comments_are_supported() {
 }
 
 #[test]
-fn empty_tabular_member_is_integrity_checked_and_conserves_zero_rows() {
+fn empty_tabular_member_is_integrity_checked_and_is_no_table() {
     let raw = archive(&[("empty.csv", b"")], CompressionMethod::Stored);
-    let out = quarantine(&raw).unwrap();
+    assert_refuses(&raw, "missing_delimited_header");
+    // A table that has only its header holds zero rows, and that is a fact about its source.
+    let header: &[u8] = b"MINE_ID|CURRENT_MINE_NAME|HOURS\r\n";
+    let raw_header = archive(&[("header.csv", header)], CompressionMethod::Stored);
+    let out = quarantine(&raw_header).unwrap();
     assert_eq!(out.report.rows_in, 0);
     assert!(out.report.conserves_rows());
     assert_eq!(
         out.zip_member.unwrap().member_sha256,
-        sha256_wire_digest(b"")
+        sha256_wire_digest(header)
     );
     let mut bad_crc = raw;
     let central = central_offsets(&bad_crc)[0];

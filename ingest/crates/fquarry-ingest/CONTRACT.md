@@ -18,9 +18,10 @@
 embedded newlines survive decoding; BOM and LF/CRLF/CR framing are recognized. Blank
 data records are counted and processed. Malformed quote syntax or an empty/duplicate
 trimmed, ASCII-case-insensitive header identity refuses FQUARRY-REF-261 before any
-successful report. Existing source policy, suppression and structural classifiers stay
-in this crate. `QuarantinedRow.row_number` remains the one-based logical data-record
-ordinal; codec errors also identify physical source positions without source contents.
+successful report. So does a file without a header line, empty ones included: its table is
+missing, while a file with only its header holds zero rows. Existing source policy,
+suppression and structural classifiers stay in this crate.
+`QuarantinedRow.row_number` remains the one-based logical data-record ordinal; codec errors also identify physical source positions without source contents.
 
 The dialect row's `quote_rule` picks the codec's quoting rule (BD-019.04). It is `rfc4180` unless the
 row says otherwise, and only `msha_pipe_zip_v1` says `publisher_unescaped`. An unknown value refuses

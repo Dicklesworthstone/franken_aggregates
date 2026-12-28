@@ -90,6 +90,16 @@
       "id": "empty_header",
       "text": "PERMIT_ID,\" \",NOTES\nP1,25,sensitive-token\n",
       "reason": "empty_delimited_header"
+    },
+    {
+      "id": "empty_file",
+      "text": "",
+      "reason": "missing_delimited_header"
+    },
+    {
+      "id": "only_a_byte_order_mark",
+      "text": "\ufeff",
+      "reason": "missing_delimited_header"
     }
   ],
   "pii": {

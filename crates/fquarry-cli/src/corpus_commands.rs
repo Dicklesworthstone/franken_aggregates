@@ -519,37 +519,16 @@ fn handle_quarantine(command: &ParsedCommand) -> Result<Envelope<Value>, QueryEr
             ));
         }
     };
+    // Without its header a table is missing. It is not a table of zero rows.
     let Some(header) = header else {
-        let placeholder = WireDigest::parse_hex(&"0".repeat(64)).expect("valid placeholder");
-        let mut empty_report = QuarantineReportWire {
-            source_id: source_id.clone(),
-            dialect_id: dialect_id.clone(),
-            rows_in: 0,
-            rows_accepted: 0,
-            rows_quarantined: 0,
-            rows_excluded: 0,
-            rows_dropped: 0,
-            structural_subtotals_tagged: 0,
-            duplicate_candidates_flagged: 0,
-            pii_tokens_detected: 0,
-            quarantine_sha256: placeholder,
-        };
-        empty_report.quarantine_sha256 =
-            empty_report
-                .compute_report_sha256()
-                .map_err(|e| QueryError {
-                    code: "FQUARRY-REF-491",
-                    exit: 8,
-                    message: format!("cannot hash empty quarantine report: {e}"),
-                })?;
-        return Ok(quarantine_ok_envelope(
-            source_id,
-            dialect,
-            content_digest,
-            emit_report,
-            empty_report,
-            0,
-            0,
+        return Ok(ingest_refusal(
+            "data quarantine",
+            "FQUARRY-REF-261",
+            8,
+            "G-DATA-QUAR",
+            "missing_delimited_header",
+            "the file has no header line, so its columns are unknown".into(),
+            quarantine_remedy(file_path, dialect_id, source_id),
         ));
     };
 
@@ -977,16 +956,7 @@ fn verify_manifest_and_cas(
                 "G-DATA-MIRROR",
                 "manifest_hash_or_wire_mismatch",
                 format!("manifest verification failed (no stand-ins): {e}"),
-                NextAction {
-                    argv: vec![
-                        "fquarry".into(),
-                        "data".into(),
-                        "verify".into(),
-                        "--ref".into(),
-                        manifest_path_str,
-                    ],
-                    requires: ScopeKind::PublicRead,
-                },
+                contracts_action(),
             ));
         }
     };
@@ -998,16 +968,7 @@ fn verify_manifest_and_cas(
             "G-DATA-MIRROR",
             "empty_manifest_sources",
             format!("manifest `{}` declares zero sources", manifest.corpus_id),
-            NextAction {
-                argv: vec![
-                    "fquarry".into(),
-                    "data".into(),
-                    "verify".into(),
-                    "--ref".into(),
-                    manifest.corpus_id,
-                ],
-                requires: ScopeKind::PublicRead,
-            },
+            contracts_action(),
         ));
     }
 
@@ -1784,16 +1745,7 @@ fn handle_corpus_build(command: &ParsedCommand) -> Result<Envelope<Value>, Query
                         quar_path.display(),
                         src.source_id
                     ),
-                    NextAction {
-                        argv: vec![
-                            "fquarry".into(),
-                            "data".into(),
-                            "verify".into(),
-                            "--ref".into(),
-                            src.source_id.clone(),
-                        ],
-                        requires: ScopeKind::PublicRead,
-                    },
+                    contracts_action(),
                 ));
             }
         };
@@ -2136,16 +2088,7 @@ fn handle_corpus_audit(command: &ParsedCommand) -> Result<Envelope<Value>, Query
                     "source `{}` in manifest `{}` carries an all-zero content/terms/quarantine digest",
                     src.source_id, manifest.corpus_id
                 ),
-                NextAction {
-                    argv: vec![
-                        "fquarry".into(),
-                        "data".into(),
-                        "verify".into(),
-                        "--ref".into(),
-                        src.source_id.clone(),
-                    ],
-                    requires: ScopeKind::PublicRead,
-                },
+                contracts_action(),
             ));
         }
     }

@@ -263,8 +263,8 @@ skill claim.
 used by the isolated ingest closure. Quoted delimiters, doubled quotes and embedded
 newlines belong to one logical record; CRLF/LF/CR record endings and an initial UTF-8
 BOM are recognized. Blank data records are counted and processed, and malformed quote
-framing or empty/duplicate header identities refuse FQUARRY-REF-261 (exit 8) before a
-successful report can be emitted. Header identity follows the existing trimmed,
+framing, empty/duplicate header identities or no header line at all (an empty file) refuse
+FQUARRY-REF-261 (exit 8) before a successful report can be emitted. Header identity follows the existing trimmed,
 ASCII-case-insensitive lookup policy. Malformed-width PII checks examine the complete
 logical record. Diagnostics contain source positions, never source field contents.
 

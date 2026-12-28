@@ -916,6 +916,48 @@ fn corpus_build_audit_verify_no_fabrication_and_defect5_8_planted_negatives() {
     );
     assert_eq!(em_code, 8);
     assert_eq!(em_env.refusal.as_ref().unwrap().code, "FQUARRY-REF-259");
+
+    // (f) What is no usable manifest, and a stage or a manifest without a quarantine report -> REF-267 (exit 8)! The next
+    // step is the guide. `data verify --ref` takes the digest of a file, not a path, a corpus or a source.
+    let broken_path = dir.join("mvc0_broken.json");
+    fs::write(&broken_path, b"").unwrap();
+    let mut zero: ValidationCorpusManifest = decode_corpus_manifest_strict(&raw).unwrap();
+    zero.sources[0].quarantine_sha256 = WireDigest::parse_hex(&"0".repeat(64)).unwrap();
+    zero.manifest_sha256 = zero.compute_manifest_digest().unwrap();
+    let zero_path = dir.join("mvc0_zero.json");
+    fs::write(&zero_path, zero.to_canonical_jcs_bytes().unwrap()).unwrap();
+    let no_report = scratch_dir("corpus_no_report");
+    let (no_report_stage, _) =
+        stage_real_mvc0_inputs(&no_report, false, ArtifactOriginWire::RealPublicCapture);
+    let inputs_path = no_report_stage.join("corpus_inputs.json");
+    let mut inputs: Value = serde_json::from_slice(&fs::read(&inputs_path).unwrap()).unwrap();
+    inputs["sources"][0]["quarantine_report_file"] = json!("absent.json");
+    fs::write(&inputs_path, serde_json::to_vec(&inputs).unwrap()).unwrap();
+    let verify = |path: &Path| {
+        let path = path.to_str().unwrap();
+        run_bin(&["data", "verify", "--manifest", path, "--json"], &[])
+    };
+    let zero_path = zero_path.to_str().unwrap();
+    let audit = ["corpus", "audit", "--manifest", zero_path, "--json"];
+    let build = ["corpus", "build", "--tier", "mvc-0", "--json"];
+    let stage = [(
+        "FQUARRY_CORPUS_STAGE_DIR",
+        no_report_stage.to_str().unwrap(),
+    )];
+    let answers = [
+        (verify(&broken_path), "manifest_hash_or_wire_mismatch"),
+        (verify(&empty_m_path), "empty_manifest_sources"),
+        (run_bin(&audit, &[]), "zero_source_digest_in_corpus"),
+        (run_bin(&build, &stage), "missing_quarantine_report"),
+    ];
+    for ((code, refused), reason) in &answers {
+        let refusal = refused.refusal.as_ref().unwrap();
+        assert_eq!((*code, refusal.reason.as_str()), (8, *reason));
+        assert_eq!(refusal.code, "FQUARRY-REF-267");
+        let next = &refused.next_actions[0].argv;
+        assert_eq!(next, &["fquarry", "robot-docs", "schemas"]);
+        assert_eq!(run(&next[1..]).exit, ExitCode::Ok);
+    }
 }
 
 /// The boundary checks of §38.4: a manifest with a correct digest of its own, whose grants, predicate set or node sets
