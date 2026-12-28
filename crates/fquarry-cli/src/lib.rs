@@ -605,15 +605,16 @@ pub fn run_with_anchor_policy(args: &[String], policy: &AnchorPolicy) -> Envelop
                     .iter()
                     .find(|reason| reason.code == "FQUARRY-REF-238")
                 {
-                    envelope.refusal = failure(
+                    let withheld = failure(
                         &command.path,
                         QueryError {
                             code: "FQUARRY-REF-238",
                             exit: 4,
                             message: reason.summary.clone(),
                         },
-                    )
-                    .refusal;
+                    );
+                    envelope.refusal = withheld.refusal;
+                    envelope.next_actions = withheld.next_actions;
                 }
             }
             envelope

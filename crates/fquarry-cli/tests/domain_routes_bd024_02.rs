@@ -447,6 +447,11 @@ fn unit_time_and_ledger_routes_preserve_read_cut_evidence_and_refusals() {
     assert_eq!(sc, 4);
     assert_eq!(senv.refusal.as_ref().unwrap().code, "FQUARRY-REF-238");
     assert_eq!(senv.warnings[0].code, "FQUARRY-REF-238");
+    assert_eq!(
+        senv.next_actions[0].argv,
+        ["fquarry", "robot-docs", "refusal", "FQUARRY-REF-238"],
+        "a withheld read names its next step like every other refusal"
+    );
     assert_eq!(senv.data.as_ref().unwrap()["frames"], "1");
     assert_eq!(
         senv.data.as_ref().unwrap()["current_decision_admission"],
