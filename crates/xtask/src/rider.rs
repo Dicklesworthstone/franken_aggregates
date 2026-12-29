@@ -36,8 +36,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ed25519_dalek::{Signature, Signer, SigningKey};
 use fquarry_core::data_contract::rider::{
     AccessPath, AccessPlanSpec, Digest, EPHEMERAL_TEST_KEY_ID_PREFIX, EpochRef, FQUARRY_REF_269,
-    FQUARRY_REF_269_EXIT, FQUARRY_REF_269_REMEDY, FaFixtureReceiptOutcome, FullCommitPin,
-    GateEvaluationMode, LicenceClassification, OPEN_LIC_1_ID, OpenLic1PermissionStatus,
+    FQUARRY_REF_269_EXIT, FaFixtureReceiptOutcome, FullCommitPin, GateEvaluationMode,
+    LicenceClassification, OPEN_LIC_1_ID, OpenLic1PermissionStatus,
     PRODUCER_VERDICT_OWNER_SELF_VERIFIED, PRODUCER_VERDICT_TEST_ONLY, PrincipalId,
     RegistryDispositionEntry, ResolvedLicenseTarget, ReviewSignatureCheck, RiderAdmissionReceipt,
     RiderDisposition, RiderDispositionRegistry, RiderRefusal, RiderRefusalReason, RiderStatusQuery,
@@ -1831,13 +1831,10 @@ fn cmd_rider_status(args: &[String]) -> i32 {
     let raw_bytes = match fs::read(&registry_path) {
         Ok(b) => b,
         Err(e) => {
-            emit_cli_error(
-                EXIT_IO,
-                FQUARRY_REF_269,
-                &format!("failed reading `{}`: {e}", registry_path.display()),
-                FQUARRY_REF_269_REMEDY,
-            );
-            return EXIT_IO;
+            return emit_io_error(&format!(
+                "failed reading `{}`: {e}",
+                registry_path.display()
+            ));
         }
     };
     let build_digest = blake3_digest(&raw_bytes);
@@ -2173,13 +2170,7 @@ fn cmd_control(args: &[String]) -> i32 {
     let license_bytes = match fs::read(&license_file) {
         Ok(b) => b,
         Err(e) => {
-            emit_cli_error(
-                EXIT_IO,
-                FQUARRY_REF_269,
-                &format!("failed reading `{}`: {e}", license_file.display()),
-                FQUARRY_REF_269_REMEDY,
-            );
-            return EXIT_IO;
+            return emit_io_error(&format!("failed reading `{}`: {e}", license_file.display()));
         }
     };
     match run_f1_control(&registry, &license_bytes, &control_id) {
@@ -2248,13 +2239,7 @@ fn cmd_controls_all(args: &[String]) -> i32 {
     let license_bytes = match fs::read(&license_file) {
         Ok(b) => b,
         Err(e) => {
-            emit_cli_error(
-                EXIT_IO,
-                FQUARRY_REF_269,
-                &format!("failed reading `{}`: {e}", license_file.display()),
-                FQUARRY_REF_269_REMEDY,
-            );
-            return EXIT_IO;
+            return emit_io_error(&format!("failed reading `{}`: {e}", license_file.display()));
         }
     };
     match run_all_f1_controls(&registry, &license_bytes) {
@@ -2482,25 +2467,13 @@ fn cmd_blake3(args: &[String]) -> i32 {
         match fs::read(&path) {
             Ok(b) => b,
             Err(e) => {
-                emit_cli_error(
-                    EXIT_IO,
-                    FQUARRY_REF_269,
-                    &format!("failed reading `{}`: {e}", path.display()),
-                    FQUARRY_REF_269_REMEDY,
-                );
-                return EXIT_IO;
+                return emit_io_error(&format!("failed reading `{}`: {e}", path.display()));
             }
         }
     } else {
         let mut buf = Vec::new();
         if let Err(e) = std::io::stdin().read_to_end(&mut buf) {
-            emit_cli_error(
-                EXIT_IO,
-                FQUARRY_REF_269,
-                &format!("failed reading stdin for blake3: {e}"),
-                FQUARRY_REF_269_REMEDY,
-            );
-            return EXIT_IO;
+            return emit_io_error(&format!("failed reading stdin for blake3: {e}"));
         }
         buf
     };
@@ -2527,22 +2500,11 @@ fn emit_success_json<T: Serialize>(value: &T, out_path: Option<&Path>) -> i32 {
             && !parent.as_os_str().is_empty()
             && let Err(e) = fs::create_dir_all(parent)
         {
-            emit_cli_error(
-                EXIT_IO,
-                FQUARRY_REF_269,
-                &format!("failed creating output dir `{}`: {e}", parent.display()),
-                FQUARRY_REF_269_REMEDY,
-            );
-            return EXIT_IO;
+            let dir = parent.display();
+            return emit_io_error(&format!("failed creating output dir `{dir}`: {e}"));
         }
         if let Err(e) = fs::write(p, &text) {
-            emit_cli_error(
-                EXIT_IO,
-                FQUARRY_REF_269,
-                &format!("failed writing `{}`: {e}", p.display()),
-                FQUARRY_REF_269_REMEDY,
-            );
-            return EXIT_IO;
+            return emit_io_error(&format!("failed writing `{}`: {e}", p.display()));
         }
     }
     println!("{text}");
@@ -2576,6 +2538,13 @@ fn emit_rider_refusal(refusal: &RiderRefusal) -> i32 {
     } else {
         i32::from(refusal.exit_code)
     }
+}
+
+/// A file that cannot be read or written says nothing about a licence.
+fn emit_io_error(message: &str) -> i32 {
+    let remedy = "fquarry robot-docs refusal FQUARRY-REF-235";
+    emit_cli_error(EXIT_IO, "FQUARRY-REF-235", message, remedy);
+    EXIT_IO
 }
 
 fn emit_cli_error(exit_code: i32, refusal_code: &str, message: &str, next_action: &str) {

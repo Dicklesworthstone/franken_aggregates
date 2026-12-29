@@ -1989,6 +1989,43 @@ fn the_owner_signs_with_one_key_and_only_the_signature_lines_change() {
     }
 }
 
+/// A file that cannot be read or written is FQUARRY-REF-235, exit 5. FQUARRY-REF-269 is about a licence.
+#[test]
+fn an_unreadable_file_is_no_licence_refusal() {
+    let (root, dir) = (repo_root(), TempDir::new().expect("tempdir"));
+    let missing = dir.path().join("missing").display().to_string();
+    fs::write(dir.path().join("file"), "").expect("write file");
+    let in_a_file = dir.path().join("file/out.json").display().to_string();
+    let cases: [&[&str]; 5] = [
+        &["blake3", "--file", &missing],
+        &["rider-status", "--registry", &missing],
+        &["controls-all", "--license-file", &missing],
+        &[
+            "control",
+            "--name",
+            "restricted-party",
+            "--license-file",
+            &missing,
+        ],
+        &["rider-status", "--out", &in_a_file],
+    ];
+    for case in cases {
+        let ended = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .current_dir(&root)
+            .arg("check-rider")
+            .args(case)
+            .output()
+            .expect("run xtask");
+        let said: serde_json::Value = serde_json::from_slice(&ended.stdout).expect("one answer");
+        assert_eq!(ended.status.code(), Some(5), "{case:?}: {said}");
+        assert_eq!(said["refusal_code"], "FQUARRY-REF-235", "{case:?}");
+        assert_eq!(
+            said["next_action"],
+            "fquarry robot-docs refusal FQUARRY-REF-235"
+        );
+    }
+}
+
 #[test]
 fn test_bundle_trust_class_verify_bundle_and_cmd_control_error_separation() {
     let root = repo_root();
