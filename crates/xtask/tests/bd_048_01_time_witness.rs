@@ -604,6 +604,71 @@ fn a_completion_that_stopped_is_taken_up_again_and_a_finished_proof_stays() {
     assert_eq!(fs::read(&proof).unwrap(), before);
 }
 
+/// The hourly service had stamped a manifest whose line never got into the log.
+#[test]
+fn a_new_cut_puts_the_stamp_of_an_unlogged_manifest_aside() {
+    let cut_beside = |old: &[u8]| {
+        let service = Service::new();
+        let stamp = service.state.manifest_path(1).with_extension("json.ots");
+        fs::write(&stamp, old).unwrap();
+        service.submit("forecast", "author-a");
+        let report = service.cut("2026-12-22").unwrap();
+        (service, report, stamp)
+    };
+    let of_another = ots_with(&[7; 32], &ONE_STEP_TO_BLOCK_5);
+    for old in [&of_another[..], b"no stamp"] {
+        let (service, report, stamp) = cut_beside(old);
+        assert!(!stamp.exists(), "the service stamps only what has no stamp");
+        let aside = stamp.with_extension("ots.unlogged");
+        assert_eq!(fs::read(aside).unwrap(), old);
+        service.stamp(&report, BOUND_SECONDS);
+    }
+
+    // With the same entries it is the same manifest, and the old stamp is its earlier proof.
+    let (_, report, _) = cut_beside(&of_another);
+    let same = ots_with(&report.subject.0, &ONE_STEP_TO_BLOCK_5);
+    let (service, again, stamp) = cut_beside(&same);
+    assert_eq!(again.subject, report.subject);
+    assert_eq!(fs::read(stamp).unwrap(), same);
+    service.stamp(&again, BOUND_SECONDS);
+}
+
+/// A cut that stopped after its log line leaves the file in `inbox`. With a finished proof nobody would look for it.
+#[test]
+fn a_manifest_is_not_finished_while_one_of_its_entries_is_not_filed() {
+    let service = Service::new();
+    let state = service.dir.path().join("state");
+    let filed = service.submit("filed", "author-a");
+    let late = service.submit("late", "author-a");
+    let report = service.cut("2026-12-22").unwrap();
+    let place = state.join(format!("entries/000001/{}.json", late.entry()));
+    fs::rename(&place, state.join("inbox/late.json")).unwrap();
+
+    let stopped = service.complete(&report, BOUND_SECONDS).unwrap_err();
+    assert_eq!(stopped.exit_code, 5, "{stopped}");
+    let issued = || names(&state.join("issued"));
+    assert_eq!(issued(), [filed.commitment_digest.to_string()]);
+    assert!(names(&state.join("proofs")).is_empty());
+
+    // The next cut files it, and then the manifest can be finished.
+    assert_eq!(service.cut("2026-12-23").unwrap().entry_count, 0);
+    let done = service.complete(&report, BOUND_SECONDS).unwrap();
+    assert_eq!((done.issued.len(), done.refused), (2, vec![]));
+    assert_eq!(issued().len(), 2);
+    assert_eq!(names(&state.join("proofs")), ["000001.json"]);
+
+    // The same if the cut stopped before it made the folder.
+    let only = service.submit("only", "author-a");
+    let report = service.cut("2026-12-24").unwrap();
+    let folder = state.join("entries/000003");
+    let place = folder.join(format!("{}.json", only.entry()));
+    fs::rename(&place, state.join("inbox/only.json")).unwrap();
+    fs::remove_dir(&folder).unwrap();
+    let stopped = service.complete(&report, BOUND_SECONDS).unwrap_err();
+    assert_eq!(stopped.exit_code, 5, "{stopped}");
+    assert_eq!(names(&state.join("proofs")), ["000001.json"]);
+}
+
 /// Such a file is not turned down for good, and the others do not wait for it.
 #[test]
 fn a_submission_that_cannot_be_read_for_a_moment_is_taken_up_again() {

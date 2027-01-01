@@ -213,10 +213,19 @@ impl ServiceState {
         let signature = key.sign(&manifest.signing_preimage().map_err(refused)?);
         let manifest_path = self.manifest_path(manifest.sequence);
         write_replacing(&manifest_path, &manifest.to_bytes().map_err(refused)?)?;
+        // The hourly service stamps every manifest it finds, also one whose log line could not be written. If this cut
+        // holds the same entries, that stamp is its earlier proof and stays. Any other would keep this manifest from
+        // ever getting its own.
+        let subject = manifest.subject().map_err(refused)?;
+        let fits = |raw: Vec<u8>| OtsFile::read(&raw).is_ok_and(|ots| ots.subject == subject);
+        let stamp = manifest_path.with_extension("json.ots");
+        if stamp.exists() && !read_file(&stamp, MAX_SMALL_FILE).is_ok_and(fits) {
+            rename(&stamp, &stamp.with_extension("ots.unlogged"))?;
+        }
         let report = CutReport {
             sequence: manifest.sequence,
             entry_count: manifest.entry_count,
-            subject: manifest.subject().map_err(refused)?,
+            subject,
             manifest: manifest_path,
             refused: turned_down,
         };
@@ -315,13 +324,10 @@ impl ServiceState {
         let mut issued = Vec::new();
         let mut turned_down = Vec::new();
         let dir = self.entry_dir(sequence);
-        let names = if dir.exists() {
-            file_names(&dir)?
-        } else {
-            Vec::new()
-        };
         let mut all_read = Ok(());
-        for name in names {
+        // The manifest says what has to be there, not the folder: a cut that stopped may not have filed everything yet.
+        for entry in &manifest.entries {
+            let name = format!("{entry}.json");
             let submission = match read_submission(&dir.join(&name), &trust.witness_principal) {
                 Ok(submission) => submission,
                 Err(reason) if reason.exit_code == EXIT_IO => {
@@ -362,7 +368,7 @@ impl ServiceState {
             write_replacing(&record_path, &encode_jcs_and_digest(&record)?.0)?;
             issued.push(record_path);
         }
-        // The others have their evidence. The next run tries the unread ones again.
+        // The others have their evidence. The next run tries the missing and the unread ones again.
         all_read?;
         write_replacing(
             &self.root.join(format!("proofs/{sequence:06}.json")),
