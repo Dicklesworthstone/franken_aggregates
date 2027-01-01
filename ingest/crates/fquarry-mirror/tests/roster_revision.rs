@@ -4,17 +4,22 @@
 
 #![forbid(unsafe_code)]
 
+use fquarry_mirror::follow::{REPORT, REPORT_LIST};
+use fquarry_mirror::types::now_utc_secs;
 use fquarry_mirror::{
     Digest, EndpointStatus, ExecutionPrincipal, FMT_DATASRC_1, FetchOptions, FetchResult,
     FrozenRoster, IsolationBoundary, LicenceTier, MirrorCas, MirrorConfig, MirrorFailure,
-    MirrorOutcome, MirrorRoster, NewUrl, RefusalCode, ResolutionMode, RosterEntry, RosterRevision,
-    SnapshotLane, fetch_source, run_canary_predicate,
+    MirrorOutcome, MirrorRoster, MirrorRunSpan, NewUrl, RefusalCode, ResolutionMode, RosterEntry,
+    RosterRevision, SnapshotLane, detect_os_username, fetch_source, run_canary_predicate,
 };
 use proptest::prelude::*;
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::Path;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use std::{fs, thread};
 use tempfile::TempDir;
 
@@ -308,13 +313,32 @@ fn the_contact_string_names_a_site_and_no_person() {
         load("bls_contact = \"x\"\n").is_err(),
         "an unknown key is still refused"
     );
+    // A missing quotation mark is a common slip. The message names the line and does not repeat what stands there.
+    for slip in [
+        "someone@example.org",
+        "someone at example.org\"",
+        "\"someone@example.org",
+    ] {
+        let error = load(&format!("mirror_user = \"m\"\nsec_user_agent = {slip}\n"));
+        let error = error.expect_err(slip).to_string();
+        assert!(error.contains("line 2: "), "{error}");
+        assert!(!error.contains("someone"), "{error}");
+    }
 }
 
 /// Path and client name of every request.
 type Requests = Arc<Mutex<Vec<(String, String)>>>;
 
+/// Status and body by path. A test may change them between two requests.
+type Pages = Arc<Mutex<BTreeMap<String, (u16, String)>>>;
+
+fn serve(routes: &[(&str, u16, &str)]) -> (String, Requests) {
+    let page = |&(path, status, body): &(&str, u16, &str)| (path.into(), (status, body.into()));
+    serve_pages(Arc::new(Mutex::new(routes.iter().map(page).collect())))
+}
+
 /// Answers each path once per request with its status and body, and records the request.
-fn serve(routes: &'static [(&'static str, u16, &'static str)]) -> (String, Requests) {
+fn serve_pages(pages: Pages) -> (String, Requests) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("address"));
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -337,10 +361,8 @@ fn serve(routes: &'static [(&'static str, u16, &'static str)]) -> (String, Reque
                 }
             }
             log.lock().expect("log").push((path.clone(), name));
-            let (status, body) = routes
-                .iter()
-                .find(|route| route.0 == path)
-                .map_or((404, ""), |route| (route.1, route.2));
+            let page = pages.lock().expect("pages").get(&path).cloned();
+            let (status, body) = page.unwrap_or((404, String::new()));
             write!(
                 stream,
                 "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -507,6 +529,240 @@ fn a_page_read_from_a_captured_page_may_lead_to_the_next_address() {
     after.check_revises(&before).expect("every page is known");
     let error = after.check_new_urls(&cas).expect_err("no such link");
     assert!(error.message.contains("no link"), "{error}");
+}
+
+/// One run of `fetch-roster`, seen from its manifest and from the server.
+struct Run {
+    code: Option<i32>,
+    /// The roster in the store that the manifest names.
+    used: FrozenRoster,
+    /// The address that the run asked for the report, without the host.
+    report: String,
+    not_followed: Option<String>,
+    /// Every request but the ones for the terms.
+    asked: Vec<String>,
+}
+
+#[test]
+fn a_run_follows_the_list_of_reports_to_the_next_one() {
+    let pages = Pages::default();
+    let (base, seen) = serve_pages(Arc::clone(&pages));
+    let put = |path: &str, body: &str| {
+        let page = (200, body.to_owned());
+        pages.lock().expect("pages").insert(path.to_owned(), page);
+    };
+    let file = |name: &str| format!("/media/mis-{name}.pdf");
+    // The page then links to these reports, and each of them can be fetched.
+    let publish = |names: &[&str]| {
+        let link = |name: &&str| format!(r#"<a href="{base}{}">Report</a>"#, file(name));
+        put("/list", &names.iter().map(link).collect::<String>());
+        names.iter().for_each(|name| put(&file(name), name));
+    };
+    put("/terms", "terms");
+    put("/other", "other");
+    let source = |id: &str, path: &str| {
+        let mut source = entry(id);
+        source.canonical_url = format!("{base}{path}");
+        source.terms_url = format!("{base}/terms");
+        source
+    };
+    let first = roster(vec![
+        source(REPORT, &file("2026q3-conag")),
+        source(REPORT_LIST, "/list"),
+        source("other", "/other"),
+    ]);
+
+    let dir = TempDir::new().expect("temp dir");
+    let (store, config) = (dir.path().join("mirror"), dir.path().join("config.toml"));
+    let owner = MirrorConfig {
+        mirror_user: Some(detect_os_username().expect("user")),
+        loopback_test_mode: true,
+        timeout_ms: Some(5_000),
+        ..MirrorConfig::default()
+    };
+    fs::write(&config, toml::to_string(&owner).expect("encode")).expect("write");
+    let cas = MirrorCas::new(&store);
+    let start = |roster: &MirrorRoster, flags: &[&str]| {
+        let raw = roster.to_toml_string().expect("encode");
+        let digest = Digest::sha256(raw.as_bytes()).to_hex();
+        let manifest = dir.path().join(format!("{digest}.toml"));
+        fs::write(&manifest, raw).expect("write");
+        seen.lock().expect("log").clear();
+        Command::new(env!("CARGO_BIN_EXE_fquarry-mirror"))
+            .env_remove("FQUARRY_PRINCIPAL")
+            .args(["fetch-roster", "--frozen-digest", &digest, "--manifest"])
+            .arg(&manifest)
+            .arg("--mirror-dir")
+            .arg(&store)
+            .arg("--config")
+            .arg(&config)
+            .args(flags)
+            .output()
+            .expect("start")
+    };
+    let asked = || -> Vec<String> {
+        let seen = seen.lock().expect("log");
+        let paths = seen.iter().map(|request| request.0.clone());
+        paths.filter(|path| path != "/terms").collect()
+    };
+    let run = |roster: &MirrorRoster, flags: &[&str]| {
+        let output = start(roster, flags);
+        let said: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+        let runs = cas.verify_runs().expect("a whole chain").manifests;
+        let (_, run) = runs.last().expect("a run");
+        let MirrorRunSpan::Run { roster_digest, .. } = &run.span else {
+            panic!("no backfill here");
+        };
+        let list = cas.read_verified(&MirrorCas::uri_for_digest(roster_digest), roster_digest);
+        let used = MirrorRoster::from_toml_bytes(&list.expect("stored")).expect("a roster");
+        assert_eq!(said["roster_digest"], roster_digest.to_hex());
+        let row = run.receipts.iter().find(|row| row.source_id == REPORT);
+        let receipt = cas.load_mirror_receipt_by_digest(REPORT, &row.expect("a row").receipt);
+        let address = receipt.expect("a receipt").requested_url;
+        assert_eq!(
+            used.roster.get(REPORT).expect("a source").canonical_url,
+            address
+        );
+        if flags.is_empty() {
+            assert!(said.get("report").is_none());
+        } else {
+            assert_eq!(said["report"]["address"], address);
+        }
+        Run {
+            code: output.status.code(),
+            used,
+            report: address.strip_prefix(&base).expect("this server").to_owned(),
+            not_followed: said["report"]["not_followed"].as_str().map(str::to_owned),
+            asked: asked(),
+        }
+    };
+    let follow = |roster: &MirrorRoster| run(roster, &["--follow-reports"]);
+    let whole = |run: &Run| (run.code, run.not_followed.is_none()) == (Some(0), true);
+    let predecessor = |run: &Run| {
+        let revision = run.used.roster.revision.as_ref();
+        revision.expect("a revision").predecessor_sha256
+    };
+    // A revision needs a later second than the list it revises.
+    let next_second = || {
+        let now = now_utc_secs();
+        while now_utc_secs() == now {
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // Nothing new: the run uses the list as it was frozen.
+    publish(&["2026q2-conagg", "2026q3-conag"]);
+    let quiet = follow(&first);
+    assert!(whole(&quiet));
+    assert_eq!(quiet.used, freeze(&first));
+    assert_eq!(quiet.report, file("2026q3-conag"));
+
+    // The next report is captured in the run that first sees the link, and the page is asked only once.
+    publish(&["2026q2-conagg", "2026q3-conag", "2026q4-conagg"]);
+    let winter = follow(&first);
+    assert!(whole(&winter));
+    assert_eq!(winter.report, file("2026q4-conagg"));
+    assert_eq!(winter.asked, ["/list", &file("2026q4-conagg"), "/other"]);
+    let changes = winter.used.check_revises(&quiet.used).expect("a revision");
+    assert_eq!(
+        (changes.changed, changes.added),
+        (vec![REPORT.to_owned()], vec![])
+    );
+    assert_eq!(changes.unchanged, 2);
+    winter
+        .used
+        .check_new_urls(&cas)
+        .expect("the page links to it");
+
+    // From then on every run uses that list, also when the page does not answer, and the frozen digest stays.
+    let same = follow(&first);
+    assert!(whole(&same));
+    assert_eq!(same.used, winter.used);
+    pages.lock().expect("pages").remove("/list");
+    let blind = follow(&first);
+    assert_eq!((blind.code, &blind.used), (Some(5), &winter.used));
+    assert!(
+        blind
+            .not_followed
+            .expect("a reason")
+            .contains("did not get the page")
+    );
+
+    // Without the flag the run keeps to the frozen list. That does not take the later runs back.
+    let plain = run(&first, &[]);
+    assert_eq!((plain.code, &plain.used), (Some(5), &quiet.used));
+
+    // Two addresses for one report, and a name without one: every source is captured, but the run is not complete.
+    for (names, why) in [
+        (["2027q1-conag", "2027q1-conagg"], "two addresses"),
+        (["2026q4-conagg", "2027q1-revised"], "without a link"),
+    ] {
+        publish(&names);
+        let unclear = follow(&first);
+        assert_eq!((unclear.code, &unclear.used), (Some(5), &winter.used));
+        assert!(unclear.not_followed.expect("a reason").contains(why));
+        assert_eq!(unclear.asked.len(), 3);
+    }
+    next_second();
+    publish(&["2026q4-conagg", "2027q1-conag"]);
+    let spring = follow(&first);
+    assert!(whole(&spring));
+    assert_eq!(spring.report, file("2027q1-conag"));
+    assert_eq!(predecessor(&spring), winter.used.raw_digest);
+
+    // A revision by hand that changes another source is another list. It starts from its own address, and its runs do
+    // not count for the first list.
+    let mut by_hand = first.clone();
+    by_hand.frozen_at_utc = "2026-12-23T00:00:00Z".into();
+    by_hand.revision = Some(RosterRevision {
+        predecessor_sha256: freeze(&first).raw_digest,
+        reason: "Other terms.".into(),
+        plan_urls: Vec::new(),
+        new_urls: Vec::new(),
+    });
+    by_hand.sources[2].terms_url = format!("{base}/list");
+    freeze(&by_hand)
+        .check_revises(&freeze(&first))
+        .expect("a revision by hand");
+    publish(&["2026q4-conagg", "2027q1-conag"]);
+    let other = follow(&by_hand);
+    assert!(whole(&other));
+    assert_eq!(
+        other.report,
+        file("2026q4-conagg"),
+        "one report after the other"
+    );
+    assert_eq!(predecessor(&other), freeze(&by_hand).raw_digest);
+    assert_eq!(follow(&first).used, spring.used);
+
+    // If the newest list cannot be read, the run starts again from the frozen one and says so. It loses an address that
+    // the page still gives, and no source.
+    let uri = MirrorCas::uri_for_digest(&spring.used.raw_digest);
+    let (stored, _) = cas.path_for_uri(&uri).expect("a path");
+    let aside = dir.path().join("aside");
+    fs::rename(&stored, &aside).expect("aside");
+    next_second();
+    let output = start(&first, &["--follow-reports"]);
+    fs::rename(&aside, &stored).expect("back");
+    let said: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(output.status.code(), Some(5));
+    assert!(said["report"]["not_followed"].is_string());
+    assert_eq!(said["unavailable"], 0);
+    let address = format!("{base}{}", file("2026q4-conagg"));
+    assert_eq!(said["report"]["address"], address);
+    next_second();
+    let caught_up = follow(&first);
+    assert!(whole(&caught_up));
+    assert_eq!(caught_up.report, spring.report);
+
+    // A list without the page is a mistake in the command, found before any request.
+    let mut without = first.clone();
+    without.sources.remove(1);
+    assert_eq!(
+        start(&without, &["--follow-reports"]).status.code(),
+        Some(2)
+    );
+    assert!(asked().is_empty());
 }
 
 #[test]

@@ -43,6 +43,20 @@ each member. Exit 5 indicates at least one unavailable member. A custody or inte
 A request that got no answer, or a 502 or 504 from a gateway, is sent once more at once. Any other status is the
 server's answer and stands, and SEC gets each request only once. The receipt holds the last answer. Its time is the
 start of the attempt, so a file can have arrived later than that by the time limits of both requests and the download.
+`timeout_ms` limits the connection and each single read or write. A body as a whole may take ten times as long and is a
+timeout after that, so a server that sends a few bytes now and then cannot hold a run. The head of an answer has no
+limit as a whole.
+
+USGS gives every quarterly report a new address. With `--follow-reports` (BD-018.05), a run first fetches the page that
+links to all reports (`usgs.mis_conagg_hub`). If it links to one after the report that `usgs.mis_conagg` names, the run
+writes a revision of the roster with this one address changed, checks it as `roster-freeze --predecessor --mirror-dir`
+does, and captures the report at once. It takes the reports one by one, the oldest first. The revision is stored with
+the run. Later runs are started with the same manifest and digest, and use the newest stored roster that goes back to
+them by such steps alone; a run of any other roster does not count. No address is built from a pattern. The output names
+the address used and, under `not_followed`, why the run could not look or could not follow: the page did not come, has
+two addresses for the next report, or names it without a full link to its PDF. The run then captures everything as
+before and ends with exit 5. It does the same if the roster of an earlier run cannot be read, and starts again from the
+frozen one.
 
 ## Outputs
 
@@ -92,7 +106,9 @@ start of the attempt, so a file can have arrived later than that by the time lim
 4. **Shared SEC EDGAR rate ceiling (`ADR-DATA-02`):** All SEC workers share one durable
    sliding-window log under an OS exclusive file lock (`≤ 10 req / 1,000 ms`) across workers
    and process restarts, require owner-configured `sec_user_agent` (no default), and order bulk
-   archives (`companyfacts.zip`, `submissions.zip`) before targeted exhibit pulls.
+   archives (`companyfacts.zip`, `submissions.zip`) before targeted exhibit pulls. The log never goes back in time. If
+   the host clock once stood far ahead, every SEC request is refused as exhausted until the real time has caught up. The
+   operator can end that by moving `mirror/state/sec_rate_bucket.json` away while no mirror runs.
 5. **No host-clock availability bounds (`ADR-DATA-07`, `INV-P4`):** Unwitnessed captures
    record `AvailabilityBound::UnknownRetrospectiveOnly`; host wall-clock time never stands in
    for an availability bound.

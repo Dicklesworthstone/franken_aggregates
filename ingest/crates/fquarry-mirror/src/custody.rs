@@ -56,9 +56,17 @@ impl MirrorConfig {
             )
         })?;
         let config: Self = toml::from_str(&content).map_err(|e| {
+            // The error's own text repeats the whole line, and that may hold the owner's contact string.
+            let before = e.span().map_or(0, |span| span.start);
+            let breaks = content.bytes().take(before).filter(|b| *b == b'\n');
             MirrorError::new(
                 RefusalCode::UsageError,
-                format!("invalid mirror config TOML '{}': {e}", path.display()),
+                format!(
+                    "invalid mirror config TOML '{}', line {}: {}",
+                    path.display(),
+                    breaks.count() + 1,
+                    e.message()
+                ),
             )
         })?;
         if config.bls_user_agent.as_deref().is_some_and(|name| {

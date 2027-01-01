@@ -159,11 +159,13 @@ the file, the command refuses.
 
 Each quarterly report has a new address, so an older report cannot show when the new one appeared. The page that links
 to all of them can (source `usgs.mis_conagg_hub`). The earlier run is the last one that got this page live and without
-the new report. The later run is the first one that got the report, at most 7 runs after it. The mirror takes an
-address only from its frozen list, so the list must change within that week:
+the new report. The later run is the first one that got the report, at most 7 runs after it. The daily unit runs with
+`--follow-reports`, so the run that first sees the link also captures the report.
 
-1. Once a run captures a page that links to the new report, freeze a revision of the capture list that points
-   `usgs.mis_conagg` at it (next section), and let the daily unit capture it.
+1. Around the release, look at the end of the run's output: `tail -n 25 /var/lib/fquarry-mirror/capture.log`. `report`
+   names the address it asked for. If `not_followed` says that the page has two addresses or no link the mirror can
+   follow, freeze a revision of the capture list by hand within that week (next section). If the page did not come, the
+   next run tries again.
 2. As `fqmirror`, adopt the later run's receipt of `usgs.mis_conagg` as above, with `--pdf-table-json` for the table.
    Copy the page and the earlier run's receipt for it into a folder that `fqauditor` can read. The run manifest names
    the receipt, the receipt names the page, and both lie under their digest in `mirror/cas/sha256/`.

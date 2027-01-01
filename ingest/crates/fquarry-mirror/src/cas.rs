@@ -217,6 +217,9 @@ impl MirrorCas {
                     ));
                 }
             }
+            // Both names have to survive a power cut: the blob's, and the one of its folder, which may be new.
+            sync_folder(&shard_dir)?;
+            sync_folder(&self.blobs_dir())?;
         }
 
         // Write-then-verify: read back from disk and assert exact digest match.
@@ -528,9 +531,7 @@ impl MirrorCas {
         let name = format!("{:06}_{digest}.json", manifest.sequence);
         fs::hard_link(blob, self.runs_dir().join(name))
             .map_err(|e| integrity(format!("publish run manifest: {e}")))?;
-        fs::File::open(self.runs_dir())
-            .and_then(|dir| dir.sync_all())
-            .map_err(|e| integrity(format!("sync the run folder: {e}")))?;
+        sync_folder(&self.runs_dir())?;
         Ok((manifest, digest))
     }
 
@@ -575,6 +576,20 @@ impl MirrorCas {
             )));
         }
         Ok(manifest)
+    }
+
+    /// The rosters of the published runs, each once, the one used last first.
+    pub fn run_rosters(&self) -> Result<Vec<Digest>, MirrorError> {
+        let mut rosters = Vec::new();
+        for (sequence, digest, path) in self.list_runs()?.into_iter().rev() {
+            let run = self.read_run(sequence, &digest, &path)?;
+            if let MirrorRunSpan::Run { roster_digest, .. } = run.span
+                && !rosters.contains(&roster_digest)
+            {
+                rosters.push(roster_digest);
+            }
+        }
+        Ok(rosters)
     }
 
     /// Check the whole chain: every manifest, its link, the roster order, each receipt, and the bytes
@@ -696,9 +711,7 @@ impl MirrorCas {
         ));
         fs::hard_link(blob_path, &candidate)
             .map_err(|e| integrity(format!("publish lane: {e}")))?;
-        fs::File::open(&lane_dir)
-            .and_then(|f| f.sync_all())
-            .map_err(|e| integrity(format!("sync lane: {e}")))?;
+        sync_folder(&lane_dir)?;
         Ok((archive.record, digest))
     }
 
@@ -978,7 +991,14 @@ fn atomic_write_json(path: &Path, bytes: &[u8]) -> Result<(), MirrorError> {
             format!("failed to commit '{}': {e}", path.display()),
         )
     })?;
-    Ok(())
+    sync_folder(parent)
+}
+
+/// A synced file can still lose its name in a power cut until its folder is synced too.
+fn sync_folder(folder: &Path) -> Result<(), MirrorError> {
+    fs::File::open(folder)
+        .and_then(|folder| folder.sync_all())
+        .map_err(|e| integrity(format!("sync the folder '{}': {e}", folder.display())))
 }
 
 #[cfg(unix)]

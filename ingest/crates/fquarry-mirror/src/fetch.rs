@@ -12,8 +12,12 @@ use crate::types::{
     LaneSnapshotRecord, LicenceTier, MAX_FETCH_BYTES, MirrorError, MirrorFailure, MirrorOutcome,
     MirrorReceipt, RefusalCode, SnapshotLane, TermsReceipt, now_utc_secs,
 };
-use std::io::Read;
-use std::time::Duration;
+use std::io::{ErrorKind, Read};
+use std::time::{Duration, Instant};
+
+/// A body may take this many times the time limit of a single read. With the 60 s of the daily run that is ten
+/// minutes. The slowest body of its runs in December 2026 took less than four.
+const BODY_TIME: u64 = 10;
 
 /// Generic non-personal User-Agent for non-SEC public fetches (AGENTS.md: never put a real
 /// person's name or email in a header; SEC uses the owner-configured `sec_user_agent`).
@@ -627,7 +631,9 @@ fn http_get_bounded(
     timeout_ms: u64,
     max_bytes: u64,
 ) -> HttpFetchOutcome {
-    http_get(&http_agent(timeout_ms).build(), url, user_agent, max_bytes)
+    let agent = http_agent(timeout_ms).build();
+    let body_limit = Duration::from_millis(timeout_ms.saturating_mul(BODY_TIME));
+    http_get(&agent, url, user_agent, max_bytes, body_limit)
 }
 
 fn http_agent(timeout_ms: u64) -> ureq::AgentBuilder {
@@ -639,7 +645,30 @@ fn http_agent(timeout_ms: u64) -> ureq::AgentBuilder {
         .redirects(0)
 }
 
-fn http_get(agent: &ureq::Agent, url: &str, user_agent: &str, max_bytes: u64) -> HttpFetchOutcome {
+/// Reads a body to its end, or one byte past `max_bytes`. The agent's time limit holds for each single read, so only
+/// `limit` ends the body of a server that sends a few bytes now and then.
+fn read_body(body: impl Read, max_bytes: u64, limit: Duration) -> std::io::Result<Vec<u8>> {
+    let started = Instant::now();
+    let mut body = body.take(max_bytes.saturating_add(1));
+    let (mut read, mut part) = (Vec::new(), vec![0; 64 * 1024]);
+    while started.elapsed() < limit {
+        match body.read(&mut part) {
+            Ok(0) => return Ok(read),
+            Ok(count) => read.extend_from_slice(&part[..count]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(ErrorKind::TimedOut.into())
+}
+
+fn http_get(
+    agent: &ureq::Agent,
+    url: &str,
+    user_agent: &str,
+    max_bytes: u64,
+    body_limit: Duration,
+) -> HttpFetchOutcome {
     let call_res = agent.get(url).set("User-Agent", user_agent).call();
     match call_res {
         Ok(resp) => {
@@ -651,10 +680,8 @@ fn http_get(agent: &ureq::Agent, url: &str, user_agent: &str, max_bytes: u64) ->
                     detail: format!("non-200 HTTP status {status}"),
                 };
             }
-            let mut buf = Vec::new();
-            let limit = max_bytes.saturating_add(1);
-            match resp.into_reader().take(limit).read_to_end(&mut buf) {
-                Ok(_) => {
+            match read_body(resp.into_reader(), max_bytes, body_limit) {
+                Ok(buf) => {
                     if (buf.len() as u64) > max_bytes {
                         HttpFetchOutcome::Failed {
                             status: Some(status),
@@ -765,13 +792,42 @@ mod tests {
             .build();
         for url in urls {
             let (_, name) = identify(url, false, config).expect("a client name");
-            let outcome = http_get(&agent, url, name, 100);
+            let outcome = http_get(&agent, url, name, 100, Duration::from_secs(5));
             assert!(
                 matches!(outcome, HttpFetchOutcome::Ok { .. }),
                 "{url}: {outcome:?}"
             );
         }
         server.join().expect("server")
+    }
+
+    #[test]
+    fn a_body_that_does_not_end_is_cut_off() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("address"));
+        // Each byte comes well within the limit of a single read. The server stops once nobody listens.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("connection");
+            let head = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
+            stream.write_all(head).expect("head");
+            while stream.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let agent = http_agent(5_000).build();
+        let outcome = http_get(&agent, &url, "test", u64::MAX, Duration::from_millis(200));
+        assert!(
+            matches!(
+                outcome,
+                HttpFetchOutcome::Failed {
+                    status: Some(200),
+                    failure: MirrorFailure::Timeout,
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        server.join().expect("server");
     }
 
     #[test]

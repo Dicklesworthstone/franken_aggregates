@@ -10,10 +10,12 @@
 #![forbid(unsafe_code)]
 
 use fquarry_mirror::{
-    ArtifactOriginKind, AvailabilityBound, Digest, FetchOptions, HalfOpenInterval, MirrorCas,
-    MirrorConfig, MirrorError, MirrorRoster, MirrorRunManifest, ProducerAuditVerdict, RefusalCode,
-    RunReceipt, SnapshotLane, capture_terms, detect_current_principal, enforce_no_silent_stand_in,
-    fetch_source, max_requests_in_any_window, run_producer_audit, sec_budgeted_probe_get,
+    ArtifactOriginKind, AvailabilityBound, CaptureList, Digest, FetchOptions, HalfOpenInterval,
+    MirrorCas, MirrorConfig, MirrorError, MirrorRoster, MirrorRunManifest, ProducerAuditVerdict,
+    RefusalCode, RosterEntry, RunReceipt, SnapshotLane, capture_terms, detect_current_principal,
+    enforce_no_silent_stand_in, fetch_source,
+    follow::{REPORT, REPORT_LIST},
+    max_requests_in_any_window, run_producer_audit, sec_budgeted_probe_get,
     types::now_utc_secs,
 };
 use serde::Serialize;
@@ -74,6 +76,7 @@ fn print_help() {
            roster-freeze     --manifest <toml> [--out <json>]\n\
                              [--predecessor <toml> [--mirror-dir <dir>]]\n\
            fetch-roster      --manifest <toml> --frozen-digest <hex> [--mirror-dir <dir>] [--config <toml>]\n\
+                             [--follow-reports]\n\
            fetch             --manifest <toml> --source <id> [--snapshot-lane <RL>]\n\
                              [--mirror-dir <dir>] [--config <toml>] [--terms-only]\n\
                              [--require-preexisting-terms]\n\
@@ -221,11 +224,13 @@ fn cmd_roster_freeze(args: &[String]) -> Result<i32, MirrorError> {
 
 /// Capture every member of the exact roster the operator froze. Source-level failures
 /// keep their receipts and do not prevent later endpoints from being attempted.
+/// With `--follow-reports`, the roster may have moved on to a newer quarterly report (see [`fquarry_mirror::follow`]).
 fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
     let mut manifest = None;
     let mut expected_digest = None;
     let mut mirror_dir = PathBuf::from("mirror");
     let mut config_path = None;
+    let mut follow_reports = false;
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
@@ -236,6 +241,7 @@ fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
             }
             "--mirror-dir" => mirror_dir = PathBuf::from(next_flag_val(args, &mut i, flag)?),
             "--config" => config_path = Some(PathBuf::from(next_flag_val(args, &mut i, flag)?)),
+            "--follow-reports" => follow_reports = true,
             _ => {
                 return Err(MirrorError::new(
                     RefusalCode::UsageError,
@@ -257,8 +263,8 @@ fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
             format!("failed to read roster '{}': {e}", manifest.display()),
         )
     })?;
-    let frozen = MirrorRoster::from_toml_bytes(&roster_raw)?;
-    if frozen.raw_digest != expected_digest {
+    let mut list = CaptureList::read(roster_raw)?;
+    if list.frozen.raw_digest != expected_digest {
         return Err(MirrorError::new(
             RefusalCode::CasIntegrityFailed,
             "manifest differs from the supplied frozen roster digest",
@@ -267,26 +273,57 @@ fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
     let config = load_config(config_path.as_ref())?;
     let principal = detect_current_principal(config.loopback_test_mode)?;
     fquarry_mirror::enforce_mirror_custody(&principal, &config, None)?;
-    let sources = &frozen.roster.sources;
-    let sec_sources = fquarry_mirror::order_sec_sources_bulk_first(sources);
-    if !sec_sources.is_empty() {
+    let is_sec = fquarry_mirror::is_sec_edgar_source;
+    if list.frozen.roster.sources.iter().any(is_sec) {
         config.require_sec_user_agent()?;
     }
-    let non_sec_sources = sources
-        .iter()
-        .filter(|s| !fquarry_mirror::is_sec_edgar_source(s));
     let cas = MirrorCas::new(mirror_dir);
+    let fetch = |entry: &RosterEntry| {
+        let result = fetch_source(entry, &cas, &principal, &config, &FetchOptions::default())?;
+        match &result.refusal {
+            Some(error) if error.kind != Some(RefusalCode::EndpointOrCanaryUnavailable) => {
+                Err(error.clone())
+            }
+            _ => Ok(result),
+        }
+    };
+    let started_utc = now_utc_secs();
+    let (mut report_list, mut report, mut not_followed) = (None, None, None);
+    if follow_reports {
+        // A list that no longer reads costs the address it held, but not the night's capture.
+        match list.newest_used(&cas) {
+            Ok(Some(newest)) => list = newest,
+            Ok(None) => {}
+            Err(error) => not_followed = Some(error.message),
+        }
+        let page = list.frozen.roster.get(REPORT_LIST).ok_or_else(|| {
+            MirrorError::new(
+                RefusalCode::UsageError,
+                format!("--follow-reports needs the source '{REPORT_LIST}' in the roster"),
+            )
+        })?;
+        let page = fetch(page)?;
+        match list.with_next_report(&page.receipt, &cas, now_utc_secs()) {
+            Ok(Some(next)) => list = next,
+            Ok(None) => {}
+            Err(error) => {
+                not_followed.get_or_insert(error.message);
+            }
+        }
+        report = list.frozen.roster.get(REPORT).map(|e| &e.canonical_url);
+        report_list = Some(page);
+    }
+    let sources = &list.frozen.roster.sources;
+    let sec_sources = fquarry_mirror::order_sec_sources_bulk_first(sources);
+    let non_sec_sources = sources.iter().filter(|s| !is_sec(s));
     let mut attempts = Vec::with_capacity(sources.len());
     let mut receipts = Vec::with_capacity(sources.len());
     let mut admitted = 0;
-    let started_utc = now_utc_secs();
     for entry in non_sec_sources.chain(sec_sources) {
-        let result = fetch_source(entry, &cas, &principal, &config, &FetchOptions::default())?;
-        if let Some(error) = &result.refusal
-            && error.kind != Some(RefusalCode::EndpointOrCanaryUnavailable)
-        {
-            return Err(error.clone());
-        }
+        let result = match report_list.take_if(|_| entry.source_id == REPORT_LIST) {
+            Some(fetched) => fetched,
+            None => fetch(entry)?,
+        };
         if result.receipt.admitted_snapshot().is_some() {
             admitted += 1;
         }
@@ -304,7 +341,7 @@ fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
     }
     // Every receipt is stored by now. A run that stops before this line leaves no manifest.
     let (run, run_digest) = cas.append_run(
-        &roster_raw,
+        &list.raw,
         started_utc,
         now_utc_secs(),
         receipts,
@@ -312,16 +349,21 @@ fn cmd_fetch_roster(args: &[String]) -> Result<i32, MirrorError> {
         &config,
     )?;
     let unavailable = attempts.len() - admitted;
-    emit_json(&serde_json::json!({
+    let is_complete = unavailable == 0 && not_followed.is_none();
+    let mut output = serde_json::json!({
         "run": run_summary(&run_digest, &run),
-        "roster_digest": frozen.raw_digest,
+        "roster_digest": list.frozen.raw_digest,
         "roster_entries": sources.len(),
         "attempted": attempts.len(),
         "admitted": admitted,
         "unavailable": unavailable,
         "attempts": attempts,
-    }))?;
-    Ok(if unavailable == 0 {
+    });
+    if follow_reports {
+        output["report"] = serde_json::json!({ "address": report, "not_followed": not_followed });
+    }
+    emit_json(&output)?;
+    Ok(if is_complete {
         0
     } else {
         RefusalCode::EndpointOrCanaryUnavailable.exit_code()

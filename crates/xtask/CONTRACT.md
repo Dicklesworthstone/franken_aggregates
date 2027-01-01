@@ -355,7 +355,10 @@ Status: a producer's own step. `fquarry forecast resolve` checks its output agai
   frozen roster, the row's commitment, the manifests of two mirror runs, the time evidence of all three, the public
   log and the store that `fquarry-ingest adopt` wrote.
 - For every row the log must show the forecast before the earlier run, both runs must be runs of the mirror, not
-  backfills, and the later one comes at most 7 runs after the earlier one.
+  backfills, and the later one comes at most 7 runs after the earlier one. Fetches fail: in runs 2 to 11 of December
+  2026 the USGS list page, asked once in each of the 9 full ones, gave no answer in 5. If every run failed at that rate
+  by itself, 7 failures in a row would have a chance of (5/9)^7 = 1.6 %. The mirror has asked twice since then. A
+  longer wait would give the publisher more time to replace a figure unseen.
 - For a row about one month it signs only if all of these hold:
   - the later run names the earlier one as its predecessor, or the manifests of all runs between them are given
     (`--missed-run`, once for each) and link the two by their digests;

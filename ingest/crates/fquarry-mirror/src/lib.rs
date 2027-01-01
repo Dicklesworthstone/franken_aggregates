@@ -10,6 +10,7 @@ pub mod canary;
 pub mod cas;
 pub mod custody;
 pub mod fetch;
+pub mod follow;
 pub mod roster;
 pub mod sec_budget;
 pub mod types;
@@ -22,6 +23,7 @@ pub use custody::{
     enforce_mirror_custody, enforce_no_silent_stand_in, is_loopback_url,
 };
 pub use fetch::{FetchOptions, FetchResult, capture_terms, fetch_source, sec_budgeted_probe_get};
+pub use follow::CaptureList;
 pub use roster::{
     FMT_DATASRC_1, FrozenRoster, MirrorRoster, NON_WEEK1_MVC0_EXCLUDED_IDS, NewUrl, ResolutionMode,
     RosterChanges, RosterEntry, RosterFreezeSummary, RosterRevision, expand_abbreviated_url,

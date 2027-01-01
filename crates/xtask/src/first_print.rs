@@ -55,8 +55,8 @@ const SOURCES_TOML: &str = include_str!("../../../registries/sources.toml");
 /// The quarterly report of USGS, and the page that links to every issue of it.
 const REPORT_AND_LIST: (&str, &str) = ("usgs.mis_conagg", "usgs.mis_conagg_hub");
 
-/// How many runs after the one without the figure it may have been captured. A fetch can fail, and the mirror takes the
-/// address of a new report only once a captured page links to it and a person has made that change.
+/// How many runs after the one without the figure it may have been captured. Fetches fail (see CONTRACT.md), and the
+/// mirror can take the address of a new report only in a run that got the page with the link (BD-018.05).
 pub const RUNS_TO_CAPTURE: u64 = 7;
 
 type Result<T, E = ForecastError> = std::result::Result<T, E>;
