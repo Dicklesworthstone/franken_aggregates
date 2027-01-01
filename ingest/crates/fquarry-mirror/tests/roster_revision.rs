@@ -4,13 +4,14 @@
 
 #![forbid(unsafe_code)]
 
-use fquarry_mirror::follow::{REPORT, REPORT_LIST};
+use fquarry_mirror::follow::{CaptureList, REPORT, REPORT_LIST};
 use fquarry_mirror::types::now_utc_secs;
 use fquarry_mirror::{
-    Digest, EndpointStatus, ExecutionPrincipal, FMT_DATASRC_1, FetchOptions, FetchResult,
-    FrozenRoster, IsolationBoundary, LicenceTier, MirrorCas, MirrorConfig, MirrorFailure,
-    MirrorOutcome, MirrorRoster, MirrorRunSpan, NewUrl, RefusalCode, ResolutionMode, RosterEntry,
-    RosterRevision, SnapshotLane, detect_os_username, fetch_source, run_canary_predicate,
+    AdmittedSnapshot, Digest, EndpointStatus, ExecutionPrincipal, FMT_DATASRC_1, FetchOptions,
+    FetchResult, FrozenRoster, IsolationBoundary, LicenceTier, MirrorCas, MirrorConfig,
+    MirrorFailure, MirrorOutcome, MirrorReceipt, MirrorRoster, MirrorRunSpan, NewUrl, RefusalCode,
+    ResolutionMode, RosterEntry, RosterRevision, RunReceipt, SnapshotLane, detect_os_username,
+    fetch_source, run_canary_predicate,
 };
 use proptest::prelude::*;
 use std::collections::BTreeMap;
@@ -763,6 +764,67 @@ fn a_run_follows_the_list_of_reports_to_the_next_one() {
         Some(2)
     );
     assert!(asked().is_empty());
+}
+
+/// The daily unit starts with this list, which is a revision itself. The page is invented, its links look like the real
+/// ones.
+#[test]
+fn the_daily_list_takes_the_next_report() {
+    const AT: i64 = 1_806_000_000;
+    let registries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../registries");
+    let raw = fs::read(registries.join("m0_week1_mirror_r2.toml")).expect("the daily list");
+    let daily = CaptureList::read(raw).expect("a list");
+    let address = |list: &CaptureList, id: &str| {
+        let source = list.frozen.roster.get(id).expect("a source");
+        source.canonical_url.clone()
+    };
+    let now = address(&daily, REPORT);
+    let next = now.replace("2026q3-conag", "2026q4-conagg");
+    assert_ne!(now, next);
+    let page = format!(r#"<a href="{now}">PDF</a> <a href="{next}">PDF</a>"#);
+
+    let dir = TempDir::new().expect("temp dir");
+    let cas = MirrorCas::new(dir.path().join("mirror"));
+    let principal = ExecutionPrincipal::OsUser {
+        username: "m".into(),
+    };
+    let config = MirrorConfig {
+        mirror_user: Some("m".into()),
+        ..MirrorConfig::default()
+    };
+    let stored = cas.put_bytes_verified(page.as_bytes(), &principal, &config);
+    let (content, cas_uri) = stored.expect("stored");
+    let unread = Digest::sha256(b"nobody reads this one");
+    let receipt = MirrorReceipt {
+        source_id: REPORT_LIST.into(),
+        requested_url: address(&daily, REPORT_LIST),
+        attempted_utc: AT,
+        http_status: Some(200),
+        outcome: MirrorOutcome::Live(AdmittedSnapshot {
+            retrieved_url: address(&daily, REPORT_LIST),
+            retrieved_utc: AT,
+            raw_bytes: page.len() as u64,
+            content_sha256: content.0,
+            terms_sha256: unread.0,
+            cas_uri,
+            canary_receipt: unread,
+            schema_receipt: unread,
+        }),
+    };
+    cas.save_mirror_receipt(&receipt, &principal, &config)
+        .expect("a receipt");
+    let found = daily.with_next_report(&receipt, &cas, AT);
+    let list = found.expect("a valid revision").expect("a newer report");
+    assert_eq!(address(&list, REPORT), next);
+
+    // The next run starts with the daily list again and finds the one that this run has used.
+    let receipts = list.frozen.roster.sources.iter().map(|source| RunReceipt {
+        source_id: source.source_id.clone(),
+        receipt: unread,
+    });
+    cas.append_run(&list.raw, AT, AT, receipts.collect(), &principal, &config)
+        .expect("a run");
+    assert_eq!(daily.newest_used(&cas).expect("readable"), Some(list));
 }
 
 #[test]
