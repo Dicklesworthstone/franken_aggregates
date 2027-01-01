@@ -19,6 +19,10 @@ const REVISED_SHA256: &str = "ba0230d540905d9ac8242e06ea9a80a4a106c68f5620af34dd
 const WITH_ROWS: &str = "registries/m0_week1_mirror_r3.toml";
 /// Of its second revision (BD-018.06).
 const WITH_ROWS_SHA256: &str = "cbc9211dc7b47772fc1e63e99b8b3ecd9e4f187c6306dd5c2e9e9b1fb8ded6ae";
+const WITH_LINKED_FILES: &str = "registries/m0_week1_mirror_r4.toml";
+/// Of its third revision (BD-018.07).
+const WITH_LINKED_FILES_SHA256: &str =
+    "704d5f96479e77cff2a1c41391a7778188b1721c1046bcbdcd347276332fc89b";
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -33,6 +37,7 @@ fn copy() -> TempDir {
         ROSTER,
         REVISED,
         WITH_ROWS,
+        WITH_LINKED_FILES,
         "registries/refusals.toml",
     ] {
         fs::copy(repository().join(file), dir.path().join(file)).unwrap();
@@ -55,23 +60,24 @@ fn exit_code(root: &Path) -> i32 {
 #[test]
 fn every_entry_of_both_rosters_resolves() {
     let report = check(&repository()).unwrap();
-    // Counted from the four files with a separate reader: 104 entries, and 111 in each revision.
-    let entries = 104 + 111 + 111;
+    // Counted from the five files with a separate reader: 104 entries, 111 in each of two revisions, and 114.
+    let entries = 104 + 111 + 111 + 114;
     assert_eq!(
         (report.entries, report.with_dialect),
-        (entries, 34 + 37 + 37)
+        (entries, 37 + 40 + 40 + 43)
     );
     let expected = [
-        ("Document", 16 + 19 + 19),
-        ("IndexPage", 18 + 19 + 19),
-        ("NoFile", 35 + 35 + 35),
-        ("ServiceDescription", 1 + 1 + 1),
+        ("Document", 16 + 19 + 19 + 19),
+        ("IndexPage", 18 + 19 + 19 + 19),
+        ("NoFile", 32 + 32 + 32 + 32),
+        ("ServiceDescription", 1 + 1 + 1 + 1),
     ];
     assert_eq!(report.not_tabular, BTreeMap::from(expected));
     let pins = [
         (ROSTER, FROZEN_SHA256),
         (REVISED, REVISED_SHA256),
         (WITH_ROWS, WITH_ROWS_SHA256),
+        (WITH_LINKED_FILES, WITH_LINKED_FILES_SHA256),
     ];
     let pins = pins.map(|(path, sha256)| (path.to_owned(), sha256.to_owned()));
     assert_eq!(report.rosters, BTreeMap::from(pins));

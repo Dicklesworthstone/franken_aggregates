@@ -245,6 +245,56 @@ fn the_third_list_asks_for_the_rows_of_four_registers() {
 }
 
 #[test]
+fn the_fourth_list_has_the_addresses_that_two_captured_pages_link_to() {
+    let registries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../registries");
+    let load = |name: &str| MirrorRoster::load_file(&registries.join(name)).expect(name);
+    let before = load("m0_week1_mirror_r3.toml");
+    let after = load("m0_week1_mirror_r4.toml");
+    assert_eq!(
+        after.raw_digest.to_hex(),
+        "704d5f96479e77cff2a1c41391a7778188b1721c1046bcbdcd347276332fc89b"
+    );
+    let changes = after.check_revises(&before).expect("a valid revision");
+    let resolved = [
+        "usgs.mis_conagg_xlsx",
+        "ok.dom.2024_operator",
+        "ok.dom.2021_revised",
+    ];
+    let added = [
+        "ok.dom.2025_operator",
+        "ok.dom.2023_company",
+        "ok.dom.2022_company",
+    ];
+    assert_eq!(changes.changed, resolved);
+    assert_eq!(changes.added, added);
+    assert_eq!(changes.unchanged, 108);
+
+    // Every file is another one, and each entry names the page and the receipt that the revision names for it.
+    let revision = after.roster.revision.as_ref().expect("a revision");
+    assert!(revision.plan_urls.is_empty());
+    assert_eq!(revision.new_urls.len(), resolved.len() + added.len());
+    for id in resolved.into_iter().chain(added) {
+        let source = after.roster.get(id).expect(id);
+        let mut named = revision
+            .new_urls
+            .iter()
+            .filter(|new| new.url == source.canonical_url);
+        let new = named.next().expect(id);
+        assert!(named.next().is_none(), "{id}");
+        assert_eq!(
+            source.resolution_index_url.as_deref(),
+            Some(new.index_url.as_str()),
+            "{id}"
+        );
+        assert_eq!(
+            source.resolution_receipt_id,
+            Some(new.index_receipt.to_hex()),
+            "{id}"
+        );
+    }
+}
+
+#[test]
 fn a_later_list_may_ask_for_the_rows_of_what_a_source_described() {
     const LAYER: &str = "https://maps.example.org/rest/services/Pits/FeatureServer/0";
     const SET: &str = "https://data.example.org/api/views/ab12-cd34.json";

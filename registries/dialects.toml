@@ -160,7 +160,7 @@ notes = "VA Energy DMM BIFF8 OLE2 workbook (saved 2026-04-08); 2025 baseline 68,
 
 [[dialects]]
 dialect_id = "ok_dom_pdf_v1"
-source_ids = ["ok.dom", "ok.dom.2020_company"]
+source_ids = ["ok.dom", "ok.dom.2020_company", "ok.dom.2021_revised", "ok.dom.2022_company", "ok.dom.2023_company", "ok.dom.2024_operator", "ok.dom.2025_operator"]
 encoding = "utf-8"
 delimiter = ","
 line_ending = "lf"
@@ -648,9 +648,14 @@ sha256 = "ba0230d540905d9ac8242e06ea9a80a4a106c68f5620af34dddf370c25a4371a"
 path = "registries/m0_week1_mirror_r3.toml"
 sha256 = "cbc9211dc7b47772fc1e63e99b8b3ecd9e4f187c6306dd5c2e9e9b1fb8ded6ae"
 
+[[roster_agreement.rosters]]
+path = "registries/m0_week1_mirror_r4.toml"
+sha256 = "704d5f96479e77cff2a1c41391a7778188b1721c1046bcbdcd347276332fc89b"
+
 [roster_agreement.read_as]
 "eia.diesel" = "eia_macro_csv_v1"
 "eia.power" = "eia_macro_csv_v1"
+"usgs.mis_conagg_xlsx" = "usgs_agg_ts_xlsx_v1"
 # The first two rosters have only the addresses of the descriptions. Nothing was captured from those.
 "nc.deq_dot" = "tceq_nc_permit_json_v1"
 "tceq.apo" = "tceq_nc_permit_json_v1"
@@ -729,8 +734,6 @@ source_ids = [
   "hifld.geoplatform_404",
   "mn.dot_aggregate_404",
   "ny.dot_approved_404",
-  "ok.dom.2021_revised",
-  "ok.dom.2024_operator",
   "pa.dep_im.2012",
   "pa.dep_im.2013",
   "pa.dep_im.2014",
@@ -747,6 +750,5 @@ source_ids = [
   "sec.edgar.companyfacts",
   "sec.edgar.submissions",
   "txdot.brsqc_legacy_404",
-  "usgs.mis_conagg_xlsx",
   "wa.dnr_active_permits_404",
 ]

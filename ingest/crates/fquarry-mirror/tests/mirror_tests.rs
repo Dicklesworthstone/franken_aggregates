@@ -855,6 +855,7 @@ fn both_rosters_have_the_counted_statuses_and_the_four_sec_sources() {
         ("m0_week1_mirror.toml", 104, 67, 1, 36),
         ("m0_week1_mirror_r2.toml", 111, 75, 1, 35),
         ("m0_week1_mirror_r3.toml", 111, 75, 1, 35),
+        ("m0_week1_mirror_r4.toml", 114, 81, 1, 32),
     ] {
         let path = repo_root().join("registries").join(file);
         let frozen = MirrorRoster::load_file(&path).expect("load roster");
