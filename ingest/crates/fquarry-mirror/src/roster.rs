@@ -5,7 +5,9 @@
 //! unchanged (shared golden fixture).
 
 use crate::cas::MirrorCas;
-use crate::types::{Digest, EndpointStatus, LicenceTier, MirrorError, RefusalCode, SnapshotLane};
+use crate::types::{
+    Digest, EndpointStatus, LicenceTier, MirrorError, MirrorFailure, RefusalCode, SnapshotLane,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
@@ -117,6 +119,23 @@ pub struct RosterEntry {
     pub confidentiality_predicates: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mor_case_refs: Vec<String>,
+}
+
+impl RosterEntry {
+    /// What a failed attempt on this entry names as its address. An entry without one names the page that should lead
+    /// to it. Where an archived copy was not needed, the original answered, so the attempt names the original.
+    pub fn address_of_failed_attempt(&self, reason: MirrorFailure) -> String {
+        if reason == MirrorFailure::OriginalAvailable
+            && let Some(original) = &self.archive_for_url
+        {
+            return original.clone();
+        }
+        if !self.canonical_url.trim().is_empty() {
+            return self.canonical_url.clone();
+        }
+        let index = self.resolution_index_url.clone();
+        index.unwrap_or_else(|| format!("unresolved:{}", self.source_id))
+    }
 }
 
 /// Frozen roster paired with its raw-byte SHA-256 digest.

@@ -245,13 +245,9 @@ pub fn fetch_source(
     // Unresolved freeze-time member or discontinued series with no canonical_url:
     // record explicit Unavailable receipt with zero admitted payload.
     if entry.canonical_url.trim().is_empty() {
-        let requested = entry
-            .resolution_index_url
-            .clone()
-            .unwrap_or_else(|| format!("unresolved:{}", entry.source_id));
         let receipt = MirrorReceipt {
             source_id: entry.source_id.clone(),
-            requested_url: requested,
+            requested_url: entry.address_of_failed_attempt(MirrorFailure::NotFound),
             attempted_utc,
             http_status: None,
             outcome: MirrorOutcome::Unavailable {
@@ -356,13 +352,7 @@ pub fn fetch_source(
         let original_failure = match fetch_payload(orig_url)? {
             HttpFetchOutcome::Failed { failure, .. } => failure,
             HttpFetchOutcome::Ok { status, body } => {
-                match evaluate_canary_and_schema(
-                    &entry.source_id,
-                    &entry.health_body_canary,
-                    &entry.dialect_id,
-                    &body,
-                    attempted_utc,
-                ) {
+                match evaluate_canary_and_schema(entry, &body, attempted_utc) {
                     Err(_) => MirrorFailure::SoftError,
                     Ok(_) => {
                         // This roster row licenses the archive, not the recovered original.
@@ -395,13 +385,7 @@ pub fn fetch_source(
 
         let (receipt, refusal) = match fetch_payload(&entry.canonical_url)? {
             HttpFetchOutcome::Ok { status, body } => {
-                match evaluate_canary_and_schema(
-                    &entry.source_id,
-                    &entry.health_body_canary,
-                    &entry.dialect_id,
-                    &body,
-                    attempted_utc,
-                ) {
+                match evaluate_canary_and_schema(entry, &body, attempted_utc) {
                     Ok(eval) => {
                         let (digest, cas_uri) = cas.put_bytes_verified(&body, principal, config)?;
                         let snapshot = AdmittedSnapshot {
@@ -486,13 +470,7 @@ pub fn fetch_source(
 
     let (receipt, refusal) = match fetch_payload(&entry.canonical_url)? {
         HttpFetchOutcome::Ok { status, body } => {
-            match evaluate_canary_and_schema(
-                &entry.source_id,
-                &entry.health_body_canary,
-                &entry.dialect_id,
-                &body,
-                attempted_utc,
-            ) {
+            match evaluate_canary_and_schema(entry, &body, attempted_utc) {
                 Ok(eval) => {
                     let (digest, cas_uri) = cas.put_bytes_verified(&body, principal, config)?;
                     let snapshot = AdmittedSnapshot {

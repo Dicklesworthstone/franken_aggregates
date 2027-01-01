@@ -53,7 +53,7 @@ query has to name its columns one by one and to ask for every row, for a portal 
 was asked for, and a column that it does not name is not an empty one. A parameter that could leave out rows, such as
 a narrower `where` or an offset, is refused, as is one that stands twice. An answer that the map server cut at its limit
 (`exceededTransferLimit`), or that has no rows, is a soft error and is not captured. A portal cuts at the number in
-the query without a word: with exactly that number of rows, nobody can tell.
+the query without a word. With as many rows as that nobody can tell, so such an answer is a soft error, too.
 
 USGS gives every quarterly report a new address. With `--follow-reports` (BD-018.05), a run first fetches the page that
 links to all reports (`usgs.mis_conagg_hub`). If it links to one after the report that `usgs.mis_conagg` names, the run

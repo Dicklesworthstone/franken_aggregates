@@ -8,8 +8,8 @@
 //! 3. Every admitted payload (`Live` or `ArchivedSubstitute`) passes full CAS readback
 //!    (`content_sha256`), terms CAS readback (`terms_sha256`), body-canary re-evaluation,
 //!    and dialect schema re-evaluation (`FQUARRY-REF-267` on missing/tampered blobs).
-//! 4. Every `Unavailable` receipt carries no admitted payload and records its source as a
-//!    pending calibration/resolver target.
+//! 4. Every `Unavailable` receipt carries no admitted payload, names the address of its entry
+//!    and records its source as a pending calibration/resolver target.
 
 use crate::canary::evaluate_canary_and_schema;
 use crate::cas::MirrorCas;
@@ -144,9 +144,18 @@ pub fn run_producer_audit(
                         ),
                 )
             }
-            MirrorOutcome::Unavailable { .. } => {
+            MirrorOutcome::Unavailable { reason } => {
                 unavailable_count += 1;
                 pending_targets.push(entry.source_id.clone());
+                // It counts as an attempt on this entry, so it must not be one on another address.
+                if receipt.requested_url != entry.address_of_failed_attempt(*reason) {
+                    findings.push(AuditFinding {
+                        source_id: entry.source_id.clone(),
+                        refusal_code: RefusalCode::CasIntegrityFailed.code_str().to_string(),
+                        detail: "the failed attempt names another address than the frozen entry"
+                            .into(),
+                    });
+                }
                 continue;
             }
         };
@@ -255,13 +264,7 @@ fn reverify_admitted_snapshot(
             });
             ok = false;
         }
-        match evaluate_canary_and_schema(
-            &entry.source_id,
-            &entry.health_body_canary,
-            &entry.dialect_id,
-            &bytes,
-            snap.retrieved_utc,
-        ) {
+        match evaluate_canary_and_schema(entry, &bytes, snap.retrieved_utc) {
             Ok(eval) => {
                 if eval.canary_receipt != snap.canary_receipt {
                     findings.push(AuditFinding {

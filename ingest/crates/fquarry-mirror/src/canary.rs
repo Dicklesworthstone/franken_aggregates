@@ -6,8 +6,10 @@
 //! (exit 5), defeating HTTP 200 soft-error traps (FHWA `SERVER ERROR` HTML, E937; HIFLD
 //! JSON `"status":404`, E769).
 
+use crate::roster::RosterEntry;
 use crate::types::{Digest, MirrorError, RefusalCode};
 use serde::Serialize;
+use serde::de::IgnoredAny;
 use std::collections::BTreeSet;
 use std::io::{Cursor, Read};
 use zip::ZipArchive;
@@ -46,12 +48,13 @@ struct SchemaReceiptPayload<'a> {
 /// raw payload bytes, returning deterministic receipt digests on pass or `FQUARRY-REF-255`
 /// (exit 5) on soft failure.
 pub fn evaluate_canary_and_schema(
-    source_id: &str,
-    canary_id: &str,
-    dialect_id: &str,
+    entry: &RosterEntry,
     bytes: &[u8],
     reference_utc: i64,
 ) -> Result<CanaryEvaluation, MirrorError> {
+    let source_id = entry.source_id.as_str();
+    let canary_id = entry.health_body_canary.as_str();
+    let dialect_id = entry.dialect_id.as_str();
     if bytes.is_empty() {
         return Err(soft_error(
             source_id,
@@ -62,6 +65,7 @@ pub fn evaluate_canary_and_schema(
 
     let canary_detail = run_canary_predicate(source_id, canary_id, bytes, reference_utc)?;
     let schema_detail = run_dialect_schema_check(source_id, dialect_id, bytes)?;
+    check_fewer_rows_than_asked_for(entry, bytes)?;
 
     let content_digest = Digest::sha256(bytes);
     let canary_json = serde_json::to_vec(&CanaryReceiptPayload {
@@ -103,6 +107,29 @@ pub fn evaluate_canary_and_schema(
         canary_detail,
         schema_detail,
     })
+}
+
+/// A Socrata portal cuts its answer at the `$limit` in the address without a word. With exactly that many rows nobody
+/// can tell whether there are more, so the answer counts as cut.
+fn check_fewer_rows_than_asked_for(entry: &RosterEntry, bytes: &[u8]) -> Result<(), MirrorError> {
+    let query = entry.canonical_url.split_once('?').map(|(_, query)| query);
+    let limit = query.and_then(|all| all.split('&').find_map(|part| part.strip_prefix("$limit=")));
+    let Some(limit) = limit else {
+        return Ok(());
+    };
+    let rows: Option<Vec<IgnoredAny>> = serde_json::from_slice(bytes).ok();
+    let asked: Option<usize> = limit.parse().ok();
+    if rows
+        .zip(asked)
+        .is_some_and(|(rows, asked)| rows.len() < asked)
+    {
+        return Ok(());
+    }
+    Err(soft_error(
+        &entry.source_id,
+        &entry.health_body_canary,
+        "the answer is no list with fewer rows than the address asks for ($limit), so rows may be missing",
+    ))
 }
 
 /// Run a single `health_body_canary` predicate.

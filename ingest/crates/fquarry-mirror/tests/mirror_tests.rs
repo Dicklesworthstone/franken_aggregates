@@ -1323,6 +1323,28 @@ fn an_answer_without_all_its_rows_is_not_captured() {
             assert!(error.message.contains(why), "{error}");
         }
     }
+
+    // A portal cuts at `$limit` without a word.
+    let two = br#"[{"registration": "AP0000001"}, {"registration": "AP0000002"}]"#;
+    let ask = |query: &str, answer: &[u8]| {
+        let url = format!("https://data.example.gov/resource/9ixa-7k3m.json{query}");
+        let mut entry = base_entry("tceq.apo", &url, "https://data.example.gov/terms");
+        entry.dialect_id = "tceq_apo_json_v1".into();
+        entry.health_body_canary = "json_nonempty_no_soft_error".into();
+        evaluate_canary_and_schema(&entry, answer, 0)
+    };
+    assert!(ask("?$select=registration&$limit=3", two).is_ok());
+    assert!(ask("", two).is_ok(), "no limit was asked for");
+    for (query, answer) in [
+        ("?$select=registration&$limit=2", &two[..]),
+        ("?$limit=1&$select=registration", two),
+        ("?$select=registration&$limit=many", two),
+        ("?$select=registration&$limit=3", br#"{"rows": 2}"#),
+    ] {
+        let error = ask(query, answer).expect_err(query);
+        assert_eq!((error.code(), error.exit_code), ("FQUARRY-REF-255", 5));
+        assert!(error.message.contains("$limit"), "{error}");
+    }
 }
 
 #[test]
@@ -1580,6 +1602,14 @@ fn archive_substitution_needs_a_failed_original_and_exact_capture_routes() {
     assert_eq!(paths, ["/terms", "/original"]);
     let limiter = SharedSecRateLimiter::new(cas.state_dir()).unwrap();
     assert_eq!(limiter.inspect_state().unwrap().total_grants, 2);
+    let addresses = [
+        (MirrorFailure::OriginalAvailable, "/original"),
+        (MirrorFailure::NotFound, "/archive"),
+        (MirrorFailure::TermsUnverified, "/archive"),
+    ];
+    for (reason, path) in addresses {
+        assert_eq!(entry.address_of_failed_attempt(reason), server.url(path));
+    }
 
     entry.archive_for_url = Some(server.url("/gone"));
     let admitted = fetch(&entry).unwrap().receipt;
@@ -2365,14 +2395,7 @@ fn archive_fixture() -> ArchiveFixture {
         cas_uri: terms_uri,
     };
     cas.save_terms_receipt(&terms, &principal, &config).unwrap();
-    let eval = evaluate_canary_and_schema(
-        &source.source_id,
-        &source.health_body_canary,
-        &source.dialect_id,
-        payload,
-        100,
-    )
-    .unwrap();
+    let eval = evaluate_canary_and_schema(&source, payload, 100).unwrap();
     let snapshot = AdmittedSnapshot {
         retrieved_url: source.canonical_url.clone(),
         retrieved_utc: 100,
@@ -2869,6 +2892,23 @@ fn test_week2_producer_audit_coverage_reverification_and_tamper_detection() {
     assert_eq!(report.unavailable_count, 1);
     assert_eq!(report.pending_targets, vec!["src.unavail".to_string()]);
 
+    // A failed attempt counts for its entry only if it was made on the address of that entry.
+    let honest = cas.load_mirror_receipt("src.unavail").unwrap().unwrap();
+    assert_eq!(honest.requested_url, e3.canonical_url);
+    let mut elsewhere = honest.clone();
+    elsewhere.requested_url = server.url("/orig-404");
+    cas.save_mirror_receipt(&elsewhere, &principal, &config)
+        .unwrap();
+    let report = run_producer_audit(&frozen, &cas, frozen.raw_digest);
+    assert_eq!(report.verdict, ProducerAuditVerdict::Fail);
+    let [finding] = &report.findings[..] else {
+        panic!("{:?}", report.findings)
+    };
+    assert_eq!(finding.source_id, "src.unavail");
+    assert_eq!(finding.refusal_code, "FQUARRY-REF-267");
+    cas.save_mirror_receipt(&honest, &principal, &config)
+        .unwrap();
+
     // Tampering 1 byte of the live CAS blob causes audit to Fail with FQUARRY-REF-267.
     let live_rcpt = cas.load_mirror_receipt("src.live").unwrap().unwrap();
     let live_uri = &live_rcpt.admitted_snapshot().unwrap().cas_uri;
@@ -2894,22 +2934,8 @@ fn test_week2_producer_audit_coverage_reverification_and_tamper_detection() {
     // Verify `capture_terms` + `evaluate_canary_and_schema` determinism directly too.
     let tr = capture_terms(&e1, &cas, &principal, &config, 1_000, Some(1_764_374_400)).unwrap();
     assert_eq!(tr.terms_sha256, *Digest::sha256(b"Audit Terms").as_bytes());
-    let ev1 = evaluate_canary_and_schema(
-        "src.live",
-        "text_nonempty",
-        "test_text_v1",
-        b"Live data payload",
-        100,
-    )
-    .unwrap();
-    let ev2 = evaluate_canary_and_schema(
-        "src.live",
-        "text_nonempty",
-        "test_text_v1",
-        b"Live data payload",
-        100,
-    )
-    .unwrap();
+    let ev1 = evaluate_canary_and_schema(&e1, b"Live data payload", 100).unwrap();
+    let ev2 = evaluate_canary_and_schema(&e1, b"Live data payload", 100).unwrap();
     assert_eq!(ev1, ev2);
 
     // Confirm T4Banned rejects fetch cleanly.

@@ -878,14 +878,8 @@ impl MirrorCas {
         {
             return Err(integrity("archived payload or terms byte length mismatch"));
         }
-        let evaluation = evaluate_canary_and_schema(
-            &source.source_id,
-            &source.health_body_canary,
-            &source.dialect_id,
-            &payload,
-            snapshot.retrieved_utc,
-        )
-        .map_err(|e| integrity(format!("archived canary/schema failed: {}", e.message)))?;
+        let evaluation = evaluate_canary_and_schema(source, &payload, snapshot.retrieved_utc)
+            .map_err(|e| integrity(format!("archived canary/schema failed: {}", e.message)))?;
         if evaluation.canary_receipt != snapshot.canary_receipt
             || evaluation.schema_receipt != snapshot.schema_receipt
         {
