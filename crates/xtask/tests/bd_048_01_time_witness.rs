@@ -44,8 +44,8 @@ use xtask::forecast_day1::{
     witness_signing_preimage,
 };
 use xtask::time_witness::{
-    CutReport, OtsFile, REGISTRATION_LEAD_NS, RunKind, SUBMISSION_SCHEMA, ServiceState, Submission,
-    may_end_retrospective, run_cli, submit_runs, verify_run,
+    CompletionReport, CutReport, OtsFile, REGISTRATION_LEAD_NS, RunKind, SUBMISSION_SCHEMA,
+    ServiceState, Submission, may_end_retrospective, run_cli, submit_runs, verify_run,
 };
 
 const PRINCIPAL: &str = "test-witness";
@@ -285,24 +285,27 @@ impl Service {
     }
 
     /// Prove a manifest with a chain whose blocks have the time `seconds`.
-    fn stamp(&self, report: &CutReport, seconds: u32) {
+    fn complete(
+        &self,
+        report: &CutReport,
+        seconds: u32,
+    ) -> Result<CompletionReport, ForecastError> {
         let ots = self
             .state
             .manifest_path(report.sequence)
             .with_extension("json.ots");
         fs::write(ots, ots_with(&report.subject.0, &ONE_STEP_TO_BLOCK_5)).unwrap();
-        let headers = mine_on(sha256(&report.subject.0), seconds);
-        let done = self
-            .state
-            .complete(
-                report.sequence,
-                &headers,
-                &self.key,
-                &self.trust,
-                &TEST_ANCHOR_POLICY,
-            )
-            .unwrap();
-        assert_eq!(done.refused, []);
+        self.state.complete(
+            report.sequence,
+            &mine_on(sha256(&report.subject.0), seconds),
+            &self.key,
+            &self.trust,
+            &TEST_ANCHOR_POLICY,
+        )
+    }
+
+    fn stamp(&self, report: &CutReport, seconds: u32) {
+        assert_eq!(self.complete(report, seconds).unwrap().refused, []);
     }
 }
 
@@ -565,6 +568,91 @@ fn completion_issues_a_signed_record_whose_evidence_verifies() {
             &Signature::from_slice(&signature).unwrap(),
         )
         .unwrap();
+}
+
+/// The hourly service skips a manifest whose proof lies in `proofs`.
+#[test]
+fn a_completion_that_stopped_is_taken_up_again_and_a_finished_proof_stays() {
+    let service = Service::new();
+    let submission = service.submit("forecast", "author-a");
+    let report = service.cut("2026-12-22").unwrap();
+    let complete = |seconds| service.complete(&report, seconds);
+    let state = service.dir.path().join("state");
+    let finished = || names(&state.join("proofs"));
+
+    // A file where the folder of the evidence has to be: the run stops after its line in the log.
+    let in_the_way = state
+        .join("issued")
+        .join(submission.commitment_digest.to_string());
+    fs::write(&in_the_way, b"").unwrap();
+    assert_eq!(complete(BOUND_SECONDS).unwrap_err().exit_code, 5);
+    let logged = fs::read(service.state.log_path()).unwrap();
+    assert!(service.log().proof_digest(1).is_some());
+    assert!(finished().is_empty(), "no evidence, so not finished");
+
+    fs::remove_file(&in_the_way).unwrap();
+    let done = complete(BOUND_SECONDS).unwrap();
+    assert_eq!(done.issued.len(), 1);
+    assert_eq!(finished(), ["000001.json"]);
+    assert_eq!(fs::read(service.state.log_path()).unwrap(), logged);
+
+    // Another block time makes another proof. The log has the first one, and its file stays.
+    let proof = state.join("proofs/000001.json");
+    let before = fs::read(&proof).unwrap();
+    let err = complete(BOUND_SECONDS + 1).unwrap_err();
+    assert!(err.message.contains("has another proof"), "{err}");
+    assert_eq!(fs::read(&proof).unwrap(), before);
+}
+
+/// Such a file is not turned down for good, and the others do not wait for it.
+#[test]
+fn a_submission_that_cannot_be_read_for_a_moment_is_taken_up_again() {
+    let set_mode =
+        |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    let service = Service::new();
+    let state = service.dir.path().join("state");
+
+    // Copied by a run that stopped before its manifest.
+    let held = service.submit("held", "author-a");
+    let copy = state.join("inbox/held.json");
+    fs::rename(service.drop_dir().join("held.json"), &copy).unwrap();
+    set_mode(&copy, 0);
+    if fs::read(&copy).is_ok() {
+        eprintln!("NOT RUN: root reads a file whatever its mode is");
+        return;
+    }
+    let first = service.submit("first", "author-a");
+    let report = service.cut("2026-12-22").unwrap();
+    assert!(service.holds(1, &first) && !service.holds(1, &held));
+    let refused: Vec<&str> = report.refused.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(refused, ["held.json"]);
+    assert_eq!(names(&state.join("inbox")), ["held.json"]);
+    assert!(names(&state.join("refused")).is_empty());
+
+    set_mode(&copy, 0o600);
+    let second = service.submit("second", "author-a");
+    let report = service.cut("2026-12-23").unwrap();
+    assert!(service.holds(2, &held) && service.holds(2, &second));
+
+    // The same between the manifest and its proof.
+    let entry = state.join(format!("entries/000002/{}.json", held.entry()));
+    set_mode(&entry, 0);
+    assert_eq!(
+        service
+            .complete(&report, BOUND_SECONDS)
+            .unwrap_err()
+            .exit_code,
+        5
+    );
+    let issued = || names(&state.join("issued"));
+    assert_eq!(issued(), [second.commitment_digest.to_string()]);
+    assert!(names(&state.join("proofs")).is_empty());
+
+    set_mode(&entry, 0o600);
+    let done = service.complete(&report, BOUND_SECONDS).unwrap();
+    assert_eq!((done.issued.len(), done.refused), (2, vec![]));
+    assert_eq!(issued().len(), 2);
+    assert_eq!(names(&state.join("proofs")), ["000002.json"]);
 }
 
 #[test]

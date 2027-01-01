@@ -200,6 +200,7 @@ an older binary refuses a config with a key it does not know, and the daily capt
 | Sign | Meaning | Do |
 |---|---|---|
 | the unit failed, with a line `cut: exit …` | there is no manifest for today yet; the submissions wait in the drop folder | fix what the line names; the next hourly run cuts it |
+| the unit failed, with a line `complete: exit …` or `heights: exit …` | that day has no time proof yet; its manifest and its stamp are safe | fix what the line names, for instance an entry that cannot be read; the next hourly run completes it |
 | `not stamped, will try again` | fewer than two servers answered | nothing; the next run tries again |
 | `waiting (no block yet)` | the servers have not anchored the hash | nothing; it takes hours |
 | `waiting (12 later blocks)` | the anchor block is too young | nothing; about two hours |

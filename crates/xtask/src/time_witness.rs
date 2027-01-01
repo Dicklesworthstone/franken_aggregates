@@ -32,7 +32,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::first_print::{self, FirstPrint, MissedRuns, Proven, ReportList};
 use crate::forecast_day1::{
-    COMMITMENT_SIGNING_PURPOSE, Digest, EXIT_OK, ForecastError, IntakeWitnessRecord,
+    COMMITMENT_SIGNING_PURPOSE, Digest, EXIT_IO, EXIT_OK, ForecastError, IntakeWitnessRecord,
     ObservationTime, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
     WITNESS_SIGNATURE_ALGORITHM_ED25519, WitnessSignature, WitnessTrustConfig,
     decode_commitment_strict, decode_roster_strict, encode_jcs_and_digest,
@@ -197,7 +197,10 @@ impl ServiceState {
                     }
                 }
                 Err(reason) => {
-                    rename(&path, &self.root.join("refused").join(&name))?;
+                    // A file that could not be read has no fault of its own. It waits here for the next day.
+                    if reason.exit_code != EXIT_IO {
+                        rename(&path, &self.root.join("refused").join(&name))?;
+                    }
                     turned_down.push((name, reason.message));
                 }
             }
@@ -244,6 +247,9 @@ impl ServiceState {
     /// Turn the finished `.ots` file of one manifest plus 13 downloaded headers into a proof, log it,
     /// and issue the time evidence of every entry in that manifest. A forecast also gets a signed witness
     /// record, because only a forecast has an intake deadline to meet.
+    ///
+    /// The file in `proofs` is written last. The hourly service skips a manifest that has it, so a run that stopped
+    /// before it is taken up again and issues what is missing.
     pub fn complete(
         &self,
         sequence: u64,
@@ -294,10 +300,6 @@ impl ServiceState {
         }
         let (proof, verdict) = result?;
         let proof_digest = proof.digest().map_err(refused)?;
-        write_replacing(
-            &self.root.join(format!("proofs/{sequence:06}.json")),
-            &proof.to_bytes().map_err(refused)?,
-        )?;
         match log.proof_digest(sequence) {
             None => self.append_log(
                 &mut log,
@@ -318,9 +320,14 @@ impl ServiceState {
         } else {
             Vec::new()
         };
+        let mut all_read = Ok(());
         for name in names {
             let submission = match read_submission(&dir.join(&name), &trust.witness_principal) {
                 Ok(submission) => submission,
+                Err(reason) if reason.exit_code == EXIT_IO => {
+                    all_read = Err(reason);
+                    continue;
+                }
                 Err(reason) => {
                     turned_down.push((name, reason.message));
                     continue;
@@ -355,6 +362,12 @@ impl ServiceState {
             write_replacing(&record_path, &encode_jcs_and_digest(&record)?.0)?;
             issued.push(record_path);
         }
+        // The others have their evidence. The next run tries the unread ones again.
+        all_read?;
+        write_replacing(
+            &self.root.join(format!("proofs/{sequence:06}.json")),
+            &proof.to_bytes().map_err(refused)?,
+        )?;
         Ok(CompletionReport {
             sequence,
             upper_time_bound_ns: ObservationTime(verdict.upper_time_bound.0),

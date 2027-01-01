@@ -102,7 +102,9 @@ def upgrade(stamp_file):
         shutil.copyfile(stamp_file, copy)
         ots("upgrade", copy)
         found = xtask("heights", "--ots", copy)
-        if not found or not found["heights"]:
+        if found is None:
+            raise OSError("the calendars' answer cannot be read; the stamp stays as it was")
+        if not found["heights"]:
             return None
         shutil.copyfile(stamp_file, stamp_file.with_name(stamp_file.name + ".first"))
         os.replace(copy, stamp_file)
@@ -129,20 +131,23 @@ def headers_from(height):
 
 
 def complete(manifest):
+    """False when `xtask` refuses. Waiting for a block is no failure."""
     sequence = int(manifest.stem)
     stamp_file = manifest.with_name(manifest.name + ".ots")
     found = xtask("heights", "--ots", stamp_file)
     if found is None:
-        return
+        return False
     height = found["heights"][0] if found["heights"] else upgrade(stamp_file)
     headers = height and headers_from(height)
     if not headers:
         print(f"{manifest.name}: waiting ({'12 later blocks' if height else 'no block yet'})")
-        return
+        return True
     with tempfile.NamedTemporaryFile("w", dir=ROOT, suffix=".headers") as file:
         file.write(headers)
         file.flush()
-        print(xtask("complete", "--state-dir", STATE, "--sequence", sequence, "--headers", file.name, *signer()))
+        done = xtask("complete", "--state-dir", STATE, "--sequence", sequence, "--headers", file.name, *signer())
+    print(done)
+    return done is not None
 
 
 def run():
@@ -156,8 +161,8 @@ def run():
         try:
             if not manifest.with_name(manifest.name + ".ots").exists():
                 stamp(manifest)
-            else:
-                complete(manifest)
+            elif not complete(manifest):
+                failed = True
         except (OSError, subprocess.TimeoutExpired) as error:
             print(f"{manifest.name}: {error}", file=sys.stderr)
             failed = True

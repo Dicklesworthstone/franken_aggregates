@@ -17,7 +17,8 @@
 //! - A figure that the publisher replaced between the two captures stays unseen.
 //! - A report that USGS listed under a name of another form is not noticed on the earlier page.
 //! - The times inside the run manifests come from the mirror host's clock and are not used. The order of forecast and
-//!   runs is their order in the public log.
+//!   runs is their order in the public log. A run stands there from the day on which it was handed in, so the log does
+//!   not tell whether a run that was handed in late fetched its files before the forecast was made.
 //! - The store is taken as `fquarry-ingest adopt` wrote it. Whoever runs this command must trust that account.
 //!
 //! A missed first print is not signed here, because it would close the row without a score.
