@@ -327,19 +327,18 @@ fn mines_and_permits_are_never_added_divided_or_compared() {
 
 #[test]
 fn an_identifier_counts_once_and_its_other_rows_are_reported() {
-    let table = table(
-        "msha.mines",
-        MINES,
-        "hours",
-        &[
-            "*1|Active|PA|Stone|142200",
-            "*1|Active|PA|Stone|142200",
-            "2|Active|VA|Stone|142200",
-            "2|Active|VA|Stone|142300",
-            "2|Active|VA|Stone|142900",
-            "3|Active||Stone|142200",
-        ],
-    );
+    // The last two rows do not count. They hold the other words that the claim looks for.
+    let mut rows = [
+        "*1|Active|PA|Stone|142200",
+        "*1|Active|PA|Stone|142200",
+        "2|Active|VA|Stone|",
+        "2|Active|VA|Stone|142300",
+        "2|Active|VA|Stone|142900",
+        "3|Active||Stone|142200",
+        "4|Intermittent|TX|Coal|122200",
+        "5|Abandoned|TX|SandAndGravel|144200",
+    ];
+    let table = self::table("msha.mines", MINES, "hours", &rows);
     let [pa, va, us] = ["PA", "VA", "US"].map(|place| table.one(STONE, place, "").unwrap());
     assert_eq!((pa.value.0, va.value.0, us.value.0), (1, 1, 3));
     let repeated = |rows| TableFinding::RepeatedIdentifiers { rows };
@@ -352,11 +351,102 @@ fn an_identifier_counts_once_and_its_other_rows_are_reported() {
     assert_eq!(sum.value.0, 2);
     assert_eq!(sum.findings, [copies, repeated(3)]);
 
+    // The rows of mine 2 have no code and two others. It stands under the first code, whatever the order of the lines.
+    rows.reverse();
+    let turned = self::table("msha.mines", MINES, "hours", &rows);
+    let turned = turned.one(STONE, "US", "").unwrap();
+    for claim in [&us, &turned] {
+        let by: Vec<_> = claim.method.by.iter().map(|(at, n)| (&**at, n.0)).collect();
+        assert_eq!(by, [("142200", 2), ("142300", 1)]);
+    }
+
     let nameless = self::table("msha.mines", MINES, "hours", &["|Active|PA|Stone|142200"]);
     assert_eq!(
         refusal(nameless.one(STONE, "PA", "")),
         ("FQUARRY-REF-201", 3)
     );
+}
+
+/// A publisher can rename a status or a canvass. Then fewer rows count, and the value alone does not show it.
+#[test]
+fn a_word_that_the_file_does_not_have_is_named_or_refuses() {
+    let lacking = |column: &str, words: &[&str]| TableFinding::WordsNotInFile {
+        column: column.into(),
+        words: words.iter().map(|word| (*word).into()).collect(),
+    };
+
+    // No status of the file is one that the claim looks for: that is no state without mines.
+    let status = |word| {
+        let row = format!("1|{word}|PA|Stone|142200");
+        let rows = [&row, "2|Abandoned|PA|SandAndGravel|144200"];
+        table("msha.mines", MINES, "hours", &rows).one(STONE, "PA", "")
+    };
+    assert_eq!(status("Active").unwrap().value.0, 1);
+    assert_eq!(refusal(status("Producing")), ("FQUARRY-REF-234", 8));
+    assert_eq!(refusal(status("")), ("FQUARRY-REF-234", 8));
+
+    // One canvass has another name, so its two mines are missing in the count.
+    let canvass = |gravel| {
+        let gravel = ["2", "3"].map(|number| format!("{number}|Active|PA|{gravel}|144200"));
+        let rows = [
+            "1|Active|PA|Stone|142200",
+            &gravel[0],
+            &gravel[1],
+            "4|Intermittent|VA|Stone|142300",
+        ];
+        table("msha.mines", MINES, "hours", &rows).one(STONE, "PA", "")
+    };
+    let known = canvass("SandAndGravel").unwrap();
+    assert_eq!(known.value.0, 3);
+    assert!(known.findings.is_empty());
+    let renamed = canvass("Sand & Gravel").unwrap();
+    assert_eq!(renamed.value.0, 1);
+    let gravel = lacking("PRIMARY_CANVASS", &["SandAndGravel"]);
+    assert_eq!(renamed.findings, [gravel]);
+
+    // A word that stands only in another state's rows is known, so Texas has a true zero. The sum of two states names
+    // the missing ones once.
+    assert!(mines().one(STONE, "TX", "").unwrap().findings.is_empty());
+    let rows = ["1|Active|PA|Stone|142200", "2|Active|VA|Stone|142200"];
+    let two = table("msha.mines", MINES, "hours", &rows);
+    let claims = two.ask(&[(STONE, "PA", ""), (STONE, "VA", "")]).unwrap();
+    let both = TableClaim::sum(&claims).unwrap();
+    let status = lacking("CURRENT_MINE_STATUS", &["Intermittent"]);
+    let canvass = lacking("PRIMARY_CANVASS", &["SandAndGravel"]);
+    assert_eq!((both.value.0, both.findings), (2, vec![status, canvass]));
+
+    // A printed figure has its own row. That the file has no county says nothing about the nation.
+    let nation = ["US000|18|5|212312|0|2026|1|9|100"];
+    let nation = table("bls.qcew", QCEW, "column_defined", &nation);
+    let nation = nation.one(QUARRIES, "US", SPRING).unwrap();
+    assert_eq!(nation.findings, [TableFinding::TerritoriesNotIncluded]);
+}
+
+#[test]
+fn a_file_whose_address_or_sheet_names_another_year_too_has_no_year() {
+    let mut permits = permits(&["Invented Pit|P1|100|A"]);
+    let mut named = |address: &str, sheet: Option<&str>| {
+        permits.record.retrieved_url = format!("https://example.org/{address}.xlsx");
+        permits.record.request.workbook = sheet.map(|sheet| WorkbookSelection {
+            sheet: sheet.into(),
+            header_row: 1,
+            first_data_row: 2,
+            last_data_row: 2,
+            columns: Vec::new(),
+            repeated_tables: None,
+        });
+        ["2024", "2025", "2026"].map(|year| permits.one(TONS, "PA", year).is_ok())
+    };
+    let (only_2025, none) = ([false, true, false], [false; 3]);
+    assert_eq!(named("2025/2025Mines", None), only_2025);
+    assert_eq!(named("2025/Mines", Some("2025 Mines")), only_2025);
+    assert_eq!(named("Mines", Some("2025")), only_2025);
+    // The number of a form is no year.
+    assert_eq!(named("form-5600/2025Mines", None), only_2025);
+    assert_eq!(named("2026/2025Mines", None), none);
+    assert_eq!(named("2025/Mines", Some("2024 Mines")), none);
+    assert_eq!(named("Mines", Some("2024-2025")), none);
+    assert_eq!(named("Mines", Some("Mines")), none);
 }
 
 #[test]
@@ -994,14 +1084,21 @@ proptest! {
                 format!("{id}|{status}|{}|{canvass}|142200", places[*place])
             })
             .collect();
-        let written: Vec<&str> = written.iter().map(String::as_str).collect();
+        // Without a word that the claim looks for it would refuse. These rows have all four, and none of them counts.
+        let words = [
+            "901|Active|PA|Metal|142200",
+            "902|Intermittent|PA|Metal|142200",
+            "903|Abandoned|PA|Stone|142200",
+            "904|Abandoned|PA|SandAndGravel|142200",
+        ];
+        let written: Vec<&str> = written.iter().map(String::as_str).chain(words).collect();
         let table = table("msha.mines", MINES, "hours", &written);
         let nation = table.one(STONE, "US", "").unwrap();
         let by_hand = rows.iter().filter(|(_, status, canvass)| *status < 2 && *canvass < 2);
         prop_assert_eq!(nation.value.0, by_hand.count() as i128);
         let named: Vec<_> = places
             .into_iter()
-            .filter(|place| rows.iter().any(|(at, ..)| places[*at] == *place))
+            .filter(|place| *place == "PA" || rows.iter().any(|(at, ..)| places[*at] == *place))
             .map(|place| (STONE, place, ""))
             .collect();
         let states = TableClaim::sum(&table.ask(&named).unwrap()).unwrap();

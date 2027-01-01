@@ -552,17 +552,25 @@ need not be the one that the publisher printed first.
 - `period` is a year, a quarter such as `2026-Q1` for jobs and tons, or a month such as `2026-11` for prices.
 - `as_of` is the capture time by the mirror's own clock. `first_available` is `Unknown`, because an adoption record
   names no outside witness of when the file first appeared.
-- A state's file is about one year only if the publisher names that year in the file's address or sheet name.
+- A state's file is about one year only if the publisher names that year in the file's address or sheet name, and no
+  second year in either.
+- A count or a sum picks its rows by words such as a status or a canvass. If a word stands in no row of the whole
+  file, the finding `words_not_in_file` names it with its column: the publisher has no such entry, or it writes the
+  word in another way and the value lacks those rows. If a column has none of its words, the claim refuses. MSHA's
+  list of mines as captured on 2027-01-01 has every word of its claim.
+- The split of a count by a column puts an identifier whose rows differ there under the first content in alphabetical
+  order.
 - `findings` lists what a reader must know: rows not accepted, possible duplicates, repeated identifiers, rows
-  without a state, a year or quarter that was not over at the capture, a publisher's own estimate, a printed total
-  that was not checked, and one that differs from its rows. None of them was repaired, and none changes the value.
+  without a state, words that the file does not have, a year or quarter that was not over at the capture, a
+  publisher's own estimate, a printed total that was not checked, and one that differs from its rows. None of them
+  was repaired, and none changes the value.
 
 | Refusal | When |
 |---|---|
 | FQUARRY-REF-101, exit 3 | Another source, place or period than the measure has, or two claims of different measures |
 | FQUARRY-REF-102, exit 3 | The column has another unit than the measure |
 | FQUARRY-REF-201, exit 3 | A row that counts holds no number, a withheld one or no identifier; never read as 0 |
-| FQUARRY-REF-234, exit 8 | Rows, record and source are not of one file, or a column is missing or a footnote new |
+| FQUARRY-REF-234, exit 8 | Rows, record and source of different files; a column or all its words missing; a new footnote |
 
 `sum`, `ratio` and `compare` take claims of one measure only. `sum` refuses overlapping places in one period, also
 a state and a county in it.

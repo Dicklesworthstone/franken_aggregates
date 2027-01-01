@@ -7,7 +7,8 @@
 //! one that BLS withholds, refuses the claim and is never read as zero.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::collections::btree_map::{BTreeMap, Entry};
 
 use fquarry_wire::WireDigest;
 use fquarry_wire::corpus::pdf_table::{PdfLine, PdfRounding, PdfVerdict};
@@ -103,7 +104,7 @@ enum Period {
     Month(&'static str, &'static str),
     /// A calendar year or a quarter, each with a column of its own.
     Heading,
-    /// One year, which the publisher must name in the file's address or in the sheet's name.
+    /// One year, which the publisher must name in the file's address or in the sheet's name, and no other year there.
     Named,
 }
 
@@ -116,7 +117,7 @@ pub struct TableMeasure {
     period: Period,
     /// A row counts if each of these columns holds one of the values beside it.
     keep: &'static [(&'static str, &'static [&'static str])],
-    /// The value is also given for each content of this column.
+    /// A count is also given for each content of this column.
     by: Option<&'static str>,
 }
 
@@ -304,6 +305,9 @@ pub enum TableFinding {
     NoState { rows: u64 },
     /// The publisher's national figure leaves out Puerto Rico and the Virgin Islands.
     TerritoriesNotIncluded,
+    /// Words by which the claim picks rows and which stand in no row of the file in this column. Either the publisher
+    /// has no such entry, or it writes the word in another way and the value lacks those rows.
+    WordsNotInFile { column: String, words: Vec<String> },
     /// The year or quarter was not over when the file was captured.
     PeriodNotOver,
     /// The publisher estimated the figure and rounded it like this. Without `rounding` the description of the
@@ -384,6 +388,15 @@ pub fn table_claims(
         .collect()
 }
 
+/// A column in which a row needs one of `values` to count.
+struct Kept {
+    name: &'static str,
+    at: usize,
+    values: &'static [&'static str],
+    /// The values that no row of the file has had so far, of whatever place and time.
+    unseen: Vec<&'static str>,
+}
+
 struct Tally<'a> {
     measure: &'static TableMeasure,
     request: &'a TableClaimRequest,
@@ -393,7 +406,7 @@ struct Tally<'a> {
     total: Option<(i128, PdfVerdict)>,
     /// Columns and the contents that a row needs to be about the place and time asked for.
     scope: Vec<(usize, String)>,
-    keep: Vec<(usize, &'static [&'static str])>,
+    keep: Vec<Kept>,
     state_column: Option<usize>,
     by: Option<usize>,
     /// The columns with the footnotes and the mark of the newest month, and what they say about the row used.
@@ -402,8 +415,8 @@ struct Tally<'a> {
     /// A printed total that differs, by the number of the first row of its table.
     differing: BTreeMap<u64, TableFinding>,
     title_column: Option<usize>,
-    identifiers: BTreeSet<String>,
-    parts: BTreeMap<String, i128>,
+    /// Each identifier counted, with its content of the column `by`.
+    identifiers: BTreeMap<String, String>,
     value: i128,
     in_scope: u64,
     used: u64,
@@ -463,9 +476,7 @@ impl<'a> Tally<'a> {
             }
             (Period::Heading, Some(period)) if is_year(period) || quarter_of(period).is_some() => {}
             (Period::Named, Some(year))
-                if is_year(year)
-                    && (names_year(&record.retrieved_url, year)
-                        || sheet(record).is_some_and(|name| names_year(name, year))) => {}
+                if is_year(year) && years_named(record) == BTreeSet::from([year]) => {}
             _ => return Err(ClaimError::IncompatibleScope),
         }
         let mut marked = Vec::new();
@@ -527,6 +538,17 @@ impl<'a> Tally<'a> {
             }
             _ => None,
         };
+        // A figure that the publisher prints has its own row, and the claim refuses without it. A count or a sum only
+        // gets smaller.
+        let silent = matches!(measure.quantity, Quantity::Count(..) | Quantity::Sum(..));
+        let kept = |&(name, values): &(&'static str, &'static [&'static str])| {
+            Ok::<_, ClaimError>(Kept {
+                name,
+                at: column(name)?,
+                values,
+                unseen: if silent { values.to_vec() } else { Vec::new() },
+            })
+        };
         Ok(Self {
             measure,
             request,
@@ -537,7 +559,7 @@ impl<'a> Tally<'a> {
             keep: measure
                 .keep
                 .iter()
-                .map(|(name, values)| Ok((column(name)?, *values)))
+                .map(kept)
                 .collect::<Result<_, ClaimError>>()?,
             state_column,
             by: measure.by.map(column).transpose()?,
@@ -550,8 +572,7 @@ impl<'a> Tally<'a> {
             marked,
             differing,
             title_column,
-            identifiers: BTreeSet::new(),
-            parts: BTreeMap::new(),
+            identifiers: BTreeMap::new(),
             value: 0,
             in_scope: 0,
             used: 0,
@@ -570,6 +591,12 @@ impl<'a> Tally<'a> {
         {
             *table = self.title_column.and_then(|at| spelled(&row.cells[at]));
         }
+        for kept in &mut self.keep {
+            if !kept.unseen.is_empty() {
+                let content = spelled(&row.cells[kept.at]);
+                kept.unseen.retain(|word| content.as_deref() != Some(*word));
+            }
+        }
         let holds = |at: usize, values: &[&str]| {
             spelled(&row.cells[at]).is_some_and(|content| values.contains(&content.as_str()))
         };
@@ -581,7 +608,7 @@ impl<'a> Tally<'a> {
             return Ok(());
         }
         self.in_scope += 1;
-        if !self.keep.iter().all(|(at, values)| holds(*at, values)) {
+        if !self.keep.iter().all(|kept| holds(kept.at, kept.values)) {
             return Ok(());
         }
         self.used += 1;
@@ -593,10 +620,20 @@ impl<'a> Tally<'a> {
         let amount = match (&self.measure.quantity, &row.cells[self.value_column]) {
             (Quantity::Count(..), cell) => {
                 let identifier = spelled(cell).ok_or(ClaimError::NoNumericRepresentation)?;
-                if !self.identifiers.insert(identifier) {
-                    self.repeated += 1;
-                    return Ok(());
-                }
+                let part = self.by.and_then(|at| spelled(&row.cells[at]));
+                let part = part.unwrap_or_default();
+                match self.identifiers.entry(identifier) {
+                    Entry::Vacant(new) => new.insert(part),
+                    Entry::Occupied(mut known) => {
+                        // Rows of one identifier can differ in this column. The order of the lines must not decide.
+                        let first = known.get_mut();
+                        if first.is_empty() || (!part.is_empty() && part < *first) {
+                            *first = part;
+                        }
+                        self.repeated += 1;
+                        return Ok(());
+                    }
+                };
                 1
             }
             // One row speaks for the place and time. A second one would count its activity twice.
@@ -613,13 +650,6 @@ impl<'a> Tally<'a> {
             _ => return Err(ClaimError::NoNumericRepresentation),
         };
         self.value = plus(self.value, amount)?;
-        if let Some(at) = self.by {
-            let part = self
-                .parts
-                .entry(spelled(&row.cells[at]).unwrap_or_default())
-                .or_default();
-            *part = plus(*part, amount)?;
-        }
         Ok(())
     }
 
@@ -657,6 +687,21 @@ impl<'a> Tally<'a> {
         if self.total.is_none() && (self.in_scope == 0 || (printed && self.used == 0)) {
             return Err(ClaimError::EmptyPopulation);
         }
+        let mut parts = BTreeMap::new();
+        if self.by.is_some() {
+            for part in self.identifiers.values() {
+                *parts.entry(part.clone()).or_insert(0_i128) += 1;
+            }
+        }
+        if self
+            .keep
+            .iter()
+            .any(|kept| kept.unseen.len() == kept.values.len())
+        {
+            return Err(ClaimError::InvalidWitness(
+                "the file has none of the words by which the claim picks its rows",
+            ));
+        }
         let report = &record.summary.report;
         let mut findings: Vec<_> = [
             (
@@ -687,6 +732,12 @@ impl<'a> Tally<'a> {
         .into_iter()
         .filter_map(|(rows, finding)| (rows > 0).then_some(finding))
         .collect();
+        for kept in self.keep.iter().filter(|kept| !kept.unseen.is_empty()) {
+            findings.push(TableFinding::WordsNotInFile {
+                column: kept.name.to_owned(),
+                words: kept.unseen.iter().map(|word| (*word).to_owned()).collect(),
+            });
+        }
         if matches!(self.measure.place, Place::Area(_) | Place::Name(_))
             && self.request.support == EVERY_STATE
         {
@@ -768,8 +819,7 @@ impl<'a> Tally<'a> {
                 rows_used: self.used,
                 rows_excluded: report.rows_accepted - self.used,
                 by_column: self.measure.by.map(str::to_owned),
-                by: self
-                    .parts
+                by: parts
                     .into_iter()
                     .map(|(name, value)| (name, ExactI128(value)))
                     .collect(),
@@ -1027,10 +1077,16 @@ fn overlap(a: &str, b: &str) -> bool {
     a == b || [a, b].contains(&EVERY_STATE) || holds(a, b) || holds(b, a)
 }
 
-/// Whether the year stands in the text as a number of its own.
-fn names_year(text: &str, year: &str) -> bool {
-    text.split(|c: char| !c.is_ascii_digit())
-        .any(|number| number == year)
+/// The years that the file's address and the name of its sheet have as numbers of their own. With two of them nobody
+/// can tell which one the rows are about.
+fn years_named(record: &AdoptionRecord) -> BTreeSet<&str> {
+    let texts = [Some(record.retrieved_url.as_str()), sheet(record)];
+    texts
+        .into_iter()
+        .flatten()
+        .flat_map(|text| text.split(|c: char| !c.is_ascii_digit()))
+        .filter(|number| is_year(number) && matches!(&number[..2], "19" | "20"))
+        .collect()
 }
 
 fn sheet(record: &AdoptionRecord) -> Option<&str> {
