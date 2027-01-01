@@ -1,12 +1,14 @@
 //! Signs the first print of one forecast row (`xtask time-witness first-print`; BD-048, OPEN-FCST-1, ADR-FCST-02,
 //! ADR-DATA-07).
 //!
-//! Two mirror runs show that a figure was not out in the earlier one and was in the later one:
-//! - A row about a month needs two runs in a row that captured the same address. The earlier file answers for months
-//!   before the row's month but not for that month, and the later file answers for it.
+//! Two mirror runs, at most [`RUNS_TO_CAPTURE`] apart, show that a figure was not out in the earlier one and was in the
+//! later one:
+//! - A row about a month needs two runs that captured the same address. The earlier file answers for months before the
+//!   row's month but not for that month, and the later file answers for it. Every run between them is shown, and none
+//!   of them got the file.
 //! - A row about a quarter needs the page on which the publisher lists its reports, because each report has its own
-//!   address. In the earlier run that page names the report before, but not the one about the quarter. A run at most
-//!   [`RUNS_TO_CAPTURE`] later has that report.
+//!   address. In the earlier run that page names the report before, but not the one about the quarter. The later run
+//!   has that report.
 //!
 //! The later file then holds the first print that the mirror could see. The claim is worked out here from the stored
 //! rows; nobody hands this program a number.
@@ -53,8 +55,8 @@ const SOURCES_TOML: &str = include_str!("../../../registries/sources.toml");
 /// The quarterly report of USGS, and the page that links to every issue of it.
 const REPORT_AND_LIST: (&str, &str) = ("usgs.mis_conagg", "usgs.mis_conagg_hub");
 
-/// How many daily runs after the list the report may have been captured. The mirror takes a new address only once a
-/// captured page links to it, and a person makes that change.
+/// How many runs after the one without the figure it may have been captured. A fetch can fail, and the mirror takes the
+/// address of a new report only once a captured page links to it and a person has made that change.
 pub const RUNS_TO_CAPTURE: u64 = 7;
 
 type Result<T, E = ForecastError> = std::result::Result<T, E>;
@@ -74,11 +76,21 @@ pub struct FirstPrint<'a> {
     pub earlier: Proven,
     /// Manifest of the run whose file has it.
     pub later: Proven,
+    /// For a row about a month: the runs between the two, if there are any.
+    pub missed: MissedRuns,
     /// Where `fquarry-ingest adopt` put the captures: of both runs for a month, of the later one for a quarter.
     pub store: &'a Path,
     /// For a row about a quarter, and for no other.
     pub earlier_list: Option<ReportList>,
     pub log: &'a CommitmentLog,
+}
+
+/// The manifests of runs that did not get the file, and the receipts of those that tried. Digests tell what belongs
+/// where, so the order says nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MissedRuns {
+    pub manifests: Vec<Vec<u8>>,
+    pub receipts: Vec<Vec<u8>>,
 }
 
 /// The page that lists the publisher's reports, as the earlier run captured it, and the mirror's receipt for it.
@@ -128,16 +140,54 @@ impl RunLinks {
     }
 }
 
+/// What a receipt of the mirror says about its fetch.
+fn outcome(receipt: &[u8]) -> Result<serde_json::Value> {
+    let receipt: serde_json::Value = serde_json::from_slice(receipt)
+        .map_err(|e| refuse(format!("not a mirror receipt: {e}")))?;
+    let outcome = receipt.get("outcome").cloned();
+    outcome.ok_or_else(|| refuse("not a mirror receipt: it states no outcome"))
+}
+
+impl MissedRuns {
+    /// How many runs lie between the two, if none of them got the file of `source_id`.
+    ///
+    /// Each manifest names the one before it by its digest. So this walks back from the later run to the earlier one,
+    /// and a run that did get the file cannot be left out.
+    fn count(&self, earlier: &[u8], later: &RunLinks, source_id: &str) -> Result<u64> {
+        let digest = |run: &[u8]| Some(HexBytes(Sha256::digest(run).into()));
+        let (mut previous, mut count) = (later.previous, 0);
+        while previous != digest(earlier) {
+            let run = self.manifests.iter().find(|run| digest(run) == previous);
+            let run = run.ok_or_else(|| {
+                refuse("the two runs do not follow each other, and a run between them is not shown")
+            })?;
+            let links = RunLinks::read(run)?;
+            let named = links.receipts.iter();
+            for tried in named.filter(|named| named.source_id == source_id) {
+                let mut receipts = self.receipts.iter();
+                let receipt = receipts.find(|own| sha256_wire_digest(own) == tried.receipt);
+                let receipt = receipt.ok_or_else(|| {
+                    refuse("a run between the two names a receipt that is not shown")
+                })?;
+                if outcome(receipt)?.get("Unavailable").is_none() {
+                    return Err(refuse("a run between the two got a file"));
+                }
+            }
+            (previous, count) = (links.previous, count + 1);
+        }
+        Ok(count)
+    }
+}
+
 impl ReportList {
     /// The text of the page in lower case, if the run that names `receipt` got this page.
     fn text(&self, receipt: &WireDigest) -> Result<String> {
         if sha256_wire_digest(&self.receipt) != *receipt {
             return Err(refuse("the earlier run names another receipt of the list"));
         }
-        let stated: serde_json::Value = serde_json::from_slice(&self.receipt)
-            .map_err(|e| refuse(format!("not a mirror receipt: {e}")))?;
-        let page = stated
-            .pointer("/outcome/Live/content_sha256")
+        let outcome = outcome(&self.receipt)?;
+        let page = outcome
+            .pointer("/Live/content_sha256")
             .ok_or_else(|| refuse("the earlier run did not get the list from its publisher"))?;
         if page.as_str() != Some(sha256_wire_digest(&self.page).as_str()) {
             return Err(refuse("the page is not the one that the receipt names"));
@@ -297,22 +347,28 @@ pub fn witness_first_print(
         .ok_or_else(|| refuse("the source of the claim is not registered"))?;
     let capture = |links: &RunLinks| Capture::of_run(links, input.store, source, roster.synthetic);
     let (year_before, quarter) = (months_before(&row.period), Quarter::of(&row.period));
+    if quarter.is_some() && input.missed != MissedRuns::default() {
+        return Err(ForecastError::cli_usage(
+            "--missed-run and --missed-receipt are for a row about a month",
+        ));
+    }
+    let in_time = earlier.run + 1..=earlier.run + RUNS_TO_CAPTURE;
+    if !in_time.contains(&later.run) {
+        return Err(refuse(format!(
+            "the figure was not captured within {RUNS_TO_CAPTURE} runs after the run without it"
+        )));
+    }
     let claim = match (year_before, quarter, &input.earlier_list) {
         (Some(year_before), _, None) => {
-            let before = HexBytes(Sha256::digest(&input.earlier.bytes).into());
-            if links[1].previous != Some(before) || later.run != earlier.run + 1 {
+            let missed = &input.missed;
+            let missed = missed.count(&input.earlier.bytes, &links[1], &source.source_id)?;
+            if later.run != earlier.run + 1 + missed {
                 return Err(refuse("the two runs do not follow each other"));
             }
             let (without, with) = (capture(&links[0])?, capture(&links[1])?);
             month_that_appeared(&without, &with, &request, year_before)?
         }
         (_, Some(quarter), Some(list)) if source.source_id == REPORT_AND_LIST.0 => {
-            let in_time = earlier.run + 1..=earlier.run + RUNS_TO_CAPTURE;
-            if !in_time.contains(&later.run) {
-                return Err(refuse(format!(
-                    "the report was not captured within {RUNS_TO_CAPTURE} runs after the list"
-                )));
-            }
             let list = list.text(links[0].receipt_of(REPORT_AND_LIST.1)?)?;
             report_that_appeared(&list, &capture(&links[1])?, &request, quarter)?
         }

@@ -127,9 +127,10 @@ number in.
 
 ### A month of the BLS index WPU1321
 
-The file keeps its address and grows by one month. Two mirror runs in a row are needed: the last one whose file lacks
-the month, and the next one, whose file has it. Both, and the forecast before them, must stand in the public log with
-their time proofs.
+The file keeps its address and grows by one month. Two mirror runs are needed: the last one whose file lacks the month,
+and the first one after it that got the file, which has the month. Both, and the forecast before them, must stand in the
+public log with their time proofs. Other runs may lie between the two if none of them got the file. The later run must
+come at most 7 runs after the earlier one.
 
 1. As `fqmirror`, adopt the source's receipt of each of the two runs into one store that `fqauditor` can read:
 
@@ -141,14 +142,18 @@ their time proofs.
        xtask time-witness first-print --roster registries/day1_tape/roster.json --opportunity rl-agg-03.wpu1321.2026-12 \
          --commitment <commitment.json> --commitment-evidence <opportunity>.time.json \
          --earlier-run <run manifest n> --earlier-evidence mirror-run-<n>.time.json \
-         --run <run manifest n+1> --evidence mirror-run-<n+1>.time.json \
+         --run <run manifest m> --evidence mirror-run-<m>.time.json \
          --store <store> --log /var/lib/fquarry-witness/state/log.jsonl \
          --key /var/lib/fquarry-witness/key/witness.key --witness-config /etc/fquarry-witness/trust.json --out-dir <folder>
 
    It writes `<opportunity>.snapshot.json` and, under its digest, the claim that `forecast resolve` reads beside it.
 
-It cannot see a number that the publisher replaced between the two captures. If the last run without the month is not
-the neighbour of the first run with it, the command refuses.
+3. Only if there are runs between the two: give the manifest of each with `--missed-run <run manifest>`. If that run
+   tried `bls.ppi`, its manifest names a receipt. Give that too, with `--missed-receipt <receipt>`, from
+   `mirror/cas/sha256/`. A run of another list, such as run 6, names none.
+
+It cannot see a number that the publisher replaced between the two captures. If a run between them is not shown, or got
+the file, the command refuses.
 
 ### A quarter of the USGS tons
 

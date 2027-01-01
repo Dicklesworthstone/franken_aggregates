@@ -354,10 +354,13 @@ Status: a producer's own step. `fquarry forecast resolve` checks its output agai
 - It signs that one forecast row's outcome is the first figure that the publisher printed. The inputs are the
   frozen roster, the row's commitment, the manifests of two mirror runs, the time evidence of all three, the public
   log and the store that `fquarry-ingest adopt` wrote.
-- For every row the log must show the forecast before the earlier run, and both runs must be daily runs, not
-  backfills.
+- For every row the log must show the forecast before the earlier run, both runs must be runs of the mirror, not
+  backfills, and the later one comes at most 7 runs after the earlier one.
 - For a row about one month it signs only if all of these hold:
-  - the later run names the earlier one as its predecessor;
+  - the later run names the earlier one as its predecessor, or the manifests of all runs between them are given
+    (`--missed-run`, once for each) and link the two by their digests;
+  - none of the runs between them got the file: each names no receipt of the source, as a run of another list does,
+    or one that says `Unavailable`, which is given too (`--missed-receipt`);
   - both runs got the file live and from the same address;
   - the earlier file answers for a month of the year before, but has no row for the month in question;
   - the later file answers for that month.
@@ -366,8 +369,8 @@ Status: a producer's own step. `fquarry forecast resolve` checks its output agai
   only if all of these hold:
   - the earlier run names this receipt, got the page live, and the receipt names this page;
   - the page names the report on the quarter before, but not the report on the quarter in question;
-  - the later run got a report live whose address names that quarter, at most 7 runs after the page. The mirror takes
-    a new address only once a captured page links to it, so the report comes a few runs later;
+  - the later run got a report live whose address names that quarter. The mirror takes a new address only once a
+    captured page links to it, so the report comes a few runs later;
   - that report answers for the quarter.
 - The figure comes from the stored rows through `fquarry-core::data_contract::table_claim`. No flag takes a number.
 - It writes the signed snapshot and, under its BLAKE3 digest, the claim that the ledger reads beside it. It replaces
@@ -378,12 +381,13 @@ Status: a producer's own step. `fquarry forecast resolve` checks its output agai
   - FQUARRY-REF-101 (exit 3) if the later file has no figure for the period, or is about something else;
   - FQUARRY-REF-201 (exit 3) if a figure is withheld;
   - FQUARRY-REF-267 (exit 8) if the store lacks a capture or holds a changed one.
-- A missing flag is a usage error (exit 2), and so is a list of reports for a row about a month. An unreadable file is
-  exit 5.
+- A missing flag is a usage error (exit 2), and so are a list of reports for a row about a month and missed runs for
+  one about a quarter. An unreadable file is exit 5.
 
 ### What `xtask time-witness first-print` Does Not Claim
 
-- It cannot see a figure that the publisher replaced between the two captures.
+- It cannot see a figure that the publisher replaced between the two captures. Missed runs make that time longer. A
+  fetch whose content the mirror refused counts as missed.
 - It finds a report on the USGS page by the start of its file name, such as `mis-2026q4`. A report under another
   kind of name goes unnoticed there.
 - It does not use the times inside the run manifests, because they come from the mirror host's own clock.

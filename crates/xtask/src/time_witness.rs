@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
-use crate::first_print::{self, FirstPrint, Proven, ReportList};
+use crate::first_print::{self, FirstPrint, MissedRuns, Proven, ReportList};
 use crate::forecast_day1::{
     COMMITMENT_SIGNING_PURPOSE, Digest, EXIT_OK, ForecastError, IntakeWitnessRecord,
     ObservationTime, TimeProofSource, WITNESS_KEY_PREFIX_ED25519,
@@ -699,7 +699,9 @@ const USAGE: &str = "xtask time-witness \
 /// - `first-print --roster <path> --opportunity <id> --commitment <path> --commitment-evidence <path>
 ///   --earlier-run <path> --earlier-evidence <path> --run <path> --evidence <path> --store <dir>
 ///   --log <path> --key <path> --witness-config <path> --out-dir <existing dir>
-///   [--earlier-list <path> --earlier-list-receipt <path>]`, the last two for a row about a quarter
+///   [--missed-run <path>]... [--missed-receipt <path>]...
+///   [--earlier-list <path> --earlier-list-receipt <path>]`, the last two for a row about a quarter and the two
+///   before them for one about a month
 pub fn run_cli(args: &[String]) -> i32 {
     match run_cli_inner(args) {
         Ok(code) => code,
@@ -861,6 +863,18 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
                     evidence: read_file(&path(evidence)?, MAX_EVIDENCE_FILE)?,
                 })
             };
+            // The files of a flag that may come any number of times.
+            let every = |name: &str, most: u64| -> Result<Vec<Vec<u8>>> {
+                let given = rest.iter().enumerate().filter(|(_, arg)| *arg == name);
+                given
+                    .map(|(at, _)| {
+                        let file = rest.get(at + 1).ok_or_else(|| {
+                            ForecastError::cli_usage(format!("flag `{name}` requires a value"))
+                        })?;
+                        read_file(Path::new(file), most)
+                    })
+                    .collect()
+            };
             let out_dir = path("--out-dir")?;
             let list = ["--earlier-list", "--earlier-list-receipt"];
             let given = list.iter().any(|name| rest.iter().any(|arg| arg == name));
@@ -870,6 +884,10 @@ fn run_cli_inner(args: &[String]) -> Result<i32> {
                 commitment: proven("--commitment", "--commitment-evidence")?,
                 earlier: proven("--earlier-run", "--earlier-evidence")?,
                 later: proven("--run", "--evidence")?,
+                missed: MissedRuns {
+                    manifests: every("--missed-run", MAX_RUN_FILE)?,
+                    receipts: every("--missed-receipt", MAX_SMALL_FILE)?,
+                },
                 store: &path("--store")?,
                 earlier_list: given
                     .then(|| -> Result<ReportList> {

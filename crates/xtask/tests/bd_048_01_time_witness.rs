@@ -35,7 +35,9 @@ use mined_chain::{TEST_ANCHOR_POLICY, mine_on, sha256};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use xtask::first_print::{FirstPrint, Proven, ReportList, SignedFirstPrint, witness_first_print};
+use xtask::first_print::{
+    FirstPrint, MissedRuns, Proven, ReportList, SignedFirstPrint, witness_first_print,
+};
 use xtask::forecast_day1::{
     ChronologyVerdict, ForecastError, IntakeWitnessRecord, WitnessTrustConfig,
     decode_commitment_strict, decode_roster_strict, verify_intake_witness,
@@ -888,7 +890,9 @@ struct Story {
     logged: [u32; 3],
     runs: [u64; 2],
     spans: [&'static str; 2],
-    /// The later manifest names the earlier one as the run before it.
+    /// What each run between the two says about the price index. `None`: it was a run of another list.
+    between: &'static [Option<&'static str>],
+    /// The later manifest names the run before it.
     linked: bool,
     /// `None`: the earlier capture was not adopted, as after a failed fetch.
     earlier_status: Option<&'static str>,
@@ -907,6 +911,7 @@ impl Default for Story {
             logged: [1, 2, 3],
             runs: [7, 8],
             spans: ["Run"; 2],
+            between: &[],
             linked: true,
             earlier_status: Some("Live"),
             later_address: SERIES,
@@ -1169,7 +1174,25 @@ struct Told {
     commitment: Proven,
     earlier: Proven,
     later: Proven,
+    missed: MissedRuns,
     earlier_list: Option<ReportList>,
+}
+
+impl Told {
+    fn sign(&self, opportunity: &str) -> Result<SignedFirstPrint, ForecastError> {
+        let input = FirstPrint {
+            roster: &self.roster,
+            opportunity,
+            commitment: self.commitment.clone(),
+            earlier: self.earlier.clone(),
+            later: self.later.clone(),
+            missed: self.missed.clone(),
+            store: &self.store,
+            earlier_list: self.earlier_list.clone(),
+            log: &self.service.log(),
+        };
+        witness_first_print(&input, &self.service.key, &ledger_trust(&self.service))
+    }
 }
 
 impl Story {
@@ -1186,18 +1209,7 @@ impl Story {
     }
 
     fn sign(&self) -> Result<SignedFirstPrint, ForecastError> {
-        let told = self.tell();
-        let input = FirstPrint {
-            roster: &told.roster,
-            opportunity: self.opportunity,
-            commitment: told.commitment,
-            earlier: told.earlier,
-            later: told.later,
-            store: &told.store,
-            earlier_list: told.earlier_list,
-            log: &told.service.log(),
-        };
-        witness_first_print(&input, &told.service.key, &ledger_trust(&told.service))
+        self.tell().sign(self.opportunity)
     }
 
     fn tell(&self) -> Told {
@@ -1226,11 +1238,24 @@ impl Story {
         };
         let numbered = |at: usize| (self.runs[at], self.spans[at]);
         let earlier = linked_run(numbered(0), [7; 32], (earlier.0, &earlier.1));
-        let before = if self.linked {
-            sha256(&earlier)
-        } else {
-            [8; 32]
-        };
+        let mut before = sha256(&earlier);
+        let mut missed = MissedRuns::default();
+        for (number, outcome) in (self.runs[0] + 1..).zip(self.between) {
+            let run = if let Some(outcome) = *outcome {
+                let receipt = json!({ "run": number, "outcome": { outcome: {} } }).to_string();
+                let named = sha256_wire_digest(receipt.as_bytes());
+                missed.receipts.push(receipt.into_bytes());
+                linked_run((number, "Run"), before, ("bls.ppi", &named))
+            } else {
+                let exhibit = sha256_wire_digest(b"an exhibit");
+                linked_run((number, "Run"), before, ("sec.edgar.exhibit", &exhibit))
+            };
+            before = sha256(&run);
+            missed.manifests.push(run);
+        }
+        if !self.linked {
+            before = [8; 32];
+        }
         let later = linked_run(numbered(1), before, (later.0, &later.1));
 
         let mut roster: registry::OpportunityRoster =
@@ -1299,6 +1324,7 @@ impl Story {
             commitment,
             earlier,
             later,
+            missed,
             earlier_list,
         }
     }
@@ -1464,6 +1490,86 @@ fn every_other_story_about_the_first_print_is_refused() {
     // Invented captures never close a real row.
     other_order(|story| story.synthetic_roster = false, "invented capture");
     other_order(|story| story.opportunity = "no.such.row", "no such row");
+    // A run between the two got the file, or an archived copy of it, so that run is the one to show.
+    other_order(
+        |story| {
+            story.runs = [7, 9];
+            story.between = &[Some("Live")];
+        },
+        "between the two got a file",
+    );
+    other_order(
+        |story| {
+            story.runs = [7, 10];
+            story.between = &[Some("Unavailable"), Some("ArchivedSubstitute")];
+        },
+        "between the two got a file",
+    );
+    // The chain and the numbers tell of different runs, or the month came too late.
+    other_order(
+        |story| {
+            story.runs = [7, 10];
+            story.between = &[None];
+        },
+        "do not follow each other",
+    );
+    other_order(
+        |story| {
+            story.runs = [7, 15];
+            story.between = &[None; 7];
+        },
+        "within 7 runs",
+    );
+}
+
+#[test]
+fn runs_without_the_file_may_lie_between_the_two() {
+    const FAILED: Option<&str> = Some("Unavailable");
+    // A failed fetch, a run of another list, and six runs, which is the most.
+    const BETWEEN: [(&[Option<&str>], u64); 3] = [
+        (&[FAILED], 9),
+        (&[None], 9),
+        (&[FAILED, FAILED, None, FAILED, None, FAILED], 14),
+    ];
+    for (between, later) in BETWEEN {
+        let story = Story {
+            runs: [7, later],
+            between,
+            ..Story::default()
+        };
+        let snapshot = story.sign().unwrap().snapshot;
+        assert_eq!(snapshot.actual_value_scaled, Some(564_125));
+        let named = format!("first-print.{DECEMBER}.run-{later:06}");
+        assert_eq!(snapshot.publication_witness_id, named);
+    }
+
+    // Each of them has to be shown, with the receipt of a failed fetch, in any order.
+    let (between, later) = BETWEEN[2];
+    let story = Story {
+        runs: [7, later],
+        between,
+        ..Story::default()
+    };
+    let mut told = story.tell();
+    told.missed.manifests.reverse();
+    told.missed.receipts.reverse();
+    told.sign(DECEMBER).unwrap();
+    let refused = |told: &Told, words: &str| {
+        let error = told.sign(DECEMBER).unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("FQUARRY-REF-222"), "{error}");
+        assert!(error.message.contains(words), "{words}: {error}");
+    };
+    let shown = told.missed.clone();
+    for at in 0..shown.manifests.len() {
+        told.missed.manifests.remove(at);
+        refused(&told, "a run between them is not shown");
+        told.missed = shown.clone();
+    }
+    for at in 0..shown.receipts.len() {
+        told.missed.receipts[at].push(b' ');
+        refused(&told, "names a receipt that is not shown");
+        told.missed = shown.clone();
+    }
 }
 
 #[test]
@@ -1540,28 +1646,21 @@ fn every_other_story_about_a_quarterly_report_is_refused() {
 }
 
 #[test]
-fn a_list_of_reports_goes_with_a_quarter_and_with_nothing_else() {
-    let told = Story::about_a_quarter().tell();
-    let month = Story::default().tell();
-    for (told, opportunity, earlier_list) in [
-        (&told, TEXAS, None),
-        (&month, DECEMBER, told.earlier_list.clone()),
-    ] {
-        let input = FirstPrint {
-            roster: &told.roster,
-            opportunity,
-            commitment: told.commitment.clone(),
-            earlier: told.earlier.clone(),
-            later: told.later.clone(),
-            store: &told.store,
-            earlier_list,
-            log: &told.service.log(),
-        };
-        let trust = ledger_trust(&told.service);
-        let error = witness_first_print(&input, &told.service.key, &trust).unwrap_err();
+fn a_list_of_reports_goes_with_a_quarter_and_missed_runs_with_a_month() {
+    let mut quarter = Story::about_a_quarter().tell();
+    let mut month = Story::default().tell();
+    let refused = |told: &Told, opportunity: &str, flag: &str| {
+        let error = told.sign(opportunity).unwrap_err();
         assert_eq!(error.exit_code, 2, "{opportunity}: {error}");
-        assert!(error.message.contains("--earlier-list"), "{error}");
-    }
+        assert!(error.message.contains(flag), "{error}");
+    };
+    month.earlier_list = quarter.earlier_list.take();
+    refused(&quarter, TEXAS, "--earlier-list");
+    refused(&month, DECEMBER, "--earlier-list");
+
+    let mut quarter = Story::about_a_quarter().tell();
+    quarter.missed.manifests.push(month.later.bytes);
+    refused(&quarter, TEXAS, "--missed-run");
 }
 
 #[test]
@@ -1618,18 +1717,28 @@ fn the_first_print_command_needs_every_file_and_a_real_time_proof() {
 
     // The list of reports and its receipt come together.
     let lists = ["--earlier-list", "--earlier-list-receipt"];
-    let given = |lists: &[&str]| {
+    let with = |more: &[String]| {
         let mut args = vec!["first-print".to_string()];
         for (name, value) in &flags {
             args.extend([name.to_string(), value.clone()]);
         }
-        for name in lists {
-            args.extend([name.to_string(), file("list", b"{}")]);
-        }
+        args.extend_from_slice(more);
         run_cli(&args)
+    };
+    let given = |names: &[&str]| {
+        let each = |name: &&str| [name.to_string(), file("list", b"{}")];
+        with(&names.iter().flat_map(each).collect::<Vec<_>>())
     };
     for alone in lists {
         assert_eq!(given(&[alone]), 2, "only {alone}");
     }
     assert_eq!(given(&lists), 8);
+
+    // Runs between the two come any number of times, each with a file that is there.
+    for missed in ["--missed-run", "--missed-receipt"] {
+        assert_eq!(given(&[missed, missed]), 8, "{missed} twice");
+        assert_eq!(with(&[missed.to_string()]), 2, "{missed} without a file");
+        let gone = root.join("gone").display().to_string();
+        assert_eq!(with(&[missed.to_string(), gone]), 5, "{missed}");
+    }
 }
