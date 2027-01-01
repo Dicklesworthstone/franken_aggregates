@@ -155,6 +155,19 @@ come at most 7 runs after the earlier one.
 It cannot see a number that the publisher replaced between the two captures. If a run between them is not shown, or got
 the file, the command refuses.
 
+### Close the row
+
+This needs no host and no key. The journal is written into the folder of the tape, so work on a copy. The snapshot and
+the claim must lie in one folder:
+
+    cp -R registries/day1_tape <copy>
+    fquarry forecast resolve --lane RL-AGG-03 --snapshot-file <folder>/<opportunity>.snapshot.json \
+      --tape-dir <copy> --witness-config registries/witness_trust.json --json
+    fquarry forecast score --lane RL-AGG-03 --tape-dir <copy> --json
+
+A closed row cannot be closed again with another number. Publish the snapshot and the claim with the result, so that
+anybody can repeat these commands.
+
 ### A quarter of the USGS tons
 
 Each quarterly report has a new address, so an older report cannot show when the new one appeared. The page that links
