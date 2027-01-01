@@ -1073,6 +1073,47 @@ fn test_canary_eia_diesel_fresh_14d() {
     assert!(run_canary_predicate("eia.diesel", "eia_diesel_fresh_14d", no_date, ref_utc).is_err());
 }
 
+/// The labels and dates as the page printed them on 2026-12-15 (content `3beff2d78252…`). Until 2027 the latest date
+/// anywhere counted, which is that of the next release. So the page was refused from Wednesday to Sunday.
+#[test]
+fn the_diesel_page_is_as_old_as_its_diesel_release() {
+    let line = |label: &str, date: &str| {
+        format!(
+            r#"<span class="label">{label} Release Date:</span>
+               <span class="date">{date}</span>"#
+        )
+    };
+    let page = |gasoline: &str, diesel: &str| {
+        let next = line("Next", "December 15, 2026");
+        let (gasoline, diesel) = (line("Gasoline", gasoline), line("Diesel Fuel", diesel));
+        format!("{gasoline}{next}{diesel}{next}<p>Electricity report, Dec 14, 2026</p>")
+    };
+    // 2026-12-08 is day 20,795 since 1970-01-01.
+    let said = |page: &str, days_later: i64| {
+        let now = (20_795 + days_later) * 86_400;
+        run_canary_predicate("eia.diesel", "eia_diesel_fresh_14d", page.as_bytes(), now)
+            .map_err(|error| error.message)
+    };
+    let both = page("December 8, 2026", "December 8, 2026");
+    for days in 0..14 {
+        let age = format!("eia_diesel_fresh:age_days={days}");
+        assert_eq!(said(&both, days), Ok(age));
+    }
+    let stale = said(&both, 14).expect_err("two weeks without a release");
+    assert!(stale.contains("age_days=14"), "{stale}");
+
+    // New gasoline prices do not make old diesel prices fresh.
+    let old = said(&page("December 8, 2026", "November 24, 2026"), 0).expect_err("old diesel");
+    assert!(old.contains("age_days=14"), "{old}");
+    for no_day in [
+        line("Next", "December 15, 2026"),
+        "<p>Diesel prices, December 8, 2026</p>".to_owned(),
+    ] {
+        let error = said(&no_day, 0).expect_err("no day of release");
+        assert!(error.contains("no parseable release date"), "{error}");
+    }
+}
+
 #[test]
 fn test_canary_bls_ppi_discontinued_rejected() {
     let answer = |series: &str| {

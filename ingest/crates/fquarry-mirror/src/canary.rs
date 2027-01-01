@@ -944,8 +944,8 @@ fn read_u32_le(buf: &[u8], off: usize) -> u32 {
     u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
 }
 
-/// EIA diesel freshness canary (§38.8): extracts latest release/observation date and requires
-/// age strictly `< 14` days relative to `reference_utc`.
+/// EIA diesel freshness canary (§38.8): the page must name the day its diesel prices were released, and that day must
+/// be less than 14 days before `reference_utc`.
 fn check_eia_diesel_fresh_14d(
     source_id: &str,
     bytes: &[u8],
@@ -957,7 +957,7 @@ fn check_eia_diesel_fresh_14d(
         return Err(soft_error(source_id, "eia_diesel_fresh_14d", msg));
     }
 
-    let latest_day = extract_latest_date_day_ordinal(&text).ok_or_else(|| {
+    let release_day = diesel_release_day(&text, &lower).ok_or_else(|| {
         soft_error(
             source_id,
             "eia_diesel_fresh_14d",
@@ -965,7 +965,7 @@ fn check_eia_diesel_fresh_14d(
         )
     })?;
     let ref_day = reference_utc.div_euclid(86_400);
-    let age_days = ref_day - latest_day;
+    let age_days = ref_day - release_day;
     if age_days < -1 {
         return Err(soft_error(
             source_id,
@@ -981,6 +981,26 @@ fn check_eia_diesel_fresh_14d(
         ));
     }
     Ok(format!("eia_diesel_fresh:age_days={age_days}"))
+}
+
+/// The day behind the label `Release Date`. The page has four of them: `Gasoline Release Date`, `Diesel Fuel Release
+/// Date`, and `Next Release Date` below each. The next release lies up to a week ahead and says nothing about the
+/// prices on the page, and other dates on it belong to other reports. `lower` is `text` in lower case.
+fn diesel_release_day(text: &str, lower: &str) -> Option<i64> {
+    const LABEL: &str = "release date";
+    let labels = lower.match_indices(LABEL).filter_map(|(at, _)| {
+        let before = lower[..at].trim_end();
+        if before.ends_with("next") || before.ends_with("gasoline") {
+            return None;
+        }
+        // The date stands behind the label, or in an element of its own after it.
+        let pieces = text[at + LABEL.len()..].split('<').take(3);
+        let date: String = pieces
+            .map(|piece| piece.split_once('>').map_or(piece, |(_, words)| words))
+            .collect();
+        extract_latest_date_day_ordinal(&date)
+    });
+    labels.max()
 }
 
 /// Extract the maximum valid calendar date (as days since 1970-01-01) from `YYYY-MM-DD`,

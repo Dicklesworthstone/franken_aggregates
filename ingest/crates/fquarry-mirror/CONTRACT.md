@@ -98,8 +98,9 @@ frozen one.
 3. **Body canaries (`ADR-DATA-02`):** Every HTTP 200 payload must pass its roster-declared
    `health_body_canary` predicate and dialect format check before CAS admission. Soft-error
    HTTP 200 bodies (FHWA `SERVER ERROR` HTML, HIFLD JSON `"status":404`, discontinued BLS PPIs, a BLS
-   answer in which a series is missing or has no data point, stale EIA diesel `>= 14 d`, invalid
-   OLE2/BIFF8, `< 43` USGS T2 states, missing MSHA `MINE_ID`) are recorded `Unavailable { reason: SoftError }` with zero CAS admission.
+   answer in which a series is missing or has no data point, an EIA page whose `Diesel Fuel Release Date`
+   is 14 days old or older, invalid OLE2/BIFF8, `< 43` USGS T2 states, missing MSHA `MINE_ID`) are recorded
+   `Unavailable { reason: SoftError }` with zero CAS admission. The date of the next release never counts.
    Archive substitution requires an observed failure of the registered original URL. If it returns HTTP
    200 and passes the checks, the frozen archive row records `Unavailable { reason: OriginalAvailable }`.
    The mirror can admit the restored original once it has a registered source and terms of its own.
