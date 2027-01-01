@@ -47,6 +47,14 @@ start of the attempt, so a file can have arrived later than that by the time lim
 timeout after that, so a server that sends a few bytes now and then cannot hold a run. The head of an answer has no
 limit as a whole.
 
+A revision of the roster may move a source from the description of a table to its rows (BD-018.06): from a layer of a
+map server to `/query` of the same layer, or from `/api/views/ID.json` of a Socrata portal to `/resource/ID.json`. The
+query has to name its columns one by one and to ask for every row, for a portal with a number. So the roster says what
+was asked for, and a column that it does not name is not an empty one. A parameter that could leave out rows, such as
+a narrower `where` or an offset, is refused, as is one that stands twice. An answer that the map server cut at its limit
+(`exceededTransferLimit`), or that has no rows, is a soft error and is not captured. A portal cuts at the number in
+the query without a word: with exactly that number of rows, nobody can tell.
+
 USGS gives every quarterly report a new address. With `--follow-reports` (BD-018.05), a run first fetches the page that
 links to all reports (`usgs.mis_conagg_hub`). If it links to one after the report that `usgs.mis_conagg` names, the run
 writes a revision of the roster with this one address changed, checks it as `roster-freeze --predecessor --mirror-dir`

@@ -391,12 +391,66 @@ fn names_bls_series(base: &RosterEntry, new: &RosterEntry) -> bool {
             .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
 }
 
+/// Whether `new` asks for the rows of what `base` describes: of a layer of a map server (`…/FeatureServer/0/query?…`)
+/// or of a data set of a Socrata portal (`…/resource/ID.json?…` for `…/api/views/ID.json`). The server forms that
+/// address from the address of the description, so it is no guess. The query has to name its columns one by one: then
+/// the list says what was asked for, and a column with personal data is never captured by accident. It asks for every
+/// row: `where=1%3D1` at a map server, and at a portal, which gives 1,000 rows if nobody asks for more, a number. Any
+/// other parameter could leave out rows without a word, so only those that cannot are allowed, each once.
+fn asks_for_rows_of(base: &RosterEntry, new: &RosterEntry) -> bool {
+    let described = base.canonical_url.as_str();
+    let Some((address, query)) = new.canonical_url.split_once('?') else {
+        return false;
+    };
+    let given = |name: &str| {
+        let mut all = query.split('&').filter_map(|part| part.split_once('='));
+        all.find(|part| part.0 == name).map(|part| part.1)
+    };
+    let asks_only = |allowed: &[&str]| {
+        let mut seen = BTreeSet::new();
+        query.split('&').all(|part| {
+            let (name, _) = part.split_once('=').unwrap_or((part, ""));
+            allowed.contains(&name) && seen.insert(name)
+        })
+    };
+    // "Every column" can be written as `*`, `%2A` or `:*`, so a column has to be a plain name.
+    let is_column = |own: &str| {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+        !own.is_empty() && own.bytes().all(plain)
+    };
+    let names_columns = |name: &str| given(name).is_some_and(|all| all.split(',').all(is_column));
+    let is_layer = described.rsplit_once('/').is_some_and(|(server, layer)| {
+        (server.ends_with("/FeatureServer") || server.ends_with("/MapServer"))
+            && !layer.is_empty()
+            && layer.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    let of_layer = is_layer
+        && address.strip_prefix(described) == Some("/query")
+        && asks_only(&[
+            "where",
+            "outFields",
+            "returnGeometry",
+            "orderByFields",
+            "resultType",
+            "f",
+        ])
+        && given("where") == Some("1%3D1")
+        && names_columns("outFields")
+        && given("f") == Some("json");
+    let of_data_set = described.contains("/api/views/")
+        && address == described.replacen("/api/views/", "/resource/", 1)
+        && asks_only(&["$select", "$order", "$limit"])
+        && names_columns("$select")
+        && given("$limit").is_some_and(|rows| rows.parse::<u32>().is_ok());
+    of_layer || of_data_set
+}
+
 impl FrozenRoster {
     /// Check that this roster revises `before` and rewrites none of its history. It names `before` by digest and was
     /// frozen later. Every earlier source keeps its place, publisher, licence, group, dialect and lane, and a
     /// discontinued series stays exactly as it is. An address is either known from `before`, one series of the BLS API
-    /// that `before` has, or listed with the captured page it was read from. An added source may also have an address
-    /// that the revision lists as one of App. E.
+    /// that `before` has, the rows of what the same source described in `before`, or listed with the captured page it
+    /// was read from. An added source may also have an address that the revision lists as one of App. E.
     pub fn check_revises(&self, before: &FrozenRoster) -> Result<RosterChanges, MirrorError> {
         let refuse = |detail: String| {
             MirrorError::new(
@@ -487,8 +541,13 @@ impl FrozenRoster {
             for address in addresses(entry) {
                 let is_series = address == entry.canonical_url
                     && old.sources.iter().any(|base| names_bls_series(base, entry));
+                let is_rows = address == entry.canonical_url
+                    && old
+                        .sources
+                        .get(place)
+                        .is_some_and(|base| asks_for_rows_of(base, entry));
                 let in_plan = is_added && revision.plan_urls.iter().any(|url| url == address);
-                if !is_series && !in_plan && !known.contains(address) {
+                if !is_series && !is_rows && !in_plan && !known.contains(address) {
                     return Err(refuse(format!(
                         "source '{}' has the address '{address}' and no page it was read from",
                         entry.source_id

@@ -131,7 +131,7 @@ mor_case_refs = ["E805", "E806"]
 [[sources]]
 source_id = "usace.water"
 display_group = "net.ntad_usace"
-canonical_url = "https://services7.arcgis.com/n1YM8pTrFmm7L4hs/ArcGIS/rest/services/Docks/FeatureServer/0"
+canonical_url = "https://services7.arcgis.com/n1YM8pTrFmm7L4hs/ArcGIS/rest/services/Docks/FeatureServer/0/query?where=1%3D1&outFields=OBJECTID,NAV_UNIT_ID,NAV_UNIT_NAME,LOC_DOCK,FAC_TYPE,DATA_RECORD_STATUS,LATITUDE,LONGITUDE,STATE,COUNTY_FIPS_CODE,WTWY,WTWY_NAME,PORT,PORT_NAME,MILE,BANK,PURPOSE,RAILWAY_NOTE,COMMODITIES,DEPTH_MIN,DEPTH_MAX&returnGeometry=false&orderByFields=OBJECTID&resultType=standard&f=json"
 publisher = "USACE NDC"
 terms_url = "https://services7.arcgis.com/n1YM8pTrFmm7L4hs/ArcGIS/rest/services/Docks/FeatureServer/0"
 dialect_id = "usace_docks_arcgis_json_v1"
@@ -215,7 +215,7 @@ mor_case_refs = ["E784"]
 [[sources]]
 source_id = "ca.dmr_mines"
 display_group = "at_risk.state_canadian"
-canonical_url = "https://gis.conservation.ca.gov/server/rest/services/MOL/MOLMinesNoAB/MapServer/0"
+canonical_url = "https://gis.conservation.ca.gov/server/rest/services/MOL/MOLMinesNoAB/MapServer/0/query?where=1%3D1&outFields=OBJECTID,Mine_ID,MineName,Latitude,Longitude,LAS_CODE,LAS_Name,ReportYear,ReportType,MineStatus,Rec_Status,PriProduct,Other_Prod,Permit_Num,PermitAcre,Acres_Dist,FaceAmount&returnGeometry=false&orderByFields=OBJECTID&f=json"
 publisher = "CA DOC DMR"
 terms_url = "https://catalog.data.gov/dataset/dmr-all-mines"
 dialect_id = "ca_dmr_arcgis_json_v1"
@@ -376,9 +376,9 @@ mor_case_refs = ["E895"]
 [[sources]]
 source_id = "tceq.apo"
 display_group = "net.ntad_usace"
-canonical_url = "https://data.texas.gov/api/views/9ixa-7k3m.json"
+canonical_url = "https://data.texas.gov/resource/9ixa-7k3m.json?$select=registration,registration_status,customer_number,regulated_number,regulated_entity_name,county,site_latitude,site_longitude,registration_start_date,last_application_type,last_application_status_date,material_type,area_disturbed&$order=registration&$limit=50000"
 publisher = "TCEQ"
-terms_url = "https://www.tceq.texas.gov/goto/apo"
+terms_url = "https://data.texas.gov/api/views/9ixa-7k3m.json"
 dialect_id = "tceq_nc_permit_json_v1"
 cadence = "Annual renewal"
 licence = { tier = "T3IsolatedOrFactsOnly", boundary = "FactsOnlyNoRawExport", max_verbatim_bytes = 256 }
@@ -389,7 +389,7 @@ mor_case_refs = ["E874", "E875", "E876"]
 [[sources]]
 source_id = "nc.deq_dot"
 display_group = "net.ntad_usace"
-canonical_url = "https://services2.arcgis.com/kCu40SDxsCGcuUWO/arcgis/rest/services/NC_Mining_Permits/FeatureServer/0"
+canonical_url = "https://services2.arcgis.com/kCu40SDxsCGcuUWO/arcgis/rest/services/NC_Mining_Permits/FeatureServer/0/query?where=1%3D1&outFields=FID,Permit_number_text,LOCATION_NAME,FIPS_COUNTY_DESC,MINE_STATUS,COMMODITY_CODE,TOTAL_ACRES_PERMITTED,BONDED_ACRES,ACRES_CURRENT_TOTAL,ORIGINAL_APP_RECEIVED_DATE,HEARING_DATE,DATE_DENIED,ORIG_ISSUE_DATE,PERMIT_REVISION_DATE,EXPIRATION_DATE,RELEASE_DATE,LAST_UPDATE_DATE,LATITUDE,LONGITUDE&returnGeometry=false&orderByFields=FID&resultType=standard&f=json"
 publisher = "NC DEQ DEMLR"
 terms_url = "https://apps.ncdot.gov/vendor/ApprovedProducts/Producer.aspx"
 dialect_id = "tceq_nc_permit_json_v1"

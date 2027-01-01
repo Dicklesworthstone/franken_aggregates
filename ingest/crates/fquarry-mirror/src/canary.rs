@@ -1240,6 +1240,24 @@ fn check_arcgis_json_no_status_404(source_id: &str, bytes: &[u8]) -> Result<Stri
                 &format!("JSON soft error: payload returned error object ({err})"),
             ));
         }
+        // A map server cuts at its own limit of rows and still answers with status 200.
+        if let Some(cut) = obj.get("exceededTransferLimit")
+            && cut.as_bool() != Some(false)
+        {
+            return Err(soft_error(
+                source_id,
+                "arcgis_json_no_status_404",
+                "the map server left out rows beyond its limit (exceededTransferLimit)",
+            ));
+        }
+    }
+    let rows = val.get("features").unwrap_or(&val).as_array();
+    if rows.is_some_and(Vec::is_empty) {
+        return Err(soft_error(
+            source_id,
+            "arcgis_json_no_status_404",
+            "the answer has no rows",
+        ));
     }
 
     Ok(format!("json_ok:bytes={}", bytes.len()))

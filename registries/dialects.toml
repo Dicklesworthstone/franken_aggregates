@@ -644,9 +644,16 @@ sha256 = "5bbc1a498f00faaa9fbe1955a0c1d85821a27614baaf83844ed01f5faacf2cc4"
 path = "registries/m0_week1_mirror_r2.toml"
 sha256 = "ba0230d540905d9ac8242e06ea9a80a4a106c68f5620af34dddf370c25a4371a"
 
+[[roster_agreement.rosters]]
+path = "registries/m0_week1_mirror_r3.toml"
+sha256 = "cbc9211dc7b47772fc1e63e99b8b3ecd9e4f187c6306dd5c2e9e9b1fb8ded6ae"
+
 [roster_agreement.read_as]
 "eia.diesel" = "eia_macro_csv_v1"
 "eia.power" = "eia_macro_csv_v1"
+# The first two rosters have only the addresses of the descriptions. Nothing was captured from those.
+"nc.deq_dot" = "tceq_nc_permit_json_v1"
+"tceq.apo" = "tceq_nc_permit_json_v1"
 
 [[roster_agreement.not_tabular]]
 reason = "IndexPage"
@@ -700,8 +707,8 @@ source_ids = [
 
 [[roster_agreement.not_tabular]]
 reason = "ServiceDescription"
-why = "The address describes a map layer or a data set. Its rows are at other addresses, which no roster has yet."
-source_ids = ["nc.deq_dot", "tceq.apo", "wa.wsdot"]
+why = "The address describes a map layer. Its rows are at another address, which no roster has yet."
+source_ids = ["wa.wsdot"]
 
 [[roster_agreement.not_tabular]]
 reason = "NoFile"

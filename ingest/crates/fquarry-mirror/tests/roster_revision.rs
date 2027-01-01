@@ -206,6 +206,145 @@ fn the_revision_of_the_week1_roster_touches_only_the_sources_it_names() {
 }
 
 #[test]
+fn the_third_list_asks_for_the_rows_of_four_registers() {
+    let registries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../registries");
+    let load = |name: &str| MirrorRoster::load_file(&registries.join(name)).expect(name);
+    let before = load("m0_week1_mirror_r2.toml");
+    let after = load("m0_week1_mirror_r3.toml");
+    assert_eq!(
+        after.raw_digest.to_hex(),
+        "cbc9211dc7b47772fc1e63e99b8b3ecd9e4f187c6306dd5c2e9e9b1fb8ded6ae"
+    );
+    let changes = after.check_revises(&before).expect("a valid revision");
+    let registers = ["usace.water", "tceq.apo", "nc.deq_dot", "ca.dmr_mines"];
+    assert_eq!(changes.changed, registers);
+    assert_eq!((changes.added.len(), changes.unchanged), (0, 107));
+
+    // None of them asks for a column that names a person or says where somebody gets his post.
+    let personal = [
+        "contact",
+        "phone",
+        "inspected",
+        "permittee",
+        "customer_name",
+        "owner",
+        "operator",
+        "organization",
+        "address",
+        "street",
+        "city",
+        "zip",
+    ];
+    for id in registers {
+        let address = &after.roster.get(id).expect(id).canonical_url;
+        let asked = address.to_ascii_lowercase();
+        for name in personal {
+            assert!(!asked.contains(name), "{id} asks for {name}");
+        }
+    }
+}
+
+#[test]
+fn a_later_list_may_ask_for_the_rows_of_what_a_source_described() {
+    const LAYER: &str = "https://maps.example.org/rest/services/Pits/FeatureServer/0";
+    const SET: &str = "https://data.example.org/api/views/ab12-cd34.json";
+    let mut before = first();
+    for (id, address) in [("layer", LAYER), ("set", SET)] {
+        let mut source = entry(id);
+        source.canonical_url = address.into();
+        source.terms_url = address.into();
+        before.sources.push(source);
+    }
+    let before = freeze(&before);
+    let (series, layer, set) = (1, 3, 4);
+    let ask = |place: usize, address: &str| {
+        let mut after = second(&before);
+        after.sources[place].canonical_url = address.into();
+        freeze(&after).check_revises(&before)
+    };
+
+    let rows = format!("{LAYER}/query?where=1%3D1&outFields=FID,STATUS&f=json");
+    let records = "https://data.example.org/resource/ab12-cd34.json?$select=id,county&$limit=50000";
+    let more = "&returnGeometry=false&orderByFields=FID&resultType=standard";
+    for (place, address, name) in [
+        (layer, &rows, "layer"),
+        (layer, &format!("{rows}{more}"), "layer"),
+        (set, &records.to_owned(), "set"),
+        (set, &format!("{records}&$order=id"), "set"),
+    ] {
+        let changes = ask(place, address).expect(name);
+        assert_eq!(changes.changed, ["notice", "series", name]);
+    }
+
+    // Each of these differs from an allowed address in one thing.
+    let in_rows = |old: &str, new: &str| {
+        assert_eq!(rows.matches(old).count(), 1, "{old}");
+        (layer, rows.replace(old, new))
+    };
+    let in_records = |old: &str, new: &str| {
+        assert_eq!(records.matches(old).count(), 1, "{old}");
+        (set, records.replace(old, new))
+    };
+    let and = |place: usize, more: &str| {
+        let address = if place == set { records } else { &rows };
+        (place, format!("{address}&{more}"))
+    };
+    for (place, address) in [
+        // Every column, no column, a column without a name, or two answers to the question which ones.
+        in_rows("FID,STATUS", "*"),
+        in_rows("FID,STATUS", "FID,*"),
+        in_rows("FID,STATUS", "%2A"),
+        in_rows("FID,STATUS", "FID,"),
+        in_rows("&outFields=FID,STATUS", ""),
+        and(layer, "outFields=*"),
+        and(layer, "outfields=*"),
+        in_records("id,county", "*"),
+        in_records("id,county", ":*,id"),
+        in_records("$select=id,county&", ""),
+        // A web page for people, and a portal that stops at 1,000 rows.
+        in_rows("f=json", "f=html"),
+        in_rows("&f=json", ""),
+        in_records("&$limit=50000", ""),
+        in_records("50000", "all"),
+        // A part of the rows.
+        in_rows("1%3D1", "STATUS%3D%27Active%27"),
+        in_rows("where=1%3D1&", ""),
+        and(layer, "resultOffset=100"),
+        and(layer, "resultRecordCount=100"),
+        and(layer, "geometry=0,0,1,1"),
+        and(set, "$where=id%3E5"),
+        and(set, "$q=sand"),
+        and(set, "$group=county"),
+        and(set, "$offset=1000"),
+        and(set, "county=Travis"),
+        and(set, "$limit=10"),
+        and(set, "county"),
+        // Another layer, another question, another server, another data set.
+        in_rows("/0/query", "/1/query"),
+        in_rows("/query", "/queryRelatedRecords"),
+        in_rows("maps.example.org", "other.example.org"),
+        in_records("ab12", "ef56"),
+        // The rows of a layer that another source described.
+        (series, rows.clone()),
+        (set, rows.clone()),
+    ] {
+        let error = ask(place, &address).expect_err(&address);
+        assert!(error.message.contains(&address), "{error}");
+    }
+
+    // A new source gets its address from a page or from the plan, as before.
+    let mut after = second(&before);
+    let mut more = after.sources[layer].clone();
+    more.source_id = "layer.rows".into();
+    more.canonical_url = rows.clone();
+    after.sources.push(more);
+    let error = freeze(&after)
+        .check_revises(&before)
+        .expect_err("a new source");
+    assert!(error.message.contains("'layer.rows'"), "{error}");
+}
+
+#[test]
 fn a_revision_that_edits_history_is_refused() {
     type Edit = fn(&mut MirrorRoster);
     let edits: [(&str, Edit); 15] = [
@@ -772,7 +911,7 @@ fn a_run_follows_the_list_of_reports_to_the_next_one() {
 fn the_daily_list_takes_the_next_report() {
     const AT: i64 = 1_806_000_000;
     let registries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../registries");
-    let raw = fs::read(registries.join("m0_week1_mirror_r2.toml")).expect("the daily list");
+    let raw = fs::read(registries.join("m0_week1_mirror_r3.toml")).expect("the daily list");
     let daily = CaptureList::read(raw).expect("a list");
     let address = |list: &CaptureList, id: &str| {
         let source = list.frozen.roster.get(id).expect("a source");

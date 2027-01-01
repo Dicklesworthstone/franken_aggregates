@@ -848,12 +848,13 @@ fn a_blank_sec_contact_counts_as_none_and_a_timeout_has_a_floor() {
     }
 }
 
-/// The counts and the four names were read off the two roster files with `grep`, not with the loader.
+/// The counts and the four names were read off the roster files with `grep`, not with the loader.
 #[test]
 fn both_rosters_have_the_counted_statuses_and_the_four_sec_sources() {
     for (file, entries, live, archived, unavailable) in [
         ("m0_week1_mirror.toml", 104, 67, 1, 36),
         ("m0_week1_mirror_r2.toml", 111, 75, 1, 35),
+        ("m0_week1_mirror_r3.toml", 111, 75, 1, 35),
     ] {
         let path = repo_root().join("registries").join(file);
         let frozen = MirrorRoster::load_file(&path).expect("load roster");
@@ -1299,6 +1300,29 @@ fn test_canary_fhwa_html_server_error_and_hifld_json_404_rejected() {
 
     let valid_arcgis = br#"{"features": [{"attributes": {"OBJECTID": 1}}]}"#;
     assert!(run_canary_predicate("dot.ntad", "arcgis_json_no_status_404", valid_arcgis, 0).is_ok());
+}
+
+#[test]
+fn an_answer_without_all_its_rows_is_not_captured() {
+    let whole = br#"{"exceededTransferLimit": false, "features": [{"attributes": {"FID": 1}}]}"#;
+    let cut = br#"{"exceededTransferLimit": true, "features": [{"attributes": {"FID": 1}}]}"#;
+    let odd = br#"{"exceededTransferLimit": "true", "features": [{"attributes": {"FID": 1}}]}"#;
+    let empty = br#"{"features": []}"#;
+    let list = br#"[{"registration": "AP0000001"}]"#;
+    for predicate in ["arcgis_json_no_status_404", "json_nonempty_no_soft_error"] {
+        let ask = |answer: &[u8]| run_canary_predicate("nc.deq_dot", predicate, answer, 0);
+        assert!(ask(whole).is_ok() && ask(list).is_ok());
+        for (answer, why) in [
+            (&cut[..], "exceededTransferLimit"),
+            (odd, "exceededTransferLimit"),
+            (empty, "no rows"),
+            (b"[]", "no rows"),
+        ] {
+            let error = ask(answer).expect_err(why);
+            assert_eq!((error.code(), error.exit_code), ("FQUARRY-REF-255", 5));
+            assert!(error.message.contains(why), "{error}");
+        }
+    }
 }
 
 #[test]
