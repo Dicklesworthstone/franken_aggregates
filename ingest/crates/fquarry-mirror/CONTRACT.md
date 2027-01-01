@@ -40,6 +40,10 @@ captures SEC bulk archives before targeted filings. An unavailable source gets a
 continues. The final JSON reports attempts and admissions separately and lists the receipt digest for
 each member. Exit 5 indicates at least one unavailable member. A custody or integrity failure stops the run.
 
+A request that got no answer, or a 502 or 504 from a gateway, is sent once more at once. Any other status is the
+server's answer and stands, and SEC gets each request only once. The receipt holds the last answer. Its time is the
+start of the attempt, so a file can have arrived later than that by the time limits of both requests and the download.
+
 ## Outputs
 
 - Content-addressed raw payload and terms blobs under `mirror/cas/sha256/<aa>/<sha256>`

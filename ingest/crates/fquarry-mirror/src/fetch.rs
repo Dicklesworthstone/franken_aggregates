@@ -104,6 +104,40 @@ enum HttpFetchOutcome {
     },
 }
 
+impl HttpFetchOutcome {
+    /// Nothing came back, or a gateway said so (502, 504). Every other status is the server's own answer.
+    fn unanswered(&self) -> bool {
+        use MirrorFailure::{OtherStatus, Timeout};
+        matches!(
+            self,
+            Self::Failed {
+                failure: Timeout | OtherStatus(502 | 504),
+                ..
+            }
+        )
+    }
+}
+
+/// Requests `url` under the client name for its host, and once more if no answer came. SEC gets a single request,
+/// because its permit covers only one.
+fn request(
+    url: &str,
+    sec_source: bool,
+    cas: &MirrorCas,
+    config: &MirrorConfig,
+    sec_max_wait_ms: u64,
+    max_bytes: u64,
+) -> Result<HttpFetchOutcome, MirrorError> {
+    let (needs_sec_permit, user_agent) = identify(url, sec_source, config)?;
+    let get = || http_get_bounded(url, user_agent, config.effective_timeout_ms(), max_bytes);
+    if needs_sec_permit {
+        SharedSecRateLimiter::new(cas.state_dir())?.acquire_blocking(sec_max_wait_ms)?;
+        return Ok(get());
+    }
+    let first = get();
+    Ok(if first.unanswered() { get() } else { first })
+}
+
 /// Capture and persist `terms_url` into CAS BEFORE a source's first payload (`P04-C15`).
 pub fn capture_terms(
     entry: &RosterEntry,
@@ -117,18 +151,15 @@ pub fn capture_terms(
 
     let sec_source =
         is_sec_edgar_source(entry) || entry.terms_url.to_ascii_lowercase().contains("sec.gov/");
-    let (needs_sec_permit, user_agent) = identify(&entry.terms_url, sec_source, config)?;
-    if needs_sec_permit {
-        SharedSecRateLimiter::new(cas.state_dir())?.acquire_blocking(sec_max_wait_ms)?;
-    }
-
     let attempted_utc = reference_utc_override.unwrap_or_else(now_utc_secs);
-    match http_get_bounded(
+    match request(
         &entry.terms_url,
-        user_agent,
-        config.effective_timeout_ms(),
+        sec_source,
+        cas,
+        config,
+        sec_max_wait_ms,
         MAX_FETCH_BYTES,
-    ) {
+    )? {
         HttpFetchOutcome::Ok { status, body } => {
             if body.is_empty() {
                 return Err(MirrorError::new(
@@ -300,17 +331,15 @@ pub fn fetch_source(
         }
     };
 
-    let fetch_payload = |url: &str| -> Result<HttpFetchOutcome, MirrorError> {
-        let (needs_sec_permit, user_agent) = identify(url, is_sec, config)?;
-        if needs_sec_permit {
-            SharedSecRateLimiter::new(cas.state_dir())?.acquire_blocking(opts.sec_max_wait_ms)?;
-        }
-        Ok(http_get_bounded(
+    let fetch_payload = |url: &str| {
+        request(
             url,
-            user_agent,
-            config.effective_timeout_ms(),
+            is_sec,
+            cas,
+            config,
+            opts.sec_max_wait_ms,
             opts.max_fetch_bytes,
-        ))
+        )
     };
 
     // Step 2: Handle ArchivedSubstitute (verify original failure, then capture & admit archive).

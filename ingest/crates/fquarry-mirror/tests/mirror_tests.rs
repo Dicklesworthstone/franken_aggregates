@@ -102,6 +102,8 @@ enum MockRoute {
     NeverRespond,
     /// Immediately drop TCP connection without sending any HTTP response.
     Reset,
+    /// Answer the first request for this path in one way and every later one in another.
+    FirstThen(Box<MockRoute>, Box<MockRoute>),
 }
 
 type RecordedRequest = (String, Option<String>);
@@ -198,14 +200,19 @@ fn handle_conn(
         }
     });
 
-    log.lock()
-        .expect("lock log")
-        .push((path.clone(), user_agent));
+    let first_for_path = {
+        let mut log = log.lock().expect("lock log");
+        let first = log.iter().all(|(earlier, _)| *earlier != path);
+        log.push((path.clone(), user_agent));
+        first
+    };
 
-    let route = routes
-        .get(&path)
-        .cloned()
-        .unwrap_or_else(|| MockRoute::Status(404, b"not found".to_vec()));
+    let route = match routes.get(&path).cloned() {
+        Some(MockRoute::FirstThen(first, _)) if first_for_path => *first,
+        Some(MockRoute::FirstThen(_, then)) => *then,
+        Some(route) => route,
+        None => MockRoute::Status(404, b"not found".to_vec()),
+    };
 
     match route {
         MockRoute::Ok { content_type, body } => {
@@ -258,6 +265,7 @@ fn handle_conn(
         MockRoute::Reset => {
             // Drop socket immediately without sending bytes.
         }
+        MockRoute::FirstThen(..) => unreachable!("one of its two routes was chosen above"),
     }
 }
 
@@ -1397,6 +1405,73 @@ fn terms_follow_the_frozen_source_and_url_across_captures() {
         Some(RefusalCode::CasIntegrityFailed)
     );
     assert_eq!(server.recorded_requests().len(), 4);
+}
+
+/// The list page of USGS got no answer, or a 504 of its gateway, in 5 of the 9 full runs of December 2026.
+#[test]
+fn an_unanswered_request_is_sent_once_more_and_no_other_is() {
+    use MirrorFailure::{Blocked, NotFound, OtherStatus, Timeout};
+    let status = |code| MockRoute::Status(code, b"no".to_vec());
+    let then_ok = |first| {
+        let then = MockRoute::Ok {
+            content_type: "text/plain",
+            body: b"fixture".to_vec(),
+        };
+        MockRoute::FirstThen(Box::new(first), Box::new(then))
+    };
+    // Path, route, the failure that the receipt names, and the number of requests.
+    let cases = [
+        ("/silent", then_ok(MockRoute::NeverRespond), None, 2),
+        ("/dropped", then_ok(MockRoute::Reset), None, 2),
+        ("/502", then_ok(status(502)), None, 2),
+        ("/504", then_ok(status(504)), None, 2),
+        ("/still-504", status(504), Some(OtherStatus(504)), 2),
+        ("/still-dropped", MockRoute::Reset, Some(Timeout), 2),
+        ("/403", then_ok(status(403)), Some(Blocked), 1),
+        ("/404", then_ok(status(404)), Some(NotFound), 1),
+        ("/429", then_ok(status(429)), Some(OtherStatus(429)), 1),
+        ("/503", then_ok(status(503)), Some(OtherStatus(503)), 1),
+        // A permit of the SEC budget covers one request.
+        ("/sec-504", then_ok(status(504)), Some(OtherStatus(504)), 1),
+    ];
+    let mut routes = BTreeMap::from([("/terms".to_owned(), then_ok(status(504)))]);
+    routes.extend(
+        cases
+            .iter()
+            .map(|(path, route, ..)| ((*path).to_owned(), route.clone())),
+    );
+    let server = LoopbackServer::start(routes);
+    let requests = |wanted: &str| {
+        let sent = server.recorded_requests();
+        sent.iter().filter(|(path, _)| path == wanted).count()
+    };
+    let tmp = TempDir::new().unwrap();
+    let cas = MirrorCas::new(tmp.path());
+    let (principal, mut config) = mirror_principal();
+    config.sec_user_agent = Some("loopback fixture".into());
+    config.timeout_ms = Some(2_000);
+    for (path, _, failure, sent) in &cases {
+        let mut entry = base_entry(&path[1..], &server.url(path), &server.url("/terms"));
+        if path.starts_with("/sec") {
+            entry.priority_group = "sec.edgar_agg".into();
+        }
+        let options = FetchOptions::default();
+        let fetched = fetch_source(&entry, &cas, &principal, &config, &options).unwrap();
+        let outcome = fetched.receipt.outcome;
+        match failure {
+            None => assert!(
+                matches!(outcome, MirrorOutcome::Live(_)),
+                "{path}: {outcome:?}"
+            ),
+            Some(reason) => {
+                let reason = *reason;
+                assert_eq!(outcome, MirrorOutcome::Unavailable { reason }, "{path}");
+            }
+        }
+        assert_eq!(requests(path), *sent, "{path}");
+    }
+    // The terms of the first source needed a second request as well.
+    assert_eq!(requests("/terms"), cases.len() + 1);
 }
 
 #[test]
