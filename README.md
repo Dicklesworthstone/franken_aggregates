@@ -5,8 +5,8 @@ end to end. It also includes a national and metro digital twin built from free p
 built on [asupersync](https://github.com/Dicklesworthstone/asupersync) and the franken suite, and it extends
 FrankenSim and its materials database.
 
-> **Status: M0 is built, and 33 of its 40 exit stages have an independent `Pass` at commit `e44ef91`.** The
-> [status note](#repository-layout) below the repository layout names the other seven and what they wait for.
+> **Status: M0 is built, and 37 of its 40 exit stages have an independent `Pass`, 36 of them at commit `e44ef91`.**
+> The [status note](#repository-layout) below the repository layout names the other three and what they wait for.
 > The repository includes exact quantity and money primitives, temporal and claim semantics, a durable journal
 > and reservation machinery, public-data capture tooling, and an initial `fquarry` read surface.
 > The CLI exposes synthetic local calculations, bounded reads and owner-provisioned Sim intake with durable
