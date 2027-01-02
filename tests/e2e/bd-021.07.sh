@@ -6,7 +6,8 @@
 #
 # It runs on the mirror host, because those documents are T3:
 #   BATTERY_ROWS   crsqc, brsqc and brsqc_lightweight as `fquarry-ingest adopt` wrote them, <table>.adoption.json and
-#                  <table>.rows. A user that may read the mirror makes this folder with
+#                  <table>.rows, from the captures of gate-data-03/cases.toml. A user that may read the mirror fills this
+#                  empty folder with
 #                    BATTERY_BIN_DIR=… QUAL_CAS_DIR=… tests/e2e/bd-021.07.sh adopt FOLDER
 #   QUAL_CAS_DIR   the mirror's object folder (…/cas/sha256)
 #   QUAL_READER    an OS user that may read it, for a caller that may `sudo -u` to it (default: the caller)
@@ -25,9 +26,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 reader=()
 [[ -z "${QUAL_READER:-}" ]] || reader=(sudo -n -u "$QUAL_READER")
 
+# The registered receipt and not the newest one: since 2027-01-01 TxDOT refuses the mirror, and the receipt of a refusal
+# has no file.
 adopt() { # FOLDER NAME SOURCE TABLE
-  local store="$1/stores/$2"
+  local store="$1/stores/$2" receipt
+  receipt="$(python3 -I -c 'import sys, tomllib
+print(tomllib.load(open(sys.argv[1], "rb"))["captured"]["sources"][sys.argv[2]]["receipt"])' \
+    crates/fquarry-verify/fixtures/known_answers/gate-data-03/cases.toml "$3")"
   "$BATTERY_BIN_DIR/fquarry-ingest" adopt --mirror-dir "${QUAL_CAS_DIR%/cas/sha256}" --store "$store" --source "$3" \
+    --receipt "$receipt" \
     --pdf-table-json "$(<"ingest/crates/fquarry-ingest/tests/fixtures/$4.json")" >"$store.answer.json" || {
     echo "$2 was not adopted: $(<"$store.answer.json")" >&2
     return 8
